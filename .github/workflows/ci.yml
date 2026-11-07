@@ -33,6 +33,19 @@ jobs:
           uv run --no-sync orvima --version
           uv run --no-sync orvima run "check the products page" --mode demo
 
+
+  no-sentinel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install without Sentinel
+        run: uv sync --extra mcp --extra dev
+      - name: Test fail-closed gate behavior
+        run: uv run --no-sync pytest --cov=orvima -k "failclosed or gate_api or gate"
+
   build-smoke:
     runs-on: ubuntu-latest
     steps:
