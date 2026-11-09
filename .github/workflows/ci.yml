@@ -28,6 +28,8 @@ jobs:
         run: uv run --no-sync ruff check src tests
       - name: Test (full suite, real Chromium, no external network — the demo/simulated runs and the served dashboard + docs pages are all localhost)
         run: uv run --no-sync pytest --cov=orvima
+      - name: Real-browser smoke
+        run: uv run --no-sync pytest -q tests/test_browser_smoke.py
       - name: CLI smoke (demo)
         run: |
           uv run --no-sync orvima --version
