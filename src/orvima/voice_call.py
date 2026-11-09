@@ -358,6 +358,40 @@ def voice_call_webrtc(signal_url: str = "") -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def voice_call_phone_status(sid: str, provider: str = "twilio") -> dict:
+    """Get the status of a phone call placed by ``voice_call_phone``."""
+    provider = (provider or "twilio").lower()
+    if provider != "twilio":
+        return {"ok": False, "error": "only 'twilio' provider is implemented so far"}
+    account_sid = os.environ.get("ORVIMA_TWILIO_SID")
+    token = os.environ.get("ORVIMA_TWILIO_TOKEN")
+    if not (account_sid and token):
+        return {"ok": False, "error": "Twilio is not configured."}
+    if not sid:
+        return {"ok": False, "error": "sid is required"}
+    try:
+        import httpx
+
+        resp = httpx.get(
+            f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Calls/{sid}.json",
+            auth=(account_sid, token),
+            timeout=30,
+        )
+        if resp.status_code >= 400:
+            return {"ok": False, "error": f"twilio returned {resp.status_code}: {resp.text}"}
+        body = resp.json()
+        return {
+            "ok": True,
+            "provider": "twilio",
+            "sid": body.get("sid"),
+            "status": body.get("status"),
+            "duration": body.get("duration"),
+            "direction": body.get("direction"),
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def _escape_twiml(value: str) -> str:
     return (
         (value or "")
@@ -438,6 +472,18 @@ def voice_call_answer(call_sid: str = "", greeting: str = "Hello! Thank you for 
     return voice_call_local(greeting=greeting, max_turns=10)
 
 
+def voice_call_route(text: str) -> dict:
+    """Route caller speech to a call recipe via call_router.
+
+    Returns the matched recipe name, steps, and confidence.
+    """
+    try:
+        from .call_router import route_call_intent
+        return route_call_intent(text)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def voice_call_list() -> dict:
     """List recent calls and their transcripts."""
     calls_dir = Path.home() / ".orvima" / "calls"
@@ -492,9 +538,10 @@ VOICE_CALL_CORE_TOOLS = (
     voice_call_record,
     voice_call_answer,
     voice_call_list,
+    voice_call_route,
 )
 
 # Phone dialing is independent of desktop audio; it only needs httpx (core).
-VOICE_CALL_PHONE_TOOLS = (voice_call_phone,)
+VOICE_CALL_PHONE_TOOLS = (voice_call_phone, voice_call_phone_status)
 
 VOICE_CALL_TOOLS = (*VOICE_CALL_CORE_TOOLS, *VOICE_CALL_PHONE_TOOLS)

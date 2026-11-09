@@ -165,7 +165,9 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "voice_call_record": ToolBehaviour(False, True, False, False, "records audio from microphone to WAV file"),
     "voice_call_answer": ToolBehaviour(False, True, False, False, "answers incoming call and starts conversation"),
     "voice_call_list": ToolBehaviour(True, False, True, False, "lists recent calls and transcripts; read-only"),
+    "voice_call_route": ToolBehaviour(True, False, True, False, "routes caller speech to call recipe; read-only"),
     "voice_call_phone": ToolBehaviour(False, True, False, True, "dials real phone via optional provider"),
+    "voice_call_phone_status": ToolBehaviour(True, False, True, True, "reads Twilio call status"),
     # Media tools
     "youtube_transcript": ToolBehaviour(True, False, True, True, "fetches YouTube transcript; read-only"),
     "youtube_search": ToolBehaviour(True, False, True, True, "searches YouTube; read-only"),
