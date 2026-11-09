@@ -30,6 +30,8 @@ jobs:
         run: uv run --no-sync pytest --cov=orvima
       - name: Real-browser smoke
         run: uv run --no-sync pytest -q tests/test_browser_smoke.py
+      - name: Falsifiable agent-loop benchmark
+        run: uv run --no-sync orvima bench --json --out bench-results.json && cat bench-results.json
       - name: CLI smoke (demo)
         run: |
           uv run --no-sync orvima --version
