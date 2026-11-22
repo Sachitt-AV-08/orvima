@@ -1,6 +1,6 @@
 """Tests for orvima.call_router module."""
 
-from orvima.call_router import route_call_intent, list_call_recipes, CALL_ROUTER_TOOLS
+from orvima.call_router import CALL_ROUTER_TOOLS, list_call_recipes, route_call_intent
 
 
 def test_route_call_intent_no_recipes():

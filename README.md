@@ -1,6 +1,6 @@
 # Orvima
 
-One AI tool gets eyes and hands on the web - on your machine. Open-source, local-first browser automation MCP server: 67 tools across 10 domains, a Sentinel safety gate, local OCR/vision, Edge TTS voice, free voice calling (mic + WebRTC), and CDP real-profile attach. Runs at `127.0.0.1`.
+One AI tool gets eyes and hands on the web - on your machine. Open-source, local-first browser automation MCP server: 71 tools across 11 domains, a Sentinel safety gate, local OCR/vision, Edge TTS voice, free voice calling (mic + WebRTC), and CDP real-profile attach. Runs at `127.0.0.1`.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
@@ -117,7 +117,7 @@ claude mcp add orvima orvima mcp
 
 To run against the offline simulator instead of a real browser, add `"--mode", "demo"` to `args`.
 
-## Feature categories (67 MCP tools)
+## Feature categories (71 MCP tools)
 
 | Category | Count | Highlights |
 |----------|-------|------------|
@@ -152,7 +152,7 @@ Mutating tools return `{"ok": true, ...}` with a `verified` flag. Read tools ret
 
 | File | Role |
 |------|------|
-| `src/orvima/mcp_server.py` | MCP stdio server binding all 60 tools |
+| `src/orvima/mcp_server.py` | MCP stdio server binding all 71 tools |
 | `src/orvima/tools.py` | `browse_*` tools as dict-in/dict-out functions |
 | `src/orvima/browser.py` | real browser controller (persistent profile or CDP attach) |
 | `src/orvima/cdp.py` | page-level CDP client attaching to a single open tab's socket |

@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from orvima.browser import BrowserController
 from orvima import tools
+from orvima.browser import BrowserController
 
 # Playwright/bundled Chromium may not be installed in bare environments. Skip
 # cleanly rather than fail a required CI gate.

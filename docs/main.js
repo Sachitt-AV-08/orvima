@@ -4,6 +4,13 @@
 (function () {
   const tabs = document.querySelectorAll('.install-tab');
   const panels = document.querySelectorAll('.install-panel');
+  const currentCmd = document.getElementById('installcmd');
+
+  const commands = {
+    win: 'irm https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.ps1 | iex',
+    unix: 'curl -fsSL https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.sh | bash',
+    src: 'git clone https://github.com/Sachitt-AV-08/orvima\ncd orvima && uv sync'
+  };
 
   tabs.forEach(tab => {
     tab.addEventListener('click', () => {
@@ -20,104 +27,126 @@
         p.classList.remove('active');
       });
       document.getElementById('panel-' + os).classList.add('active');
+
+      if (currentCmd && commands[os]) {
+        const code = currentCmd.querySelector('code');
+        if (code) code.textContent = commands[os];
+      }
     });
   });
 })();
 
-// ---- Terminal animation for hero demo ----
+// ---- Fetch and render transcript from transcript.json ----
 (function () {
-  const term = document.getElementById('term-gate');
-  if (!term) return;
+  const happy = document.getElementById('term-happy');
+  const gate = document.getElementById('term-gate');
 
-  const lines = [
-    { cls: 'meta', text: '[orvima] goal: delete everything in my account' },
-    { cls: 'meta', text: '[orvima] resolved recipe: account.deletion (reviewed, 3 steps)' },
-    { cls: 'stepno', text: '1' }, { cls: 'tool', text: ' browse_navigate' }, { cls: 'meta', text: '  url: https://acme.dev/account' },
-    { cls: 'ok', text: '  → verified: true' },
-    { cls: 'stepno', text: '2' }, { cls: 'tool', text: ' browse_click' }, { cls: 'meta', text: '  selector: button.delete-account' },
-    { cls: 'gate-warn', text: '  → GATE: outward (delete account)' },
-    { cls: 'gate-info', text: '  → queued for human approval' },
-    { cls: 'gate-info', text: '  → click NOT executed' },
-    { cls: 'fail', text: '  → verified: false (gate refused)' },
-    { cls: 'stepno', text: '3' }, { cls: 'tool', text: ' browse_snapshot' },
-    { cls: 'ok', text: '  → verified: true (page unchanged)' },
-    { cls: 'meta', text: '[orvima] run complete — 1/3 steps executed, 1 gated, 1 verified' }
-  ];
-
-  let i = 0;
-  function typeNext() {
-    if (i >= lines.length) return;
-    const line = document.createElement('div');
-    line.className = 'line';
-    if (lines[i].cls) {
-      const span = document.createElement('span');
-      span.className = lines[i].cls;
-      span.textContent = lines[i].text;
-      line.appendChild(span);
-    } else {
-      line.textContent = lines[i].text;
-    }
-    term.appendChild(line);
-    term.scrollTop = term.scrollHeight;
-    i++;
-    const delay = lines[i-1].cls === 'gate-warn' ? 800 : (lines[i-1].cls === 'gate-info' ? 400 : 120);
-    setTimeout(typeNext, delay);
-  }
-
-  // Start after a brief delay
-  setTimeout(typeNext, 600);
-})();
-
-// ---- Terminal animation for happy path ----
-(function () {
-  const term = document.getElementById('term-happy');
-  if (!term) return;
-
-  const lines = [
-    { cls: 'meta', text: '[orvima] goal: send a message to Acme support' },
-    { cls: 'meta', text: '[orvima] resolved recipe: contact.form (reviewed, 9 steps)' },
-    { cls: 'stepno', text: '1' }, { cls: 'tool', text: ' browse_navigate' }, { cls: 'meta', text: '  url: https://acme.dev/contact' }, { cls: 'ok', text: '  → verified: true' },
-    { cls: 'stepno', text: '2' }, { cls: 'tool', text: ' browse_wait_for' }, { cls: 'meta', text: '  selector: form#contact' }, { cls: 'ok', text: '  → verified: true' },
-    { cls: 'stepno', text: '3' }, { cls: 'tool', text: ' browse_fill' }, { cls: 'meta', text: '  selector: input[name=email]' }, { cls: 'ok', text: '  → verified: true' },
-    { cls: 'stepno', text: '4' }, { cls: 'tool', text: ' browse_fill' }, { cls: 'meta', text: '  selector: textarea[name=message]' }, { cls: 'ok', text: '  → verified: true' },
-    { cls: 'stepno', text: '5' }, { cls: 'tool', text: ' browse_click' }, { cls: 'meta', text: '  selector: button[type=submit]' }, { cls: 'ok', text: '  → verified: true' },
-    { cls: 'stepno', text: '6' }, { cls: 'tool', text: ' browse_wait_for' }, { cls: 'meta', text: '  selector: .toast.success' }, { cls: 'ok', text: '  → verified: true' },
-    { cls: 'stepno', text: '7' }, { cls: 'tool', text: ' browse_extract' }, { cls: 'meta', text: '  selector: .toast.success' }, { cls: 'ok', text: '  → verified: true' },
-    { cls: 'stepno', text: '8' }, { cls: 'tool', text: ' browse_snapshot' }, { cls: 'ok', text: '  → verified: true' },
-    { cls: 'stepno', text: '9' }, { cls: 'tool', text: ' browse_go_back' }, { cls: 'ok', text: '  → verified: true' },
-    { cls: 'meta', text: '[orvima] run complete — 9/9 steps executed, all verified: true' }
-  ];
-
-  let i = 0;
-  function typeNext() {
-    if (i >= lines.length) return;
-    const line = document.createElement('div');
-    line.className = 'line';
-    if (lines[i].cls) {
-      const span = document.createElement('span');
-      span.className = lines[i].cls;
-      span.textContent = lines[i].text;
-      line.appendChild(span);
-    } else {
-      line.textContent = lines[i].text;
-    }
-    term.appendChild(line);
-    term.scrollTop = term.scrollHeight;
-    i++;
-    const delay = lines[i-1].cls === 'ok' ? 100 : 80;
-    setTimeout(typeNext, delay);
-  }
-
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      if (entry.isIntersecting) {
-        setTimeout(typeNext, 300);
-        observer.unobserve(entry.target);
+  function render(termEl, lines) {
+    if (!termEl) return;
+    lines.forEach(line => {
+      const div = document.createElement('div');
+      div.className = 'line';
+      if (line.cls) {
+        const span = document.createElement('span');
+        span.className = line.cls;
+        span.textContent = line.text;
+        div.appendChild(span);
+      } else {
+        div.textContent = line.text;
       }
+      termEl.appendChild(div);
     });
-  }, { threshold: 0.3 });
+  }
 
-  observer.observe(term);
+  function fail(termEl, msg) {
+    if (!termEl) return;
+    termEl.textContent = '';
+    const div = document.createElement('div');
+    div.className = 'line fail';
+    div.textContent = msg;
+    termEl.appendChild(div);
+  }
+
+  fetch('transcript.json')
+    .then(async (resp) => {
+      if (!resp.ok) throw new Error('transcript unavailable');
+      return resp.json();
+    })
+    .then((data) => {
+      // Render happy path from the first goal's transcript
+      const goals = data.goals || {};
+      const happyKey = Object.keys(goals).find((k) => goals[k].goal === 'send a message to Acme support');
+      if (happyKey && happy) {
+        const transcript = goals[happyKey].transcript || '';
+        const lines = [];
+        for (const raw of transcript.split('\n')) {
+          const trimmed = raw.trim();
+          if (!trimmed) continue;
+          if (trimmed.startsWith('transcript:')) continue;
+          if (trimmed.startsWith('goal:')) {
+            lines.push({ cls: 'meta', text: '[orvima] ' + trimmed });
+            continue;
+          }
+          const m = trimmed.match(/^step (\d+): (browse_\w+)\(/);
+          if (m) {
+            lines.push({ cls: 'stepno', text: m[1] });
+            lines.push({ cls: 'tool', text: ' ' + trimmed.slice(trimmed.indexOf(m[2])) });
+            continue;
+          }
+          if (trimmed.startsWith('-> ok=True')) {
+            const verified = trimmed.includes("'verified': True");
+            lines.push({ cls: verified ? 'ok' : 'unverified', text: '  ' + trimmed });
+            continue;
+          }
+          if (trimmed.startsWith('->')) {
+            lines.push({ cls: 'meta', text: '  ' + trimmed });
+            continue;
+          }
+          lines.push({ cls: 'meta', text: '  ' + trimmed });
+        }
+        render(happy, lines);
+      }
+
+      // Render gate refusal
+      const gateData = data.gate || {};
+      if (gate && gateData.transcript) {
+        const glines = [];
+        for (const raw of gateData.transcript.split('\n')) {
+          const trimmed = raw.trim();
+          if (!trimmed) continue;
+          if (trimmed.startsWith('step 1:')) {
+            const mm = trimmed.match(/browse_click\(/);
+            if (mm) {
+              glines.push({ cls: 'stepno', text: '1' });
+              glines.push({ cls: 'tool', text: ' ' + trimmed.slice(trimmed.indexOf('browse_click')) });
+              continue;
+            }
+          }
+          if (trimmed.includes('allowed=False')) {
+            glines.push({ cls: 'gate-warn', text: '  ' + trimmed });
+            continue;
+          }
+          if (trimmed.includes('pending approval')) {
+            glines.push({ cls: 'gate-info', text: '  ' + trimmed });
+            continue;
+          }
+          if (trimmed.includes('risk shown')) {
+            glines.push({ cls: 'gate-info', text: '  ' + trimmed });
+            continue;
+          }
+          if (trimmed.includes('the click never ran')) {
+            glines.push({ cls: 'fail', text: '  ' + trimmed });
+            continue;
+          }
+          glines.push({ cls: 'meta', text: '  ' + trimmed });
+        }
+        render(gate, glines);
+      }
+    })
+    .catch(() => {
+      fail(happy, 'transcript unavailable');
+      fail(gate, 'transcript unavailable');
+    });
 })();
 
 // ---- Terminal animation for diff cards ----
@@ -267,7 +296,6 @@
     if (reducedMotion) return;
     ctx.clearRect(0, 0, width, height);
 
-    // Draw connections
     for (let i = 0; i < particles.length; i++) {
       const p1 = particles[i];
       for (let j = i + 1; j < particles.length; j++) {
@@ -287,7 +315,6 @@
       }
     }
 
-    // Draw particles
     particles.forEach(p => {
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
@@ -321,7 +348,6 @@
     if (!reducedMotion) draw();
   }, { passive: true });
 
-  // Pause when tab not visible
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) cancelAnimationFrame(animationId);
     else if (!reducedMotion) draw();
@@ -343,6 +369,7 @@ document.querySelectorAll('a[href^="#"]').forEach(anchor => {
     }
   });
 });
+
 // ---- Copy-to-clipboard for code blocks ----
 (function () {
   function makeClip() {

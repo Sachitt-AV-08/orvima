@@ -14,6 +14,7 @@ from orvima.voice_call import (
     voice_call_listen,
     voice_call_phone,
     voice_call_record,
+    voice_call_route,
     voice_call_speak,
     voice_call_status,
     voice_call_transcript,
@@ -78,8 +79,13 @@ def test_voice_call_answer():
     assert isinstance(r, dict)
 
 
+def test_voice_call_route():
+    r = voice_call_route("hello, I need help")
+    assert isinstance(r, dict)
+
+
 def test_voice_call_tools_tuple():
-    assert len(VOICE_CALL_TOOLS) == 11
+    assert len(VOICE_CALL_TOOLS) == 12
 
 
 def test_voice_call_tools_annotated():

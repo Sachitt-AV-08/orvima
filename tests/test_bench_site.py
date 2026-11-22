@@ -1,6 +1,6 @@
 """Tests for orvima.bench_site module."""
 
-from orvima.bench_site import BenchSite, BenchError, PAGES
+from orvima.bench_site import PAGES, BenchError, BenchSite
 
 
 def test_bench_site_class():

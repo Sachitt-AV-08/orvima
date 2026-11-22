@@ -1,6 +1,6 @@
 """Tests for orvima.browser utility functions."""
 
-from orvima.browser import detect_channel, _bare_ref, _cdp_endpoint_alive, bundled_chromium_path
+from orvima.browser import _bare_ref, _cdp_endpoint_alive, bundled_chromium_path, detect_channel
 
 
 def test_detect_channel_returns_string_or_none():

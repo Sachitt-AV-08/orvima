@@ -1,14 +1,13 @@
 """Tests for orvima.saas_api module."""
 
 from orvima.saas_api import (
-    DeployRequest,
-    DeployResponse,
-    DeployedSession,
-    health,
-    list_sessions,
     BASE_PORT,
     MAX_SESSIONS,
     SESSION_TTL_MINUTES,
+    DeployedSession,
+    DeployRequest,
+    health,
+    list_sessions,
 )
 
 
@@ -18,7 +17,16 @@ def test_deploy_request_model():
 
 
 def test_deployed_session_defaults():
-    sess = DeployedSession(id="test", port=8302, pid=1234, created=0.0, expires=100.0, cdp_url="http://x", ws_url="ws://x", status="running")
+    sess = DeployedSession(
+        id="test",
+        port=8302,
+        pid=1234,
+        created=0.0,
+        expires=100.0,
+        cdp_url="http://x",
+        ws_url="ws://x",
+        status="running",
+    )
     assert sess.id == "test"
     assert sess.port == 8302
 

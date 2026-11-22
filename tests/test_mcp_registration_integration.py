@@ -2,11 +2,11 @@
 
 from orvima.agent import SessionStore
 from orvima.mcp_server import (
-    register_tools,
     register_mail_tools,
     register_module_tools,
     register_prompts,
     register_resources,
+    register_tools,
 )
 
 
@@ -19,9 +19,7 @@ def test_production_registration_paths_all_succeed():
         server = _server_class()("orvima-integration")
         assert register_tools(server, sess) is not None
         assert register_mail_tools(server) is not None
-        from orvima import (
-            whatsapp, voice, voice_call, media, compute, gate, router, vision, tool_annotations
-        )
+        from orvima import compute, gate, media, router, vision, whatsapp
         module_groups = (
             ("whatsapp", whatsapp.WHATSAPP_TOOLS),
             ("media", media.MEDIA_TOOLS),

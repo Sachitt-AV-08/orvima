@@ -1,6 +1,6 @@
 """Tests for orvima.owner module."""
 
-from orvima.owner import verify_passphrase, collect_analytics
+from orvima.owner import collect_analytics, verify_passphrase
 
 
 def test_verify_passphrase_wrong():
