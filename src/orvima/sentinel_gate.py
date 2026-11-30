@@ -347,7 +347,7 @@ class SentinelGate:
         # Approval memory: if a human has approved the exact same action
         # before, auto-approve without re-running the classifier.
         signature = self._approval_signature(tool, args)
-        if signature in self._approval_memory:
+        if not revalidate and signature in self._approval_memory:
             self.stats["auto_approved"] += 1
             return GateResult(
                 allowed=True,

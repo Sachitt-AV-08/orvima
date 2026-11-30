@@ -459,5 +459,7 @@ VOICE_TOOLS = (
     voice_listen,
     voice_set_style,
     voice_list_styles,
+    voice_set_emotion,
+    voice_list_emotions,
     voice_sample,
 )

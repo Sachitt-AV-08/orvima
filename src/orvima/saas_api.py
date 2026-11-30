@@ -203,7 +203,10 @@ def deploy(body: DeployRequest, x_api_key: str = Header(default="demo")) -> Depl
     # Schedule cleanup
     def _cleanup():
         time.sleep(body.ttl_minutes * 60)
-        destroy_session(session_id)
+        try:
+            destroy_session(session_id)
+        except HTTPException:
+            pass
 
     threading.Thread(target=_cleanup, daemon=True).start()
 

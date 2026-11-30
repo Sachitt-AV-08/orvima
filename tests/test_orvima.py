@@ -252,13 +252,18 @@ def test_real_mode_without_llm_is_a_grid_error():
 
 
 def test_channel_detection(monkeypatch):
+    import os
     import sys
 
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.delenv("ORVIMA_BROWSER", raising=False)
+    monkeypatch.setattr(os.path, "exists", lambda _p: False)
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
     from orvima.browser import detect_channel
 
-    assert detect_channel() is None  # no bundle path match on non-windows
+    assert detect_channel() is None  # no installed binary -> bundled chromium fallback
     monkeypatch.setenv("ORVIMA_BROWSER", "msedge")
     assert detect_channel() == "msedge"
 

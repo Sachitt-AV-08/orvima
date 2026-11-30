@@ -91,7 +91,7 @@ def test_vision_video_frames_positions_in_range():
 
 
 def test_voice_generate_audio_bytes_under_running_loop(monkeypatch):
-    async def _fake(text, voice, rate):
+    async def _fake(text, voice, rate, emotion=None):
         return b"audio"
 
     monkeypatch.setattr(voice, "_edge_tts_generate", _fake)

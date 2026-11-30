@@ -195,26 +195,7 @@ code { font-family: var(--mono); font-size: 0.9em; }
 @media (max-width: 720px) {
   .nav-links { display: none; }
   .mobile-menu-btn { display: flex; }
-  .mobile-menu { display: flex !important; }
-  .hero-content { width: 100% !important; }
-  .hero { width: 100% !important; padding-top: 60px; padding-bottom: 60px; }
-  .hero-glow { inset: -60% -30%; }
-  .eyebrow { font-size: 0.68rem; }
-  .lede { font-size: 1.05rem; }
-  .install-tabs { flex-wrap: wrap; }
-  .install-tab { min-height: 44px; padding: 0 14px; font-size: 0.72rem; }
-  .demo-terminal { font-size: 0.7rem; min-height: 240px; }
-  .section, .section-alt { padding: 64px 16px; }
-  .section-header { margin-bottom: 48px; }
-  .section-header h2 { font-size: clamp(1.4rem, 5vw, 1.8rem); }
-  .section-lede { font-size: 0.98rem; }
-  .diff-card, .contrast-col, .install-card, .stat { padding: 24px 20px; }
-  .gate-steps li { padding: 18px 20px 18px 64px; }
-  .gate-steps li::before { left: 16px; width: 30px; height: 30px; font-size: 0.78rem; }
-  .tool-domain { padding: 24px 20px; }
-  .tool-chips span { font-size: 0.7rem; padding: 5px 10px; }
-  .stats-grid { gap: 16px; }
-  .stat-value { font-size: clamp(1.6rem, 5vw, 2.2rem); }
+  .mobile-menu { display: flex !important; position: static; }
 }
 
 /* ---- Hero ---- */
@@ -243,7 +224,7 @@ code { font-family: var(--mono); font-size: 0.9em; }
   align-items: start;
 }
 
-.hero-content { width: 100% !important; }
+.hero-content { width: 100%; min-width: 0; max-width: 100%; }
 
 .eyebrow {
   font-family: var(--mono);
@@ -352,7 +333,7 @@ h1 {
 .install-note code { color: var(--accent-dim); }
 
 /* ---- Hero Demo ---- */
-.hero-demo { position: relative; filter: drop-shadow(0 30px 50px rgba(0,0,0,.55)); }
+.hero-demo { position: relative; min-width: 0; max-width: 100%; filter: drop-shadow(0 30px 50px rgba(0,0,0,.55)); }
 .demo-frame {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -999,7 +980,7 @@ h1 {
   .btn { padding: 10px 18px; font-size: 0.84rem; }
   .hero-cta { flex-direction: column; }
   .hero-cta .btn { width: 100%; }
-  .install-preview { border-radius: 0; border-left: none; border-right: none; margin: 0 -16px; }
+  .install-preview { border-radius: 0; border-left: none; border-right: none; }
   .contrast { grid-template-columns: 1fr; }
   .compare-table th, .compare-table td { padding: 12px 14px; font-size: 0.82rem; }
   .compare-table td:first-child { width: auto; }
@@ -1039,15 +1020,64 @@ h1 {
   margin: 0 0 16px;
   font-weight: 750;
 }
-.section-lede {
-  color: var(--fg-dim);
-  font-size: 1.05rem;
-  margin: 0 0 32px;
-  max-width: 70ch;
-}
 .grid {
   display: grid;
   gap: 20px;
+}
+.grid.two {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+.navlinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.navlinks a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--fg-dim);
+  text-decoration: none;
+  font-size: 0.88rem;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+}
+.btn.primary {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-dim) 100%);
+  border-color: var(--accent-dim);
+  color: #141004;
+}
+.badge.read-only { color: var(--good); border-color: var(--good); background: var(--good-soft); }
+.badge.destructive { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+.badge.idempotent { color: var(--fg-dim); border-color: var(--line-bright); background: var(--bg-raised); }
+.badge.open-world { color: var(--accent); border-color: var(--accent-dim); background: var(--accent-soft); }
+.proof {
+  max-width: var(--max);
+  margin: 0 auto;
+  padding: 48px 24px;
+  border-top: 1px solid var(--line);
+}
+.runnerhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.stepcount {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--fg-dim);
+}
+.runnerfoot {
+  margin: 0;
+  padding: 12px 18px;
+  font-size: 0.84rem;
+  color: var(--fg-dim);
+  border-top: 1px solid var(--line);
 }
 .badge {
   display: inline-flex;

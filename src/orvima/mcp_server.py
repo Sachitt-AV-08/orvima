@@ -1,19 +1,24 @@
 """MCP server: let any MCP client drive Orvima's browser.
 
-    orvima mcp                 # stdio
+    orvima mcp                 # stdio (all packs, Sentinel + Trace active)
+    orvima mcp --packs core    # lean browser + gate + router pack (~28 tools)
+    orvima mcp --watch         # also serve live viewport + /phone UI on :8301
 
 Client config (Claude Code / Claude Desktop / Cursor ...):
     { "mcpServers": { "orvima": { "command": "orvima", "args": ["mcp"], "type": "stdio" } } }
 
-Every browse_* tool runs against the session's browser (a demo browser by
-default; ``--mode real`` drives a live Chromium you control).
+Every browse_* tool runs against the session's browser (real mode by default;
+``--mode demo`` drives the offline simulator) and passes through SentinelGate
+and TraceWriter before executing.
 """
 
 from __future__ import annotations
 
 import inspect
+import os
 import sys
-from typing import Any
+import threading
+from typing import Any, get_type_hints
 
 from . import (
     call_router,
@@ -31,8 +36,39 @@ from . import (
     whatsapp,
 )
 from .agent import LazyBrowser, SessionStore
+from .mcp_guard import McpGuard
 
 HIDDEN = ("session", "browser", "_args", "_kw")
+
+CORE_PACKS = frozenset({"browse", "gate", "router", "vision_browser"})
+ALL_PACKS = frozenset(
+    {
+        "browse",
+        "gate",
+        "router",
+        "vision_browser",
+        "mail",
+        "whatsapp",
+        "voice",
+        "voice_call",
+        "voice_phone",
+        "media",
+        "compute",
+        "vision",
+    }
+)
+
+
+def parse_packs(packs: str | None) -> frozenset[str]:
+    """Resolve a pack selector string (``all``, ``core``, or comma-separated names)."""
+    raw = (packs or os.environ.get("ORVIMA_MCP_PACKS", "") or "all").strip().lower()
+    if not raw or raw == "all":
+        return ALL_PACKS
+    if raw == "core":
+        return CORE_PACKS
+    chosen = {part.strip() for part in raw.split(",") if part.strip()}
+    # `browse` is always included when selecting packs unless explicitly omitted.
+    return frozenset(chosen & ALL_PACKS) or CORE_PACKS
 
 
 def _annotations_for(tool_name: str):
@@ -49,6 +85,15 @@ def _annotations_for(tool_name: str):
         return None
 
     b = tool_annotations.for_tool(tool_name)
+    fields = getattr(ToolAnnotations, "model_fields", {})
+    if "read_only_hint" in fields:
+        return ToolAnnotations(
+            title=tool_name.replace("_", " "),
+            read_only_hint=b.read_only,
+            destructive_hint=b.destructive,
+            idempotent_hint=b.idempotent,
+            open_world_hint=b.open_world,
+        )
     return ToolAnnotations(
         title=tool_name.replace("_", " "),
         readOnlyHint=b.read_only,
@@ -58,124 +103,153 @@ def _annotations_for(tool_name: str):
     )
 
 
-def register_tools(server: Any, sess: Any) -> bool:
-    """Register every tool on `server`. Returns whether hints were attached.
+def _bind_callable(
+    fn,
+    *,
+    browser: Any | None = None,
+    guard: McpGuard | None = None,
+    tool_name: str | None = None,
+):
+    """Create an introspectable wrapper around `fn` without fragile stringified types.
 
-    Split out of `run()` so a test can exercise the exact registration path
-    instead of a copy of it. A test that rebuilds the loop itself proves only
-    that the copy works: the original m8ven finding was that the table was
-    correct and the registration silently dropped it.
+    Builds an untyped Python trampoline via `exec` (so the MCP SDK sees a real
+    function with `__name__` and parameter defaults) and attaches resolved type
+    objects via `__annotations__` and `__signature__`. This avoids `NameError` /
+    `InvalidSignature` on `Union`, `Optional`, or `from __future__ import
+    annotations` across Python 3.10–3.13.
     """
-    # Probe whether this SDK generation accepts annotations at all.
-    supports_annotations = "annotations" in inspect.signature(server.tool).parameters
+    name = fn.__name__
+    exposed_name = tool_name or name
+    sig = inspect.signature(fn)
+    params = [
+        p
+        for p in sig.parameters.values()
+        if p.name not in HIDDEN and p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+    ]
 
-    for fn in tools.TOOLS:
-        tool_name = fn.__name__[5:]
-        bound = _bind(sess, fn)
-        kwargs: dict[str, Any] = {"name": tool_name, "description": _doc(fn)}
-        if supports_annotations:
-            annotations = _annotations_for(tool_name)
-            if annotations is not None:
-                kwargs["annotations"] = annotations
-        server.tool(**kwargs)(bound)
+    try:
+        hints = get_type_hints(fn)
+    except Exception:
+        hints = {}
 
-    return supports_annotations
+    call_parts = []
+    new_sig_params = []
+    annotations: dict[str, Any] = {}
+    for p in params:
+        if p.default is not inspect._empty:
+            call_parts.append(f"{p.name}=__defaults[{p.name!r}]")
+        else:
+            call_parts.append(p.name)
+        ann = hints.get(p.name, inspect._empty)
+        if ann is not inspect._empty:
+            annotations[p.name] = ann
+        new_sig_params.append(p.replace(annotation=ann))
+
+    ret_ann = hints.get("return", sig.return_annotation)
+    if ret_ann is not inspect._empty:
+        annotations["return"] = ret_ann
+
+    callsig = ", ".join(call_parts)
+    arglist = ", ".join(p.name for p in params)
+    if browser is not None:
+        if guard is not None:
+            body = (
+                f"def the_tool({callsig}):\n"
+                f"    return __guard.execute_browser(__tool_name, __fn, __browser, {arglist})\n"
+                if arglist
+                else f"def the_tool({callsig}):\n    return __guard.execute_browser(__tool_name, __fn, __browser)\n"
+            )
+        else:
+            body = (
+                f"def the_tool({callsig}):\n    return __fn(__browser, {arglist})\n"
+                if arglist
+                else f"def the_tool({callsig}):\n    return __fn(__browser)\n"
+            )
+    else:
+        body = (
+            f"def the_tool({callsig}):\n    return __fn({arglist})\n"
+            if arglist
+            else f"def the_tool({callsig}):\n    return __fn()\n"
+        )
+
+    ns: dict[str, Any] = {
+        "__fn": fn,
+        "__browser": browser,
+        "__guard": guard,
+        "__tool_name": exposed_name,
+        "__defaults": {p.name: p.default for p in params if p.default is not inspect._empty},
+    }
+    exec(body, ns)  # trusted, static parameter names from our own tool defs
+    tool = ns["the_tool"]
+    tool.__name__ = name
+    tool.__doc__ = _doc(fn)
+    tool.__annotations__ = annotations
+    tool.__signature__ = inspect.Signature(parameters=new_sig_params, return_annotation=ret_ann)
+    return tool
+
+
+def _bind(sess, fn, *, guard: McpGuard | None = None, tool_name: str | None = None):
+    """Bind `fn` to `sess`'s lazy browser (and optional `McpGuard`)."""
+    return _bind_callable(fn, browser=LazyBrowser(sess), guard=guard, tool_name=tool_name)
 
 
 def _bind_mail(fn):
-    """Bind fn for MCP without injecting a browser. Mail tools speak
-    SMTP/IMAP directly and take their own parameters; no session state needed.
-    Produces a real named function the MCP runtime can introspect.
-    """
-    name = fn.__name__
-    sig = inspect.signature(fn)
-    params = [p for p in sig.parameters.values()]
-
-    callsig = ", ".join(
-        p.name + ("=" + repr(p.default) if p.default is not inspect._empty else "")
-        for p in params
-    )
-    arglist = ", ".join(p.name for p in params) if params else ""
-    src = f"def the_tool({callsig}):\n    return __fn({arglist})\n"
-    ns: dict = {"__fn": fn}
-    exec(src, ns)  # trusted, static source from our own tool defs
-    tool = ns["the_tool"]
-    tool.__name__ = name
-    tool.__doc__ = _doc(fn)
-    return tool
+    """Bind a mail tool with no browser injection."""
+    return _bind_callable(fn)
 
 
-def register_mail_tools(server: Any) -> bool:
-    """Register every mail tool on `server`. Returns whether hints were attached.
+def _bind_simple(fn):
+    """Bind a stateless tool with no browser injection."""
+    return _bind_callable(fn)
 
-    Mail tools do not need a session or a browser: they connect directly to an
-    SMTP/IMAP server using credentials from call args or environment variables.
-    """
+
+def _register_group(
+    server: Any,
+    tool_list: tuple,
+    *,
+    strip_prefix: str = "",
+    sess: Any | None = None,
+    guard: McpGuard | None = None,
+) -> bool:
     supports_annotations = "annotations" in inspect.signature(server.tool).parameters
-
-    for fn in mail.MAIL_TOOLS:
-        tool_name = fn.__name__  # mail_send / mail_read, domain-qualified like browse_*
-        bound = _bind_mail(fn)
+    browser = LazyBrowser(sess) if sess is not None else None
+    for fn in tool_list:
+        tool_name = (
+            fn.__name__[len(strip_prefix) :]
+            if strip_prefix and fn.__name__.startswith(strip_prefix)
+            else fn.__name__
+        )
+        bound = _bind_callable(fn, browser=browser, guard=guard, tool_name=tool_name)
         kwargs: dict[str, Any] = {"name": tool_name, "description": _doc(fn)}
         if supports_annotations:
             annotations = _annotations_for(tool_name)
             if annotations is not None:
                 kwargs["annotations"] = annotations
         server.tool(**kwargs)(bound)
-
     return supports_annotations
 
 
-def _bind_simple(fn):
-    """Bind fn for MCP with no injection. Used for tools that take all their
-    parameters from call args (voice, media, compute, whatsapp)."""
-    name = fn.__name__
-    sig = inspect.signature(fn)
-    params = [p for p in sig.parameters.values()]
+def register_tools(server: Any, sess: Any, *, guard: McpGuard | None = None) -> bool:
+    """Register every browse_* tool on `server`. Returns whether hints were attached."""
+    return _register_group(server, tools.TOOLS, strip_prefix="tool_", sess=sess, guard=guard)
 
-    callsig = ", ".join(
-        p.name + ("=" + repr(p.default) if p.default is not inspect._empty else "")
-        for p in params
-    )
-    arglist = ", ".join(p.name for p in params) if params else ""
-    src = f"def the_tool({callsig}):\n    return __fn({arglist})\n"
-    ns: dict = {"__fn": fn}
-    exec(src, ns)
-    tool = ns["the_tool"]
-    tool.__name__ = name
-    tool.__doc__ = _doc(fn)
-    return tool
+
+def register_mail_tools(server: Any) -> bool:
+    """Register every mail tool on `server`. Returns whether hints were attached."""
+    return _register_group(server, mail.MAIL_TOOLS)
 
 
 def register_module_tools(server: Any, tool_list: tuple, prefix: str = "") -> bool:
     """Register a module's tools on the server. Returns whether hints were attached."""
-    supports_annotations = "annotations" in inspect.signature(server.tool).parameters
-
-    for fn in tool_list:
-        tool_name = fn.__name__
-        bound = _bind_simple(fn)
-        kwargs: dict[str, Any] = {"name": tool_name, "description": _doc(fn)}
-        if supports_annotations:
-            annotations = _annotations_for(tool_name)
-            if annotations is not None:
-                kwargs["annotations"] = annotations
-        server.tool(**kwargs)(bound)
-
-    return supports_annotations
+    return _register_group(server, tool_list)
 
 
 def register_prompts(server: Any) -> bool:
-    """Register all prompts on `server`.
-
-    Returns whether the server accepted prompt registrations (mcp >= 2.0).
-    """
-    has_prompt = hasattr(server, "prompt")
-    if not has_prompt:
+    """Register all prompts on `server`. Returns whether the server accepted prompts."""
+    if not hasattr(server, "prompt"):
         return False
 
     for p in prompts.list_prompts():
-        # The SDK expects a function that returns the prompt messages.
-        # We pass the definition as metadata and return a simple template.
         def make_handler(prompt: dict[str, Any]):
             async def handler(arguments: dict[str, Any] | None = None) -> list[dict[str, str]]:
                 return [
@@ -201,28 +275,61 @@ def register_prompts(server: Any) -> bool:
     return True
 
 
-def run(demo: bool = False, name: str = "orvima") -> int:
-    """Build a session + MCP server and serve on stdio. Blocks until stdin closes."""
+def _start_watch_dashboard(sess: Any, guard: McpGuard, port: int = 8301) -> None:
+    """Start the local dashboard + /phone approval UI in a daemon thread."""
+    import uvicorn  # noqa: PLC0415
+
+    from . import api  # noqa: PLC0415
+
+    with api.store._lock:
+        api.store._sessions[sess.id] = sess
+    with api._gate_lock:
+        api._gate = guard.gate
+        api._gate_session_id = sess.id
+        api._gate_status = "off" if not getattr(guard.gate, "enabled", True) else (
+            "on" if getattr(guard.gate, "available", False) else "degraded"
+        )
+
+    app = api.create_app("127.0.0.1")
+
+    def _run_api() -> None:
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+    threading.Thread(target=_run_api, daemon=True, name="orvima-mcp-watch").start()
+    print(f"orvima: live viewport + phone approvals at http://127.0.0.1:{port} (session {sess.id})", file=sys.stderr)
+
+
+def run(
+    demo: bool = False,
+    name: str = "orvima",
+    *,
+    packs: str | None = None,
+    gated: bool = True,
+    watch: bool = False,
+    watch_port: int = 8301,
+) -> int:
+    """Build a session + guarded MCP server and serve on stdio. Blocks until stdin closes."""
     sess = SessionStore().create(mode="demo" if demo else "real")
+    guard: McpGuard | None = McpGuard(sess) if gated else None
+    selected = parse_packs(packs)
     server = _server_class()(name)
 
-    if not register_tools(server, sess):
+    if watch and guard is not None:
+        _start_watch_dashboard(sess, guard, port=watch_port)
+
+    if "browse" in selected and not register_tools(server, sess, guard=guard):
         print(
             "orvima: this mcp SDK predates tool annotations, so readOnlyHint "
             "and destructiveHint are absent. Install mcp>=2 to get them.",
             file=sys.stderr,
         )
 
-    if not register_mail_tools(server):
+    if "mail" in selected and not register_mail_tools(server):
         print(
             "orvima: this mcp SDK predates tool annotations for mail tools.",
             file=sys.stderr,
         )
 
-    # Optional capability groups. Gate registration on the same availability
-    # guards the module's own functions already use, so a missing optional
-    # dependency turns into "that group is absent" rather than a pile of tools
-    # that always return the same unavailable-error.
     _module_groups = [
         ("whatsapp", whatsapp.WHATSAPP_TOOLS, True),
         ("voice", voice.VOICE_TOOLS, getattr(voice, "_EDGE_AVAILABLE", True)),
@@ -236,6 +343,8 @@ def run(demo: bool = False, name: str = "orvima") -> int:
         ("vision", vision.VISION_TOOLS_SIMPLE, True),
     ]
     for mod_name, mod_tools, available in _module_groups:
+        if mod_name not in selected:
+            continue
         if not available:
             if mod_name in ("voice", "voice_call"):
                 print(f"orvima: {mod_name} tools disabled. Install optional voice extras to enable.", file=sys.stderr)
@@ -248,17 +357,8 @@ def run(demo: bool = False, name: str = "orvima") -> int:
                 file=sys.stderr,
             )
 
-    # Browser-bound vision tools (use the user's real Chrome like browse_*)
-    supports_annotations = "annotations" in inspect.signature(server.tool).parameters
-    for fn in vision.VISION_TOOLS_BROWSER:
-        tool_name = fn.__name__
-        bound = _bind(sess, fn)
-        kwargs = {"name": tool_name, "description": _doc(fn)}
-        if supports_annotations:
-            annotations = _annotations_for(tool_name)
-            if annotations is not None:
-                kwargs["annotations"] = annotations
-        server.tool(**kwargs)(bound)
+    if "vision_browser" in selected:
+        _register_group(server, vision.VISION_TOOLS_BROWSER, sess=sess, guard=guard)
 
     if not register_prompts(server):
         print(
@@ -274,33 +374,31 @@ def run(demo: bool = False, name: str = "orvima") -> int:
         )
 
     import asyncio  # noqa: PLC0415
+
     try:
         import nest_asyncio  # noqa: PLC0415
+
         nest_asyncio.apply()
     except ImportError:
         pass
 
     async def _serve() -> None:
-        if hasattr(server, 'create_initialization_options'):
-            # mcp < 2.0 (FastMCP)
+        if hasattr(server, "create_initialization_options"):
             from mcp.server.stdio import stdio_server  # noqa: PLC0415
+
             async with stdio_server() as (read, write):
                 await server.run(read, write, server.create_initialization_options())
         else:
-            # mcp >= 2.0 (MCPServer) - run_stdio_async handles stdio internally
             await server.run_stdio_async()
 
-    # Playwright's sync_playwright().start() leaves a (possibly running) event
-    # loop. Reuse it instead of creating a new one, using the non-deprecated
-    # policy accessor.
     loop = asyncio.get_event_loop_policy().get_event_loop()
     if loop.is_running():
-        # Schedule on the running loop and wait
         future = asyncio.ensure_future(_serve(), loop=loop)
         try:
             loop.run_until_complete(future)
         except RuntimeError:
             import time
+
             while not future.done():
                 time.sleep(0.1)
             if future.exception():
@@ -311,12 +409,7 @@ def run(demo: bool = False, name: str = "orvima") -> int:
 
 
 def register_resources(server: Any, sess: Any) -> bool:
-    """Register read-only MCP resources backed by the live browser/session.
-
-    Resources let clients inspect page and session state without performing
-    an action. They are additive: any registration failure is non-fatal and
-    reported, the same model as tool registration.
-    """
+    """Register read-only MCP resources backed by the live browser/session."""
     if not hasattr(server, "resource"):
         return False
 
@@ -327,7 +420,7 @@ def register_resources(server: Any, sess: Any) -> bool:
             try:
                 snapshot = sess.browser.snapshot()
                 return _json.dumps(snapshot, default=str)
-            except Exception as exc:  # noqa: BLE001 - resource handlers are read-only
+            except Exception as exc:  # noqa: BLE001
                 return _json.dumps({"ok": False, "error": str(exc)})
 
         def _screenshot_resource() -> str:
@@ -369,57 +462,10 @@ def _doc(fn) -> str:
 
 def _server_class():
     try:
-        from mcp.server.fastmcp import (  # mcp < 2.0 (FastMCP)
-            FastMCP as ServerClass,
-        )
+        from mcp.server.fastmcp import FastMCP as ServerClass  # noqa: PLC0415
 
         return ServerClass
     except ImportError:
-        from mcp.server.mcpserver import MCPServer as ServerClass  # mcp >= 2.0
+        from mcp.server.mcpserver import MCPServer as ServerClass  # noqa: PLC0415
 
         return ServerClass
-
-
-def _bind(sess, fn):
-    """Bind fn to sess's browser, producing a real named function the MCP runtime
-    can introspect (v2 rejects functools.partial: it needs __name__/signature).
-    The `session`/`browser` params are hidden from the exposed signature.
-    """
-    name = fn.__name__
-    sig = inspect.signature(fn)
-    params = [p for p in sig.parameters.values() if p.name not in HIDDEN]
-
-    # Preserve original type annotations so fastmcp can introspect them
-    # for its Pydantic arg model (untyped vars broke registration).
-    try:
-        from typing import get_type_hints as _get_hints
-        _hints = _get_hints(fn)
-    except Exception:
-        _hints = {}
-    _pieces = []
-    for _p in params:
-        _piece = _p.name
-        _ann = _hints.get(_p.name)
-        if _ann is not None and _ann is not inspect._empty:
-            _name = getattr(_ann, "__name__", str(_ann))
-            if "." in str(_name):
-                _name = str(_name).rsplit(".", 1)[-1]
-            _piece += ": " + str(_name)
-        else:
-            _piece += ": Any"
-        if _p.default is not inspect._empty:
-            _piece += " = " + repr(_p.default)
-        _pieces.append(_piece)
-    callsig = ", ".join(_pieces)
-    arglist = ", ".join(p.name for p in params) if params else ""
-    src = f"def the_tool({callsig}):\n    return __fn(__browser, {arglist})\n"
-    if not params:
-        src = "def the_tool():\n    return __fn(__browser)\n"
-    # Bind lazily: the sync Playwright object is created on the thread that
-    # first invokes the tool, not at MCP registration time.
-    ns: dict = {"__fn": fn, "__browser": LazyBrowser(sess), "Any": Any}
-    exec(src, ns)  # trusted, static source from our own tool defs
-    tool = ns["the_tool"]
-    tool.__name__ = name
-    tool.__doc__ = _doc(fn)
-    return tool

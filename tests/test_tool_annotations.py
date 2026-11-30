@@ -19,25 +19,38 @@ import re
 
 import pytest
 
-from orvima import compute, gate, mail, media, router, tool_annotations, tools, vision, voice, whatsapp
+from orvima import (
+    call_router,
+    compute,
+    gate,
+    mail,
+    media,
+    router,
+    tool_annotations,
+    tools,
+    vision,
+    voice,
+    voice_call,
+    whatsapp,
+)
 
 mcp_types = pytest.importorskip("mcp.types", reason="mcp SDK not installed")
 
-# 60 tools across all 9 categories, the names they're actually registered as.
 # Browse tool names (registered by register_tools, strip `tool_` prefix).
-# Names actually registered on the wire.
 NAMES = [fn.__name__[5:] for fn in tools.TOOLS]
 
-# All 60 registered tool names (across all 9 categories).
+# All registered tool names across all categories.
 ALL_NAMES = []
 ALL_NAMES += [fn.__name__[5:] for fn in tools.TOOLS]
 ALL_NAMES += [fn.__name__ for fn in mail.MAIL_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in whatsapp.WHATSAPP_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in voice.VOICE_TOOLS]
+ALL_NAMES += [fn.__name__ for fn in voice_call.VOICE_CALL_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in media.MEDIA_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in compute.COMPUTE_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in gate.GATE_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in router.ROUTER_TOOLS]
+ALL_NAMES += [fn.__name__ for fn in call_router.CALL_ROUTER_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in vision.VISION_TOOLS_SIMPLE]
 ALL_NAMES += [fn.__name__ for fn in vision.VISION_TOOLS_BROWSER]
 ALL_NAMES = sorted(set(ALL_NAMES))
@@ -54,16 +67,14 @@ def test_no_annotation_table_entry_goes_unused() -> None:
 
 
 def test_annotations_build_a_valid_types_object() -> None:
+    from orvima import mcp_server
+
     for name in NAMES:
-        ann = mcp_types.ToolAnnotations(
-            title=name.replace("_", " "),
-            readOnlyHint=tool_annotations.for_tool(name).read_only,
-            destructiveHint=tool_annotations.for_tool(name).destructive,
-            idempotentHint=tool_annotations.for_tool(name).idempotent,
-            openWorldHint=tool_annotations.for_tool(name).open_world,
-        )
-        assert isinstance(ann.readOnlyHint, bool)
-        assert isinstance(ann.destructiveHint, bool)
+        ann = mcp_server._annotations_for(name)
+        assert ann is not None
+        wire = ann.model_dump(by_alias=True)
+        assert isinstance(wire["readOnlyHint"], bool)
+        assert isinstance(wire["destructiveHint"], bool)
 
 
 def test_an_unannotated_tool_raises_instead_of_defaulting() -> None:
@@ -89,10 +100,11 @@ def test_the_server_actually_passes_annotations_to_the_sdk() -> None:
     ann = mcp_server._annotations_for("browse_click")
     assert ann is not None, "_annotations_for returned None on an SDK that supports them"
     # ToolAnnotations exposes snake_case attributes with camelCase aliases on the wire.
-    assert ann.destructiveHint is True
-    assert ann.readOnlyHint is False
+    wire = ann.model_dump(by_alias=True)
+    assert wire["destructiveHint"] is True
+    assert wire["readOnlyHint"] is False
 
-    assert mcp_server._annotations_for("browse_snapshot").readOnlyHint is True
+    assert mcp_server._annotations_for("browse_snapshot").model_dump(by_alias=True)["readOnlyHint"] is True
 
 
 def _advertised(server) -> dict:

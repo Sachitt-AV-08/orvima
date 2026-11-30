@@ -156,56 +156,39 @@
   if (!otherTerm || !orvimaTerm) return;
 
   const otherLines = [
-    { cls: 'tool', text: '$ browse_click { selector: "button.delete" }' },
-    { cls: 'ok', text: '{ "ok": true, "clicked": true }' },
+    { cls: 'tool', text: '$ browse_click(selector="button.delete")' },
+    { cls: 'ok', text: '-> ok=True (dispatched)' },
     { cls: 'meta', text: '// never re-reads DOM' },
     { cls: 'meta', text: '// no verification' },
-    { cls: 'fail', text: '// button was disabled → silent fail' }
+    { cls: 'fail', text: '// button was disabled -> silent fail' }
   ];
 
   const orvimaLines = [
-    { cls: 'tool', text: '$ browse_click { selector: "button.delete" }' },
-    { cls: 'meta', text: 'click dispatched → re-reading DOM...' },
-    { cls: 'ok', text: '{ "ok": true, "verified": true, "dom_changed": true }' },
+    { cls: 'tool', text: '$ browse_click(selector="button.delete")' },
+    { cls: 'meta', text: 'click dispatched -> re-reading DOM...' },
+    { cls: 'ok', text: '-> ok=True, verified=True, dom_changed=True' },
     { cls: 'meta', text: '// verified: DOM mutation confirmed' },
-    { cls: 'gate-warn', text: '// if gate triggers: verified: false, reason logged' }
+    { cls: 'gate-warn', text: '// if gate triggers: ok=False, held=True, reason logged' }
   ];
 
-  function animateTerm(term, lines, delay = 150) {
-    let i = 0;
-    function next() {
-      if (i >= lines.length) return;
+  function paintImmediate(term, lines) {
+    lines.forEach(item => {
       const line = document.createElement('div');
       line.className = 'line';
-      if (lines[i].cls) {
+      if (item.cls) {
         const span = document.createElement('span');
-        span.className = lines[i].cls;
-        span.textContent = lines[i].text;
+        span.className = item.cls;
+        span.textContent = item.text;
         line.appendChild(span);
       } else {
-        line.textContent = lines[i].text;
+        line.textContent = item.text;
       }
       term.appendChild(line);
-      term.scrollTop = term.scrollHeight;
-      i++;
-      setTimeout(next, delay);
-    }
-    next();
+    });
   }
 
-  const diffObserver = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      if (entry.isIntersecting) {
-        const termEl = entry.target;
-        if (termEl.id === 'term-other') animateTerm(otherTerm, otherLines);
-        else if (termEl.id === 'term-orvima') animateTerm(orvimaTerm, orvimaLines);
-        diffObserver.unobserve(entry.target);
-      }
-    });
-  }, { threshold: 0.5 });
-
-  diffObserver.observe(otherTerm);
-  diffObserver.observe(orvimaTerm);
+  paintImmediate(otherTerm, otherLines);
+  paintImmediate(orvimaTerm, orvimaLines);
 })();
 
 // ---- Scroll reveal ----

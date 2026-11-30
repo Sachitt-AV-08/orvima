@@ -139,10 +139,59 @@ def cmd_serve(host: str, port: int, mode: str) -> int:
     return uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
-def cmd_mcp(mode: str) -> int:
+def cmd_mcp(
+    mode: str,
+    *,
+    packs: str | None = None,
+    watch: bool = False,
+    watch_port: int = 8301,
+) -> int:
     from .mcp_server import run  # noqa: PLC0415
 
-    return run(demo=(mode == "demo"), name="orvima")
+    return run(demo=(mode == "demo"), name="orvima", packs=packs, watch=watch, watch_port=watch_port)
+
+
+def cmd_proxy(command: list[str], *, trace_dir: str | None = None) -> int:
+    from .proxy import run_stdio_proxy  # noqa: PLC0415
+
+    cmd = command[1:] if command and command[0] == "--" else command
+    return run_stdio_proxy(cmd, trace_dir=trace_dir)
+
+
+def cmd_trace(action: str, trace_file: str, out: str | None = None) -> int:
+    from . import trace  # noqa: PLC0415
+
+    events = trace.read_trace(trace_file)
+    if action == "audit":
+        report = trace.audit(events)
+        _out(report)
+        clean = (
+            not report["chain_problems"]
+            and not report["ordering_violations"]
+            and not report["ungated_effects"]
+        )
+        return 0 if clean else 1
+    if action == "view":
+        from .flight_recorder import write_flight_recorder  # noqa: PLC0415
+
+        dst = write_flight_recorder(trace_file, out_path=out)
+        print(str(dst))
+        return 0
+    return 2
+
+
+def cmd_learn(
+    trace_file: str,
+    *,
+    name: str,
+    out: str | None = None,
+    triggers: list[str] | None = None,
+) -> int:
+    from .learner import save_learned_recipe  # noqa: PLC0415
+
+    dst = save_learned_recipe(trace_file, name=name, out_path=out, triggers=triggers)
+    print(str(dst))
+    return 0
 
 
 def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
@@ -526,6 +575,28 @@ def main(argv: list[str] | None = None) -> int:
 
     p_mcp = sub.add_parser("mcp", help="stdio MCP server for any AI tool")
     p_mcp.add_argument("--mode", default=None, choices=["demo", "real"])
+    p_mcp.add_argument(
+        "--packs",
+        default=None,
+        help="tool packs: all (default), core (~28 browser/gate tools), or comma list",
+    )
+    p_mcp.add_argument("--watch", action="store_true", help="start live viewport + /phone approval server")
+    p_mcp.add_argument("--port", type=int, default=8301, help="port for --watch dashboard (default 8301)")
+
+    p_proxy = sub.add_parser("proxy", help="wrap any stdio MCP server behind Orvima SentinelGate + trace")
+    p_proxy.add_argument("--trace-dir", default=None, help="directory for hash-chained proxy traces")
+    p_proxy.add_argument("proxy_cmd", nargs=argparse.REMAINDER, help="downstream MCP command (after --)")
+
+    p_trace = sub.add_parser("trace", help="audit or render an orvima.trace/1 JSONL log")
+    p_trace.add_argument("trace_action", choices=["audit", "view"])
+    p_trace.add_argument("trace_file", help="path to .jsonl trace file")
+    p_trace.add_argument("--out", default=None, help="output HTML path for `trace view`")
+
+    p_learn = sub.add_parser("learn", help="compile a verified trace JSONL into a deterministic Errand recipe")
+    p_learn.add_argument("trace_file", help="path to .jsonl trace file")
+    p_learn.add_argument("--name", required=True, help="recipe name")
+    p_learn.add_argument("--out", default=None, help="destination .json path")
+    p_learn.add_argument("--trigger", action="append", dest="triggers", help="trigger phrase (repeatable)")
 
     p_run = sub.add_parser("run", help="run a goal as a headless agent loop")
     p_run.add_argument("goal")
@@ -567,7 +638,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "serve":
             return cmd_serve(args.host, args.port, mode)
         if args.command == "mcp":
-            return cmd_mcp(mode)
+            return cmd_mcp(
+                mode,
+                packs=getattr(args, "packs", None),
+                watch=getattr(args, "watch", False),
+                watch_port=getattr(args, "port", 8301),
+            )
+        if args.command == "proxy":
+            return cmd_proxy(args.proxy_cmd, trace_dir=args.trace_dir)
+        if args.command == "trace":
+            return cmd_trace(args.trace_action, args.trace_file, out=args.out)
+        if args.command == "learn":
+            return cmd_learn(args.trace_file, name=args.name, out=args.out, triggers=args.triggers)
         if args.command == "run":
             return cmd_run(
                 args.goal, mode, args.max_steps, notify=(args.notify or os.environ.get("ORVIMA_VOICE_NOTIFY") == "1")
