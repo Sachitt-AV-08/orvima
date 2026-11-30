@@ -563,6 +563,13 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
         return dashboard_page()
 
+    @app.get("/hud", include_in_schema=False)
+    def hud():
+        """Wispr-style ambient floating HUD served locally."""
+        from .hud import hud_page  # noqa: PLC0415
+
+        return hud_page()
+
     # ------------------------------------------------------------ owner ----
     @app.get("/owner", include_in_schema=False)
     def owner():

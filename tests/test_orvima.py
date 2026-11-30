@@ -252,14 +252,13 @@ def test_real_mode_without_llm_is_a_grid_error():
 
 
 def test_channel_detection(monkeypatch):
-    import os
+    import shutil
     import sys
+    from pathlib import Path
 
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.delenv("ORVIMA_BROWSER", raising=False)
-    monkeypatch.setattr(os.path, "exists", lambda _p: False)
-    import shutil
-
+    monkeypatch.setattr(Path, "exists", lambda _self: False)
     monkeypatch.setattr(shutil, "which", lambda _cmd: None)
     from orvima.browser import detect_channel
 

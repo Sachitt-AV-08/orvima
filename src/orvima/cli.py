@@ -194,6 +194,12 @@ def cmd_learn(
     return 0
 
 
+def cmd_hud(url: str = "http://127.0.0.1:8301") -> int:
+    from .hud import launch_desktop_hud  # noqa: PLC0415
+
+    return launch_desktop_hud(base_url=url, token=os.environ.get("ORVIMA_API_TOKEN", ""))
+
+
 def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
     from .agent import AgentLoop, SessionStore  # noqa: PLC0415
 
@@ -612,6 +618,9 @@ def main(argv: list[str] | None = None) -> int:
     p_doctor = sub.add_parser("doctor", help="health check: browser, profile, port, LLM, MCP")
     p_doctor.add_argument("--fix", action="store_true", help="install missing optional dependencies when possible")
 
+    p_hud = sub.add_parser("hud", help="launch the sleek Wispr-style ambient desktop pill HUD")
+    p_hud.add_argument("--url", default="http://127.0.0.1:8301", help="local Orvima API URL")
+
     args = parser.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -667,6 +676,8 @@ def main(argv: list[str] | None = None) -> int:
             return bench_main(bench_argv)
         if args.command == "doctor":
             return cmd_doctor(mode, fix=getattr(args, "fix", False))
+        if args.command == "hud":
+            return cmd_hud(url=args.url)
         return 2
     except Exception as exc:  # noqa: BLE001 - friendly CLI errors
         print(f"orvima: {exc}", file=sys.stderr)

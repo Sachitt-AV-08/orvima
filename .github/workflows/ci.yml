@@ -48,7 +48,7 @@ jobs:
       - name: Install without Sentinel
         run: uv sync --extra mcp --extra dev
       - name: Test fail-closed gate behavior
-        run: uv run --no-sync pytest --cov=orvima -k "failclosed or gate_api or gate"
+        run: uv run --no-sync pytest --no-cov tests/test_gate_failclosed.py tests/test_gate_api.py tests/test_gate.py tests/test_gate_tools.py tests/test_sentinel_gate.py
 
   build-smoke:
     runs-on: ubuntu-latest

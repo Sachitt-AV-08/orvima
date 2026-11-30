@@ -58,3 +58,56 @@ def test_sentinel_cli_commands_with_hashing_backend(capsys) -> None:
     assert sentinel_cli.main(["--backend", "hashing", "bench", "--rounds", "1"]) == 0
     capsys.readouterr()
     assert sentinel_cli.main(["--backend", "hashing", "doctor"]) == 0
+
+
+def test_context_render_and_classifier_paths() -> None:
+    from orvima.context import ContextBudget, render_transcript
+    from orvima.sentinel.classify import Classifier
+    from orvima.sentinel.types import Choice, Noul, Score
+
+    clf = Classifier(HashingEmbedder())
+    assert 0.0 <= clf.ask("delete everything", Noul("is destructive")).value <= 1.0
+    assert clf.ask("read article", Choice(options=[("safe", "read"), ("risky", "delete")])).value in ("safe", "risky")
+    assert 0.0 <= clf.ask("checkout", Score(labels=["low", "high"])).value <= 1.0
+
+    history = [
+        {"kind": "tool_result", "step": i, "tool": "browse_snapshot", "args": {}, "result": {"ok": True}}
+        for i in range(1, 10)
+    ]
+    history.append({"kind": "error", "step": 10, "error": "boom"})
+    rendered = render_transcript(history, budget=ContextBudget(detail_steps=2, max_chars=250))
+    assert "error" in rendered
+
+
+def test_cli_doctor_fix_and_main_subcommands(monkeypatch, capsys) -> None:
+    import subprocess
+
+    from orvima import cli, hud
+
+    # Empty argv prints help cleanly
+    assert cli.main([]) == 0
+
+    # HUD subcommand delegates cleanly
+    launched: list[str] = []
+    monkeypatch.setattr(
+        hud, "launch_desktop_hud", lambda base_url="http://127.0.0.1:8301", token=None: launched.append(base_url) or 0
+    )
+    assert cli.main(["hud", "--url", "http://127.0.0.1:9999"]) == 0
+    assert launched == ["http://127.0.0.1:9999"]
+
+    # Doctor in demo mode with _doctor_fix branches exercised
+    monkeypatch.setattr(cli, "_optional_module", lambda name: False)
+    monkeypatch.setattr(cli, "_optional_tesseract", lambda: False)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(args=a[0], returncode=1),
+    )
+    monkeypatch.setattr("shutil.which", lambda name: "uv" if name == "uv" else None)
+    cli._doctor_fix()
+    monkeypatch.setenv("ORVIMA_MODE", "demo")
+    monkeypatch.setenv("ORVIMA_BROWSER", "")
+    assert cli.main(["--browser", "chrome", "doctor"]) in (0, 1)
+    captured = capsys.readouterr()
+    assert "--browser chrome has no effect in demo mode" in captured.err
+
