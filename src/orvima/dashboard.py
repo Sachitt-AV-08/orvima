@@ -148,6 +148,7 @@ PAGE = """<!doctype html>
     display: flex; align-items: center; justify-content: center;
   }
   img.frame { width: 100%; height: 100%; object-fit: contain; display: block; }
+  img.frame:not([src]), img.frame[src=""] { display: none; }
   .viewport-hint { position: absolute; color: var(--dim); font-size: .88rem; pointer-events: none; }
 
   ol#transcript { list-style: none; margin: 0; padding: 0; max-height: 38vh; overflow-y: auto; font-size: .85rem; }
