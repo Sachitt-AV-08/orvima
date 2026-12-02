@@ -200,6 +200,29 @@ def cmd_hud(url: str = "http://127.0.0.1:8301") -> int:
     return launch_desktop_hud(base_url=url, token=os.environ.get("ORVIMA_API_TOKEN", ""))
 
 
+def cmd_jarvis(host: str = "127.0.0.1", port: int = 8301, mode: str = "real") -> int:
+    """Start the local control API/UI and launch the ambient desktop pill HUD together."""
+    import threading  # noqa: PLC0415
+
+    import uvicorn  # noqa: PLC0415
+
+    problem = check_bind(host)
+    if problem:
+        print(f"orvima: {problem}", file=sys.stderr)
+        return 1
+    _mode_env(mode)
+    from .api import create_app  # noqa: PLC0415
+
+    app = create_app(host)
+    threading.Thread(
+        target=lambda: uvicorn.run(app, host=host, port=port, log_level="warning"),
+        daemon=True,
+        name="orvima-jarvis-api",
+    ).start()
+    print(f"orvima jarvis listening on http://{host}:{port} (dashboard /, ambient HUD /hud)")
+    return cmd_hud(url=f"http://{host}:{port}")
+
+
 def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
     from .agent import AgentLoop, SessionStore  # noqa: PLC0415
 
@@ -621,6 +644,11 @@ def main(argv: list[str] | None = None) -> int:
     p_hud = sub.add_parser("hud", help="launch the sleek Wispr-style ambient desktop pill HUD")
     p_hud.add_argument("--url", default="http://127.0.0.1:8301", help="local Orvima API URL")
 
+    p_jarvis = sub.add_parser("jarvis", help="start local control API + UI and ambient pill HUD together")
+    p_jarvis.add_argument("--host", default="127.0.0.1")
+    p_jarvis.add_argument("--port", type=int, default=8301)
+    p_jarvis.add_argument("--mode", choices=["real", "demo"], default=None)
+
     args = parser.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -678,6 +706,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_doctor(mode, fix=getattr(args, "fix", False))
         if args.command == "hud":
             return cmd_hud(url=args.url)
+        if args.command == "jarvis":
+            return cmd_jarvis(host=args.host, port=args.port, mode=mode)
         return 2
     except Exception as exc:  # noqa: BLE001 - friendly CLI errors
         print(f"orvima: {exc}", file=sys.stderr)

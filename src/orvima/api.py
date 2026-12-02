@@ -424,7 +424,12 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     # ----------------------------------------------------------- meta ----
     @app.get("/api/health")
     def health() -> dict:
-        return {"ok": True, "version": __version__, "sessions": len(store.list())}
+        return {
+            "ok": True,
+            "version": __version__,
+            "sessions": len(store.list()),
+            "mode": _default_session_mode(),
+        }
 
     @app.get("/api/tools")
     def tools_list() -> dict:

@@ -258,7 +258,7 @@ HUD_PAGE = """<!doctype html>
       const r = await api("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "real", goal }),
+        body: JSON.stringify({ goal }),
       });
       el("cmd-input").value = "";
       el("hud-msg").textContent = "running session " + r.session.id;
@@ -417,20 +417,77 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
     dim = "#8b949e"
     ok_col = "#3fb950"
     no_col = "#f85149"
+    trans_key = "#010203"
+    use_capsule = sys.platform.startswith("win") and hasattr(tk, "Canvas")
 
-    root.configure(bg=border)
-    inner = tk.Frame(root, bg=bg, padx=14, pady=8)
-    inner.pack(padx=1, pady=1, fill="both", expand=True)
+    if use_capsule:
+        try:
+            root.configure(bg=trans_key)
+            root.attributes("-transparentcolor", trans_key)
+        except Exception:
+            use_capsule = False
+
+    if use_capsule:
+        canvas = tk.Canvas(root, bg=trans_key, highlightthickness=0, bd=0)
+        canvas.pack(fill="both", expand=True)
+        inner = tk.Frame(canvas, bg=bg, padx=14, pady=6)
+        win_item = canvas.create_window(10, 6, window=inner, anchor="nw")
+    else:
+        canvas = None
+        win_item = None
+        root.configure(bg=border)
+        inner = tk.Frame(root, bg=bg, padx=14, pady=8)
+        inner.pack(padx=1, pady=1, fill="both", expand=True)
 
     top = tk.Frame(inner, bg=bg)
     top.pack(fill="x")
 
     dot = tk.Label(top, text="●", bg=bg, fg=accent, font=("Segoe UI", 10))
-    dot.pack(side="left", padx=(0, 8))
+    dot.pack(side="left", padx=(0, 7))
 
     status_var = tk.StringVar(value="orvima · idle")
     lbl = tk.Label(top, textvariable=status_var, bg=bg, fg=dim, font=("Consolas", 10))
     lbl.pack(side="left")
+
+    cmd_open = {"on": False}
+    cmd_frame = tk.Frame(inner, bg=bg)
+    goal_entry = None
+    if hasattr(tk, "Entry"):
+        goal_var = tk.StringVar(value="")
+        goal_entry = tk.Entry(
+            cmd_frame,
+            textvariable=goal_var,
+            bg="#12161f",
+            fg=fg,
+            insertbackground=accent,
+            relief="flat",
+            width=30,
+            font=("Segoe UI", 9),
+        )
+        goal_entry.pack(side="left", padx=(0, 6), ipady=3)
+
+        def _submit_goal(_ev=None) -> None:
+            goal = goal_var.get().strip()
+            if not goal:
+                return
+            try:
+                _post_json(f"{base_url.rstrip('/')}/api/sessions", {"goal": goal}, token=token)
+                goal_var.set("")
+                cmd_open["on"] = False
+            except Exception:
+                pass
+            _refresh()
+
+        goal_entry.bind("<Return>", _submit_goal)
+        tk.Button(
+            cmd_frame,
+            text="Run",
+            bg=accent,
+            fg="#141004",
+            relief="flat",
+            padx=9,
+            command=_submit_goal,
+        ).pack(side="left")
 
     action_frame = tk.Frame(inner, bg=bg)
     current_approval: dict = {"id": None}
@@ -464,53 +521,102 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
         command=lambda: _answer(False),
     ).pack(side="left")
 
-    def _place_pill(width: int, height: int) -> None:
+    def _draw_capsule(width: int, height: int, stroke: str) -> None:
+        if canvas is None or win_item is None:
+            return
+        canvas.configure(width=width, height=height)
+        canvas.delete("pillbg")
+        r = min(19, height // 2 - 1)
+        x0, y0, x1, y1 = 1, 1, width - 2, height - 2
+        pts = [
+            x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r,
+            x1, y1 - r, x1, y1, x1 - r, y1, x0 + r, y1,
+            x0, y1, x0, y1 - r, x0, y0 + r, x0, y0,
+        ]
+        canvas.create_polygon(pts, smooth=True, fill=bg, outline=stroke, width=1.5, tags="pillbg")
+        canvas.coords(win_item, 12, 4)
+        canvas.tag_raise(win_item)
+
+    def _place_pill(width: int, height: int, stroke: str = border) -> None:
         sw = root.winfo_screenwidth()
         sh = root.winfo_screenheight()
         x = (sw - width) // 2
         y = sh - height - 56
+        _draw_capsule(width, height, stroke)
         root.geometry(f"{width}x{height}+{x}+{y}")
 
     def _start_drag(ev) -> None:
         root._drag_x = ev.x  # type: ignore[attr-defined]
         root._drag_y = ev.y  # type: ignore[attr-defined]
+        root._moved = False  # type: ignore[attr-defined]
 
     def _on_drag(ev) -> None:
-        x = root.winfo_x() + ev.x - getattr(root, "_drag_x", 0)
-        y = root.winfo_y() + ev.y - getattr(root, "_drag_y", 0)
+        dx = ev.x - getattr(root, "_drag_x", 0)
+        dy = ev.y - getattr(root, "_drag_y", 0)
+        if abs(dx) > 3 or abs(dy) > 3:
+            root._moved = True  # type: ignore[attr-defined]
+        x = root.winfo_x() + dx
+        y = root.winfo_y() + dy
         root.geometry(f"+{x}+{y}")
+
+    def _on_click(_ev) -> None:
+        if getattr(root, "_moved", False) or goal_entry is None:
+            return
+        cmd_open["on"] = not cmd_open["on"]
+        _refresh()
+        if cmd_open["on"]:
+            goal_entry.focus_set()
 
     for widget in (inner, top, lbl, dot):
         widget.bind("<ButtonPress-1>", _start_drag)
         widget.bind("<B1-Motion>", _on_drag)
+        widget.bind("<ButtonRelease-1>", _on_click)
     root.bind("<Escape>", lambda _e: root.destroy())
+
+    bars = ("▁▂▃", "▂▄▂", "▃▅▃", "▂▃▁")
+    beat = {"i": 0}
 
     def _refresh() -> None:
         info = compute_hud_state(base_url)
-        status_var.set(info["label"])
         st = info["state"]
+        beat["i"] = (beat["i"] + 1) % len(bars)
         if st == "hold" and info["approval"]:
+            status_var.set(info["label"])
             dot.configure(fg=no_col)
             lbl.configure(fg=fg)
             current_approval["id"] = info["approval"].get("id")
+            cmd_frame.pack_forget()
             if not action_frame.winfo_ismapped():
                 action_frame.pack(pady=(8, 0))
-            _place_pill(360, 82)
-        elif st == "active":
-            dot.configure(fg=ok_col)
+            _place_pill(370, 84, accent)
+        elif cmd_open["on"]:
+            status_var.set("orvima · ask Jarvis")
+            dot.configure(fg=accent)
             lbl.configure(fg=fg)
             current_approval["id"] = None
             action_frame.pack_forget()
-            _place_pill(290, 40)
+            if not cmd_frame.winfo_ismapped():
+                cmd_frame.pack(pady=(6, 0))
+            _place_pill(370, 82, accent)
+        elif st == "active":
+            status_var.set(f"{bars[beat['i']]} {info['label']}")
+            dot.configure(fg=ok_col)
+            lbl.configure(fg=fg)
+            current_approval["id"] = None
+            cmd_frame.pack_forget()
+            action_frame.pack_forget()
+            _place_pill(300, 40, ok_col)
         else:
+            status_var.set(info["label"])
             dot.configure(fg=accent if st == "idle" else dim)
             lbl.configure(fg=dim)
             current_approval["id"] = None
+            cmd_frame.pack_forget()
             action_frame.pack_forget()
-            _place_pill(210, 38)
+            _place_pill(220, 38, border)
         root.after(1500, _refresh)
 
-    _place_pill(210, 38)
+    _place_pill(220, 38, border)
     root.after(100, _refresh)
     root.mainloop()
     return 0

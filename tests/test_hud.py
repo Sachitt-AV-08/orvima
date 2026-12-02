@@ -18,6 +18,8 @@ def test_hud_route_serves_xss_safe_single_file_page() -> None:
     assert "innerHTML" not in hud.HUD_PAGE
     assert "textContent" in hud.HUD_PAGE
     assert "URLSearchParams" not in hud.HUD_PAGE
+    health = client.get("/api/health").json()
+    assert health["mode"] in ("demo", "real")
 
 
 def test_compute_hud_state_transitions(monkeypatch) -> None:
@@ -112,6 +114,24 @@ def test_hud_desktop_widget_with_fake_tk(monkeypatch) -> None:
         def bind(self, *a, **kw):
             pass
 
+        def create_window(self, *_a, **_kw):
+            return 1
+
+        def delete(self, *_a):
+            pass
+
+        def create_polygon(self, *_a, **_kw):
+            return 2
+
+        def coords(self, *_a):
+            pass
+
+        def tag_raise(self, *_a):
+            pass
+
+        def focus_set(self):
+            pass
+
     class _FakeRoot(_FakeWidget):
         def overrideredirect(self, _v):
             pass
@@ -151,6 +171,8 @@ def test_hud_desktop_widget_with_fake_tk(monkeypatch) -> None:
     fake_tk.Frame = _FakeWidget
     fake_tk.Label = _FakeWidget
     fake_tk.Button = _FakeWidget
+    fake_tk.Canvas = _FakeWidget
+    fake_tk.Entry = _FakeWidget
     fake_tk.StringVar = lambda value="": types.SimpleNamespace(set=lambda v: None, get=lambda: value)
     monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
     monkeypatch.setattr(

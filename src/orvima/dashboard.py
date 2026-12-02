@@ -555,8 +555,9 @@ PAGE = """<!doctype html>
     applyToken();
     try {
       const health = await api("/api/health");
+      if (health.mode === "demo" || health.mode === "real") el("mode").value = health.mode;
       el("stats").textContent = "orvima " + (health.version || "?") + " · " +
-        (health.sessions || 0) + " session(s)";
+        (health.mode || "real") + " · " + (health.sessions || 0) + " session(s)";
     } catch (e) { el("stats").textContent = "server not reachable"; }
     refreshSessions();
     pollApprovals();

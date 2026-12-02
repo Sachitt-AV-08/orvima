@@ -95,6 +95,11 @@ def test_cli_doctor_fix_and_main_subcommands(monkeypatch, capsys) -> None:
     assert cli.main(["hud", "--url", "http://127.0.0.1:9999"]) == 0
     assert launched == ["http://127.0.0.1:9999"]
 
+    monkeypatch.setenv("ORVIMA_MODE", "demo")
+    monkeypatch.setattr("uvicorn.run", lambda *a, **kw: None)
+    assert cli.main(["jarvis", "--mode", "demo", "--port", "8399"]) == 0
+    assert launched == ["http://127.0.0.1:9999", "http://127.0.0.1:8399"]
+
     # Doctor in demo mode with _doctor_fix branches exercised
     monkeypatch.setattr(cli, "_optional_module", lambda name: False)
     monkeypatch.setattr(cli, "_optional_tesseract", lambda: False)
