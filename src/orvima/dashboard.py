@@ -152,14 +152,13 @@ DASHBOARD_PAGE = """<!doctype html>
   /* 3-pane Operator workbench */
   .layout {
     display: grid;
-    grid-template-columns: 270px minmax(0, 1fr) 330px;
+    grid-template-columns: 265px minmax(0, 1fr) 320px;
     gap: .95rem;
     align-items: start;
   }
   .layout > *, .panel, .composer, .browser-bezel { min-width: 0; }
-  @media (max-width: 1180px) {
-    .layout { grid-template-columns: 260px minmax(0, 1fr); }
-    .inspector-col { grid-column: 1 / -1; }
+  @media (max-width: 1240px) {
+    .layout { grid-template-columns: 220px minmax(0, 1fr) 265px; gap: .75rem; }
   }
   @media (max-width: 860px) {
     .layout { grid-template-columns: minmax(0, 1fr); }
@@ -289,6 +288,7 @@ DASHBOARD_PAGE = """<!doctype html>
   }
   img.frame { width: 100%; height: 100%; object-fit: contain; display: block; background: #05070a; }
   img.frame:not([src]), img.frame[src=""] { display: none; }
+  img.frame.demo-thumb { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
   .viewport-hint {
     max-width: 470px; text-align: center; padding: 1.5rem 1.25rem;
@@ -547,6 +547,26 @@ DASHBOARD_PAGE = """<!doctype html>
 
   // ----------------------------------------------------------------- presets
 
+  async function dispatchGoal(sessionId, goal) {
+    if (!goal) return;
+    try {
+      await api("/api/sessions/" + encodeURIComponent(sessionId) + "/goal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal }),
+      });
+    } catch (e) {}
+  }
+
+  async function refreshHealth() {
+    try {
+      const health = await api("/api/health");
+      if (health.mode === "demo" || health.mode === "real") el("mode").value = health.mode;
+      el("stats").textContent = "orvima " + (health.version || "?") + " · " +
+        (health.mode || "real") + " · " + (health.sessions || 0) + " session(s)";
+    } catch (e) { el("stats").textContent = "server not reachable"; }
+  }
+
   async function launchPreset(key, autoSubmit) {
     const p = PRESETS[key];
     if (!p) return;
@@ -563,7 +583,9 @@ DASHBOARD_PAGE = """<!doctype html>
         body: JSON.stringify({ mode: el("mode").value, start_url: p.url, goal: p.goal }),
       });
       select(r.session.id);
+      await dispatchGoal(r.session.id, p.goal);
       await refreshSessions();
+      refreshHealth();
     } catch (e) { el("err").textContent = e.message || "create failed"; }
   }
 
@@ -661,8 +683,16 @@ DASHBOARD_PAGE = """<!doctype html>
         el("step-count").textContent = eventCount + " event" + (eventCount === 1 ? "" : "s");
         list.scrollTop = list.scrollHeight;
       } else if (data.type === "frame" && data.png_b64) {
-        el("frame").src = "data:image/png;base64," + data.png_b64;
-        el("viewport-hint").hidden = true;
+        const img = el("frame");
+        img.onload = () => {
+          if (img.naturalWidth > 32) {
+            img.className = "frame";
+            el("viewport-hint").hidden = true;
+          } else {
+            img.className = "frame demo-thumb";
+          }
+        };
+        img.src = "data:image/png;base64," + data.png_b64;
       } else if (data.type === "status") {
         setStatus(data.status || "idle");
       }
@@ -805,10 +835,11 @@ DASHBOARD_PAGE = """<!doctype html>
   el("create").addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
+      const goal = el("goal").value.trim();
       const body = {
         mode: el("mode").value,
         start_url: el("start_url").value.trim(),
-        goal: el("goal").value.trim(),
+        goal,
       };
       const r = await api("/api/sessions", {
         method: "POST",
@@ -818,18 +849,15 @@ DASHBOARD_PAGE = """<!doctype html>
       el("start_url").value = "";
       el("goal").value = "";
       select(r.session.id);
+      await dispatchGoal(r.session.id, goal);
       await refreshSessions();
+      refreshHealth();
     } catch (e) { el("err").textContent = e.message || "create failed"; }
   });
 
   (async () => {
     applyToken();
-    try {
-      const health = await api("/api/health");
-      if (health.mode === "demo" || health.mode === "real") el("mode").value = health.mode;
-      el("stats").textContent = "orvima " + (health.version || "?") + " · " +
-        (health.mode || "real") + " · " + (health.sessions || 0) + " session(s)";
-    } catch (e) { el("stats").textContent = "server not reachable"; }
+    await refreshHealth();
     refreshSessions();
     pollApprovals();
     setInterval(refreshSessions, 3000);

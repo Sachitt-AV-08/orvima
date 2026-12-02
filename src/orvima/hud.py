@@ -260,6 +260,11 @@ HUD_PAGE = """<!doctype html>
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ goal }),
       });
+      await api("/api/sessions/" + encodeURIComponent(r.session.id) + "/goal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal }),
+      });
       el("cmd-input").value = "";
       el("hud-msg").textContent = "running session " + r.session.id;
       tick();
@@ -471,7 +476,11 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
             if not goal:
                 return
             try:
-                _post_json(f"{base_url.rstrip('/')}/api/sessions", {"goal": goal}, token=token)
+                base = base_url.rstrip("/")
+                created = _post_json(f"{base}/api/sessions", {"goal": goal}, token=token)
+                sid = (created.get("session") or {}).get("id")
+                if sid:
+                    _post_json(f"{base}/api/sessions/{sid}/goal", {"goal": goal}, token=token)
                 goal_var.set("")
                 cmd_open["on"] = False
             except Exception:
