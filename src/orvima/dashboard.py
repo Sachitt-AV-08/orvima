@@ -231,11 +231,16 @@ DASHBOARD_PAGE = """<!doctype html>
   .preset:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
   form#create { display: grid; gap: .55rem; }
   .create-row {
-    display: grid; grid-template-columns: 160px minmax(0, 1fr) auto;
+    display: grid; grid-template-columns: 150px minmax(110px, 1fr) auto;
     gap: .5rem; align-items: center;
+  }
+  @media (max-width: 1120px) {
+    .create-row { grid-template-columns: 145px minmax(0, 1fr); }
+    .create-row button { grid-column: 1 / -1; }
   }
   @media (max-width: 680px) {
     .create-row { grid-template-columns: 1fr; }
+    .create-row button { grid-column: auto; }
   }
   form#create textarea {
     min-height: 52px; max-height: 110px;
@@ -291,7 +296,8 @@ DASHBOARD_PAGE = """<!doctype html>
   img.frame.demo-thumb { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
   .viewport-hint {
-    max-width: 470px; text-align: center; padding: 1.5rem 1.25rem;
+    width: calc(100% - 1.5rem); max-width: 470px; margin: .75rem;
+    text-align: center; padding: 1.35rem 1.15rem;
     background: rgba(12, 15, 22, 0.88);
     border: 1px solid var(--line-hi);
     border-radius: 14px;
@@ -642,9 +648,15 @@ DASHBOARD_PAGE = """<!doctype html>
       return parts.join(" · ");
     }
     if (row.kind === "goal") return "goal: " + (row.goal || "");
+    if (row.kind === "gate") {
+      const verdict = row.allowed ? "allow" : "hold";
+      return (row.tool || "tool") + " -> " + verdict + " (" + (row.risk || "?") + ")" +
+        (row.reason ? " · " + row.reason : "");
+    }
     if (row.kind === "gate_hold" || row.kind === "approval_requested") {
       return (row.tool || "gate") + " held — " + (row.reason || "awaiting approval");
     }
+    if (row.kind === "summary") return row.summary || "";
     if (row.kind === "done") return "done: " + (row.summary || "");
     return row.note || JSON.stringify(row);
   }
