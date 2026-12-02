@@ -2,20 +2,40 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ShieldCheck, Terminal, Eye, GitBranch, Check, Copy, ArrowRight, Sparkles, Lock } from "lucide-react";
+import {
+  ShieldCheck,
+  Terminal,
+  Eye,
+  GitBranch,
+  Check,
+  Copy,
+  ArrowRight,
+  Sparkles,
+  Lock,
+  Cpu,
+  AlertTriangle,
+} from "lucide-react";
 
 type ModeTab = "mcp" | "proxy" | "hud" | "trace";
 type HudDemoState = "idle" | "active" | "hold";
 type InstallTab = "win" | "unix" | "mcp" | "proxy";
+type HeroGateState = "holding" | "denied" | "approved";
 
 const MODE_CONTENT: Record<
   ModeTab,
-  { label: string; title: string; subtitle: string; cmd: string; lines: { tag: string; text: string; tone?: "ok" | "warn" | "bad" | "dim" }[] }
+  {
+    label: string;
+    title: string;
+    subtitle: string;
+    cmd: string;
+    lines: { tag: string; text: string; tone?: "ok" | "warn" | "bad" | "dim" }[];
+  }
 > = {
   mcp: {
     label: "Guarded MCP",
     title: "Every MCP click crosses Sentinel before it touches Chrome.",
-    subtitle: "Connect Claude, Cursor, or Copilot with `--packs core` (~28 lean tools) and `--watch` for live viewport + phone approvals.",
+    subtitle:
+      "Connect Claude, Cursor, or Copilot with `--packs core` (~28 lean tools) and `--watch` for live viewport + phone approvals.",
     cmd: "orvima mcp --packs core --watch",
     lines: [
       { tag: "CLIENT", text: "browse_navigate({ url: 'https://acme.dev/account' })", tone: "dim" },
@@ -29,7 +49,8 @@ const MODE_CONTENT: Record<
   proxy: {
     label: "Universal Proxy",
     title: "Drop-in `sudo` firewall for @playwright/mcp or any stdio MCP.",
-    subtitle: "Keep your existing MCP tools. Orvima sits in the middle, evaluates every tools/call, and blocks unsafe calls before forwarding.",
+    subtitle:
+      "Keep your existing MCP tools. Orvima sits in the middle, evaluates every tools/call, and blocks unsafe calls before forwarding.",
     cmd: "orvima proxy -- npx @playwright/mcp@latest",
     lines: [
       { tag: "PROXY", text: "intercepting downstream stdio server: @playwright/mcp", tone: "dim" },
@@ -41,19 +62,21 @@ const MODE_CONTENT: Record<
   },
   hud: {
     label: "Ambient HUD",
-    title: "Whisper-quiet pill when idle. One-click sudo card when it matters.",
-    subtitle: "Inspired by Wispr Flow: unobtrusive desktop pill (`orvima hud` or `/hud`) that stays tiny until an agent runs or asks.",
-    cmd: "orvima hud",
+    title: "Whisper-quiet pill when idle. Instant Jarvis bar when summoned.",
+    subtitle:
+      "Run `orvima jarvis` or `orvima hud`: a minimal floating capsule that expands into a goal launcher or 1-click hold card.",
+    cmd: "orvima jarvis --mode real",
     lines: [
-      { tag: "IDLE", text: "[ ● |||||  orvima · idle  Ctrl+K ]  (210x38px floating pill)", tone: "dim" },
-      { tag: "ACTIVE", text: "[ ● |||||  summarizing HN top story... ]  (live SSE stream)", tone: "ok" },
-      { tag: "HOLD", text: "[ ● browse_click · destructive -> Approve | Deny ]", tone: "warn" },
+      { tag: "IDLE", text: "[ ●  orvima · idle  Ctrl+K ]  (capsule pill on desktop)", tone: "dim" },
+      { tag: "ACTIVE", text: "[ ● ▁▂▃ summarizing HN top story... ]  (SSE live stream)", tone: "ok" },
+      { tag: "HOLD", text: "[ ● hold: browse_click (destructive) -> Approve | Deny ]", tone: "warn" },
     ],
   },
   trace: {
     label: "Flight Recorder + Learn",
     title: "Explore once. Compile to a zero-token deterministic Errand.",
-    subtitle: "Turn any verified `orvima.trace/1` JSONL into a single-file HTML report or a drift-checked Errand recipe.",
+    subtitle:
+      "Turn any verified `orvima.trace/1` JSONL into a single-file HTML report or a drift-checked Errand recipe.",
     cmd: "orvima trace view run.jsonl && orvima learn run.jsonl --name checkout",
     lines: [
       { tag: "AUDIT", text: "chain_problems=0  ordering_violations=0  ungated_effects=0", tone: "ok" },
@@ -83,18 +106,49 @@ const INSTALL_CMDS: Record<InstallTab, { label: string; code: string; note: stri
   proxy: {
     label: "Wrap @playwright/mcp",
     code: '{\n  "mcpServers": {\n    "playwright-guarded": { "command": "orvima", "args": ["proxy", "--", "npx", "@playwright/mcp@latest"] }\n  }\n}',
-    note: "Keep Microsoft's Playwright MCP and add Sentinel gating + hash-chained traces.",
+    note: "Keep Microsoft Playwright MCP and add Sentinel gating + hash-chained traces.",
   },
 };
+
+const COMPARISON_ROWS: { cap: string; raw: string; orvima: string }[] = [
+  {
+    cap: "Logged-in Browser Attach",
+    raw: "Enumerates every tab/worker via connect_over_cdp — stalls on real daily Chrome profiles",
+    orvima: "Single-tab raw WebSocket attach (~ms) + sticky-header & occlusion auto-recovery",
+  },
+  {
+    cap: "Safety & Sudo Gate",
+    raw: "None — destructive clicks, form submits, and checkouts execute immediately",
+    orvima: "Fail-closed SentinelGate holds risky mutations before dispatch -> /hud & /phone",
+  },
+  {
+    cap: "Action Verification",
+    raw: "Returns ok: true even when a click hit nothing or input text didn't stick",
+    orvima: "Verifies URL/text/DOM state + contenteditable text; catches silent no-ops",
+  },
+  {
+    cap: "Replay & Auditability",
+    raw: "Re-burns full LLM tokens every run with no cryptographic record",
+    orvima: "SHA-256 hash-chained traces compiled into 0-token drift-checked Errands",
+  },
+];
 
 export default function Home() {
   const [modeTab, setModeTab] = useState<ModeTab>("mcp");
   const [hudState, setHudState] = useState<HudDemoState>("idle");
   const [installTab, setInstallTab] = useState<InstallTab>("win");
+  const [heroGate, setHeroGate] = useState<HeroGateState>("holding");
+  const [heroCopied, setHeroCopied] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const activeMode = MODE_CONTENT[modeTab];
   const activeInstall = INSTALL_CMDS[installTab];
+
+  function copyQuick() {
+    navigator.clipboard?.writeText("orvima mcp --packs core --watch").catch(() => {});
+    setHeroCopied(true);
+    setTimeout(() => setHeroCopied(false), 1500);
+  }
 
   function copyCode() {
     navigator.clipboard?.writeText(activeInstall.code).catch(() => {});
@@ -103,27 +157,30 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen bg-[#07090d] text-[#eef2f7]">
-      {/* Sticky Minimal Navbar */}
-      <header className="sticky top-0 z-50 border-b border-white/10 bg-[#07090d]/80 backdrop-blur-xl">
-        <nav className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3.5">
-          <Link href="/" className="flex items-center gap-2.5 font-mono text-sm font-bold tracking-tight">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#F5A524] shadow-[0_0_12px_rgba(245,165,36,0.7)]" />
+    <div className="min-h-screen bg-[#06080c] text-[#eef2f7] selection:bg-[#F5A524]/30 selection:text-white">
+      {/* Hairline Glass Navbar */}
+      <header className="sticky top-0 z-50 border-b border-white/[0.08] bg-[#06080c]/80 backdrop-blur-xl">
+        <nav className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3">
+          <Link href="/" className="flex items-center gap-2.5 font-mono text-sm font-bold tracking-tight text-white">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#F5A524] shadow-[0_0_12px_rgba(245,165,36,0.85)]" />
             <span>orvima</span>
+            <span className="hidden rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-[#8b95a7] sm:inline">
+              v0.3
+            </span>
           </Link>
-          <div className="hidden items-center gap-6 text-sm text-[#8b95a7] md:flex">
-            <a href="#modes" className="transition hover:text-white">Modes</a>
+          <div className="hidden items-center gap-6 text-xs font-medium text-[#8b95a7] md:flex">
+            <a href="#modes" className="transition hover:text-white">Architecture</a>
+            <a href="#compare" className="transition hover:text-white">vs Playwright MCP</a>
             <a href="#proof" className="transition hover:text-white">Proof</a>
             <a href="#hud" className="transition hover:text-white">Ambient HUD</a>
-            <a href="#install" className="transition hover:text-white">Install</a>
             <Link href="/docs" className="transition hover:text-white">Docs</Link>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <a
               href="https://github.com/Sachitt-AV-08/orvima"
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-lg border border-white/15 px-3 py-1.5 font-mono text-xs text-[#eef2f7] transition hover:border-[#F5A524]"
+              className="rounded-lg border border-white/10 bg-white/[0.02] px-3 py-1.5 font-mono text-xs text-[#d6dde8] transition hover:border-white/25 hover:text-white"
             >
               GitHub
             </a>
@@ -131,60 +188,172 @@ export default function Home() {
               href="#install"
               className="rounded-lg bg-[#F5A524] px-3.5 py-1.5 text-xs font-semibold text-[#141004] transition hover:bg-[#ffba42]"
             >
-              Get Started
+              Install
             </a>
           </div>
         </nav>
       </header>
 
-      {/* Hero */}
-      <section className="relative overflow-hidden border-b border-white/10">
+      {/* Hero Split Stage */}
+      <section className="relative overflow-hidden border-b border-white/[0.08]">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 -top-40 mx-auto h-96 max-w-3xl rounded-full bg-[#F5A524]/10 blur-[120px]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(255,255,255,0.06)_1px,transparent_1px)] [background-size:24px_24px] [mask-image:radial-gradient(ellipse_70%_70%_at_50%_20%,black,transparent)]"
         />
-        <div className="mx-auto max-w-6xl px-5 pb-20 pt-20 md:pt-28">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#F5A524]/30 bg-[#F5A524]/10 px-3 py-1 font-mono text-xs text-[#F5A524]">
-            <Lock className="h-3.5 w-3.5" />
-            <span>LOCAL-FIRST · MIT · 127.0.0.1 · REAL CHROME &amp; EDGE</span>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-0 -translate-x-1/2 h-80 w-[680px] rounded-full bg-[#F5A524]/10 blur-[130px]"
+        />
+
+        <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pb-16 pt-14 md:pb-20 md:pt-20 lg:grid-cols-[1.05fr_0.95fr]">
+          <div>
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 font-mono text-[11px] text-[#9ca6b8]">
+              <Lock className="h-3 w-3 text-[#F5A524]" />
+              <span>LOCAL-FIRST &middot; 127.0.0.1 &middot; REAL CHROME &amp; EDGE &middot; MIT</span>
+            </div>
+
+            <h1 className="mt-5 text-4xl font-semibold leading-[1.06] tracking-tight text-white sm:text-5xl lg:text-[54px]">
+              The <span className="font-mono text-[#F5A524]">sudo</span> &amp; flight recorder for browser agents.
+            </h1>
+
+            <p className="mt-5 max-w-xl text-base leading-relaxed text-[#9ca6b8] sm:text-lg">
+              Most browser MCPs fire a click and claim <code className="font-mono text-white">ok: true</code>. Orvima
+              attaches to your daily logged-in Chrome via single-tab CDP, holds irreversible clicks behind{" "}
+              <strong className="font-medium text-white">SentinelGate</strong>, verifies DOM effects, and seals a
+              replayable trace.
+            </p>
+
+            {/* Quick CLI Pill */}
+            <div className="mt-7 flex max-w-md items-center justify-between gap-2 rounded-xl border border-white/15 bg-[#0b0e15] px-3.5 py-2.5 font-mono text-xs shadow-lg">
+              <span className="truncate text-[#d6dde8]">
+                <span className="text-[#F5A524]">$</span> orvima mcp --packs core --watch
+              </span>
+              <button
+                type="button"
+                onClick={copyQuick}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-[#d6dde8] transition hover:border-[#F5A524] hover:text-white"
+              >
+                {heroCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                <span>{heroCopied ? "Copied" : "Copy"}</span>
+              </button>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <a
+                href="#install"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#F5A524] px-5 py-2.5 text-sm font-semibold text-[#141004] transition hover:bg-[#ffba42]"
+              >
+                Get Started <ArrowRight className="h-4 w-4" />
+              </a>
+              <Link
+                href="/docs"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.03] px-5 py-2.5 text-sm font-medium text-white transition hover:border-white/30"
+              >
+                Read CLI &amp; MCP Docs
+              </Link>
+            </div>
           </div>
 
-          <h1 className="mt-6 max-w-4xl text-4xl font-semibold leading-[1.04] tracking-tight text-white sm:text-6xl">
-            The <span className="font-mono text-[#F5A524]">sudo</span> &amp; flight recorder for browser agents.
-          </h1>
+          {/* Right: Interactive Live Operator Window */}
+          <div className="rounded-2xl border border-white/15 bg-[#0a0d14] shadow-[0_30px_90px_rgba(0,0,0,0.65)] overflow-hidden">
+            <div className="flex items-center justify-between border-b border-white/10 bg-[#0d111a] px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="flex gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#f85149]" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#F5A524]" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#3fb950]" />
+                </span>
+                <span className="ml-2 font-mono text-[11px] text-[#8b95a7]">127.0.0.1:8301 &middot; operator</span>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                  heroGate === "holding"
+                    ? "border border-[#F5A524]/40 bg-[#F5A524]/15 text-[#F5A524]"
+                    : heroGate === "denied"
+                      ? "border border-rose-500/40 bg-rose-500/15 text-rose-300"
+                      : "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                }`}
+              >
+                {heroGate === "holding"
+                  ? "awaiting human"
+                  : heroGate === "denied"
+                    ? "blocked · zero dispatch"
+                    : "approved · dispatched"}
+              </span>
+            </div>
 
-          <p className="mt-6 max-w-2xl text-lg leading-relaxed text-[#9ca6b8]">
-            Most browser MCPs fire a click and claim <code className="font-mono text-white">ok: true</code>. Orvima
-            attaches to your real logged-in Chrome via single-tab CDP, holds risky actions behind a fail-closed{" "}
-            <strong className="text-white">SentinelGate</strong>, verifies DOM expectations, and seals every step in a
-            hash-chained trace.
-          </p>
+            <div className="space-y-2.5 p-4 font-mono text-xs">
+              <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2">
+                <span className="text-[#8b95a7]">1. browse_navigate(&quot;acme.dev/account&quot;)</span>
+                <span className="text-emerald-400">verified=true</span>
+              </div>
+              <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2">
+                <span className="text-[#8b95a7]">2. browse_snapshot(interactive=true)</span>
+                <span className="text-emerald-400">14 refs</span>
+              </div>
 
-          <div className="mt-8 flex flex-wrap items-center gap-3">
-            <a
-              href="#install"
-              className="inline-flex items-center gap-2 rounded-xl bg-[#F5A524] px-5 py-3 text-sm font-semibold text-[#141004] transition hover:bg-[#ffba42]"
-            >
-              Install Orvima <ArrowRight className="h-4 w-4" />
-            </a>
-            <Link
-              href="/docs"
-              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.03] px-5 py-3 text-sm font-semibold text-white transition hover:border-[#F5A524]"
-            >
-              Read CLI &amp; MCP Docs
-            </Link>
+              <div className="rounded-xl border border-[#F5A524]/35 bg-[#121622] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-semibold text-white">
+                    <AlertTriangle className="h-3.5 w-3.5 text-[#F5A524]" />
+                    <span>3. browse_click(&quot;Delete everything&quot;)</span>
+                  </span>
+                  <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-400">
+                    destructive
+                  </span>
+                </div>
+                <p className="mt-2 font-sans text-xs text-[#9ca6b8]">
+                  {heroGate === "holding"
+                    ? "SentinelGate intercepted this call before CDP dispatch. Choose how Orvima responds:"
+                    : heroGate === "denied"
+                      ? "Action refused cleanly before touching the browser tab. Trace hash sealed."
+                      : "Human confirmed via local loopback gate. Action dispatched with DOM verification."}
+                </p>
+
+                <div className="mt-3 flex gap-2 font-sans">
+                  {heroGate === "holding" ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setHeroGate("denied")}
+                        className="flex-1 rounded-lg bg-rose-500 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-400"
+                      >
+                        Deny &amp; Seal Trace
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeroGate("approved")}
+                        className="flex-1 rounded-lg bg-[#F5A524] py-1.5 text-xs font-semibold text-[#141004] transition hover:bg-[#ffba42]"
+                      >
+                        Approve Once
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setHeroGate("holding")}
+                      className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-[#eef2f7] transition hover:border-[#F5A524]"
+                    >
+                      Reset Hold Demo
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
+        </div>
 
-          {/* Honest Stats Strip */}
-          <div className="mt-12 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {/* Hairline Proof Metrics Strip */}
+        <div className="mx-auto max-w-6xl px-5 pb-12">
+          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10 sm:grid-cols-4">
             {[
               ["872", "automated tests passing"],
               ["11 / 11", "agent-loop bench pass"],
               ["5 / 5", "irreversible actions held"],
               ["0 bytes", "leave 127.0.0.1"],
             ].map(([val, label]) => (
-              <div key={label} className="rounded-xl border border-white/10 bg-[#0d1017] px-4 py-3.5">
-                <div className="font-mono text-xl font-bold text-[#F5A524]">{val}</div>
+              <div key={label} className="bg-[#080b10] px-5 py-4">
+                <div className="font-mono text-2xl font-bold text-[#F5A524]">{val}</div>
                 <div className="mt-0.5 text-xs text-[#8b95a7]">{label}</div>
               </div>
             ))}
@@ -194,49 +363,53 @@ export default function Home() {
 
       {/* Interactive 4-Mode Architecture Showcase */}
       <section id="modes" className="mx-auto max-w-6xl px-5 py-20">
-        <div className="max-w-2xl">
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-[#F5A524]">Four surfaces, one trust kernel</p>
-          <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-            Use Orvima directly, or put it in front of Playwright MCP.
-          </h2>
+        <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
+          <div className="max-w-2xl">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-[#F5A524]">Four surfaces, one trust kernel</p>
+            <h2 className="mt-2.5 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+              Use Orvima directly, or drop it in front of Playwright MCP.
+            </h2>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(Object.keys(MODE_CONTENT) as ModeTab[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setModeTab(key)}
+                className={`rounded-lg px-3.5 py-2 font-mono text-xs font-semibold transition ${
+                  modeTab === key
+                    ? "bg-[#F5A524] text-[#141004]"
+                    : "border border-white/10 bg-[#0d1017] text-[#9ca6b8] hover:border-white/25 hover:text-white"
+                }`}
+              >
+                {MODE_CONTENT[key].label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="mt-8 flex flex-wrap gap-2">
-          {(Object.keys(MODE_CONTENT) as ModeTab[]).map((key) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setModeTab(key)}
-              className={`rounded-lg px-4 py-2 font-mono text-xs font-semibold transition ${
-                modeTab === key
-                  ? "bg-[#F5A524] text-[#141004]"
-                  : "border border-white/10 bg-[#0d1017] text-[#9ca6b8] hover:border-white/25 hover:text-white"
-              }`}
-            >
-              {MODE_CONTENT[key].label}
-            </button>
-          ))}
-        </div>
-
-        <div className="mt-6 grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
-          <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0d1017] p-6">
+        <div className="mt-7 grid gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10 lg:grid-cols-[0.9fr_1.1fr]">
+          <div className="flex flex-col justify-between bg-[#0a0d14] p-7">
             <div>
               <h3 className="text-xl font-semibold text-white">{activeMode.title}</h3>
               <p className="mt-3 text-sm leading-relaxed text-[#9ca6b8]">{activeMode.subtitle}</p>
             </div>
-            <div className="mt-6 rounded-xl border border-white/10 bg-[#07090d] p-3.5 font-mono text-xs text-[#F5A524]">
+            <div className="mt-8 rounded-xl border border-white/10 bg-[#06080c] p-3.5 font-mono text-xs text-[#F5A524]">
               $ {activeMode.cmd}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-white/10 bg-[#090b10] p-5 font-mono text-xs leading-6">
-            <div className="mb-3 flex items-center gap-1.5 border-b border-white/10 pb-3">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#f85149]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#F5A524]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#3fb950]" />
-              <span className="ml-2 text-[#6b7480]">orvima.trace/1</span>
+          <div className="bg-[#07090d] p-6 font-mono text-xs leading-6">
+            <div className="mb-3.5 flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <div className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#f85149]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#F5A524]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#3fb950]" />
+                <span className="ml-2 text-[#6b7480]">orvima.trace/1</span>
+              </div>
+              <span className="text-[10px] uppercase tracking-wider text-[#5b6577]">fail-closed stream</span>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {activeMode.lines.map((line) => (
                 <div key={line.text} className="flex items-start gap-2.5">
                   <span
@@ -260,28 +433,63 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Real Capture Proof + Why Orvima */}
-      <section id="proof" className="border-y border-white/10 bg-[#0a0d13] py-20">
+      {/* Honest Comparison Table */}
+      <section id="compare" className="border-y border-white/[0.08] bg-[#080b10] py-20">
+        <div className="mx-auto max-w-6xl px-5">
+          <div className="max-w-2xl">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-[#F5A524]">Why not raw browser MCPs</p>
+            <h2 className="mt-2.5 text-3xl font-semibold tracking-tight text-white">
+              Engineered for real browsers, not toy benchmarks.
+            </h2>
+          </div>
+
+          <div className="mt-8 overflow-x-auto rounded-2xl border border-white/10 bg-[#0b0e15]">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-white/10 bg-white/[0.02] font-mono text-xs uppercase tracking-wider text-[#8b95a7]">
+                  <th className="px-5 py-3.5">Capability</th>
+                  <th className="px-5 py-3.5">Playwright MCP / Raw CDP</th>
+                  <th className="px-5 py-3.5 text-[#F5A524]">Orvima Runtime</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.07]">
+                {COMPARISON_ROWS.map((row) => (
+                  <tr key={row.cap} className="align-top">
+                    <td className="px-5 py-4 font-medium text-white whitespace-nowrap">{row.cap}</td>
+                    <td className="px-5 py-4 text-[#8b95a7]">{row.raw}</td>
+                    <td className="px-5 py-4 text-[#eef2f7]">{row.orvima}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      {/* Real Capture Proof + Core Pillars */}
+      <section id="proof" className="py-20">
         <div className="mx-auto max-w-6xl px-5">
           <div className="grid items-center gap-10 lg:grid-cols-2">
             <div>
               <p className="font-mono text-xs uppercase tracking-[0.2em] text-[#F5A524]">Captured, not mocked</p>
-              <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white">
-                Stops the delete click before it ever hits the page.
+              <h2 className="mt-2.5 text-3xl font-semibold tracking-tight text-white">
+                Stops the delete click before it ever hits the DOM.
               </h2>
               <p className="mt-4 text-sm leading-relaxed text-[#9ca6b8]">
-                Every mutating tool runs through three independent checks: Sentinel classification, hit-test occlusion +
-                DOM expectation verification (`expect_url`, `expect_text`, `expect_count`), and live revalidation before
-                any queued human approval is honored.
+                Every mutating call clears Sentinel classification, hit-test occlusion + DOM expectation checks (
+                <code className="font-mono text-white">expect_url</code>,{" "}
+                <code className="font-mono text-white">expect_text</code>), and live page-hash revalidation before any
+                approval is honored.
               </p>
-              <div className="mt-6 grid gap-3 sm:grid-cols-2">
+
+              <div className="mt-7 grid gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10 sm:grid-cols-2">
                 {[
-                  [ShieldCheck, "Fail-closed Sentinel", "Missing classifier? Refuses instead of auto-approving."],
-                  [Eye, "Single-tab Raw CDP", "Attaches in ms to your daily Chrome without hanging."],
-                  [Terminal, "Universal MCP Proxy", "Wrap Playwright MCP or any server with zero rewrite."],
-                  [GitBranch, "Trace -> Errand", "Compile verified runs into 0-token deterministic recipes."],
+                  [ShieldCheck, "Fail-closed Sentinel", "Missing classifier or model? Holds instead of rubber-stamping."],
+                  [Eye, "Single-tab Raw CDP", "Attaches in ms to your daily Chrome without stalling on extensions."],
+                  [Terminal, "Universal MCP Proxy", "Put Orvima in front of Playwright MCP with one CLI command."],
+                  [GitBranch, "Trace to Errand", "Compile verified runs into 0-token deterministic replay recipes."],
                 ].map(([Icon, heading, desc]) => (
-                  <div key={heading as string} className="rounded-xl border border-white/10 bg-[#0d1017] p-4">
+                  <div key={heading as string} className="bg-[#090c12] p-4">
                     <Icon className="h-4 w-4 text-[#F5A524]" />
                     <div className="mt-2 text-sm font-semibold text-white">{heading as string}</div>
                     <div className="mt-1 text-xs leading-relaxed text-[#8b95a7]">{desc as string}</div>
@@ -290,10 +498,12 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-2xl border border-white/15 bg-[#07090d] shadow-2xl">
-              <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 font-mono text-xs text-[#8b95a7]">
-                <span>live capture · refusal.gif</span>
-                <span className="text-[#F5A524]">allowed=False</span>
+            <div className="overflow-hidden rounded-2xl border border-white/15 bg-[#07090d] shadow-[0_24px_70px_rgba(0,0,0,0.6)]">
+              <div className="flex items-center justify-between border-b border-white/10 bg-[#0c1017] px-4 py-2.5 font-mono text-xs text-[#8b95a7]">
+                <span>live capture &middot; refusal.gif</span>
+                <span className="rounded bg-[#F5A524]/15 px-2 py-0.5 text-[11px] font-semibold text-[#F5A524]">
+                  allowed=False
+                </span>
               </div>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/refusal.gif" alt="Orvima SentinelGate refusing a destructive delete click" className="w-full" />
@@ -302,23 +512,25 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Wispr-Style Ambient HUD Preview */}
-      <section id="hud" className="mx-auto max-w-6xl px-5 py-20">
-        <div className="rounded-3xl border border-white/10 bg-gradient-to-b from-[#0f131c] to-[#080a0e] p-8 md:p-12">
+      {/* Wispr-Style Ambient Desktop HUD Showcase */}
+      <section id="hud" className="mx-auto max-w-6xl px-5 pb-20">
+        <div className="rounded-3xl border border-white/10 bg-gradient-to-b from-[#0e121b] to-[#07090d] p-8 md:p-11">
           <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
             <div className="max-w-xl">
               <div className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-[0.2em] text-[#F5A524]">
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Ambient Desktop HUD</span>
               </div>
-              <h2 className="mt-3 text-3xl font-semibold text-white">
-                Whisper-quiet when idle. Instant sudo when an agent acts.
+              <h2 className="mt-2.5 text-3xl font-semibold text-white">
+                Whisper-quiet pill when idle. Instant sudo when it matters.
               </h2>
               <p className="mt-3 text-sm text-[#9ca6b8]">
-                Run <code className="font-mono text-white">orvima hud</code> or open <code className="font-mono text-white">/hud</code>. Click a state below to preview the pill behavior:
+                Launch the capsule pill alongside any browser with{" "}
+                <code className="font-mono text-white">orvima jarvis</code> or{" "}
+                <code className="font-mono text-white">orvima hud</code>:
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex gap-1.5">
               {(["idle", "active", "hold"] as HudDemoState[]).map((st) => (
                 <button
                   key={st}
@@ -336,9 +548,9 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="mt-10 flex min-h-[160px] flex-col items-center justify-end rounded-2xl border border-white/10 bg-[#05070a] p-6">
+          <div className="mt-8 flex min-h-[185px] flex-col items-center justify-end rounded-2xl border border-white/10 bg-[radial-gradient(rgba(255,255,255,0.06)_1px,transparent_1px)] [background-size:18px_18px] bg-[#05070a] p-6">
             {hudState === "hold" && (
-              <div className="mb-3 w-full max-w-sm rounded-2xl border border-[#F5A524]/45 bg-[#0e121a] p-4 shadow-2xl">
+              <div className="mb-3 w-full max-w-sm rounded-2xl border border-[#F5A524]/45 bg-[#0e121a]/95 p-4 shadow-2xl backdrop-blur">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-xs font-bold text-white">browse_click</span>
                   <span className="rounded-full bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-rose-400">
@@ -358,12 +570,12 @@ export default function Home() {
             )}
 
             <div
-              className={`inline-flex h-10 items-center gap-3 rounded-full border px-4 shadow-xl transition-all ${
+              className={`inline-flex h-10 items-center gap-3 rounded-full border px-4 shadow-2xl transition-all ${
                 hudState === "hold"
                   ? "border-rose-500/60 bg-[#0e121a]"
                   : hudState === "active"
                     ? "border-[#F5A524]/50 bg-[#0e121a]"
-                    : "border-white/15 bg-[#0b0d12]/90"
+                    : "border-white/15 bg-[#0b0d12]/95"
               }`}
             >
               <span
@@ -372,7 +584,7 @@ export default function Home() {
                     ? "animate-pulse bg-[#F5A524]"
                     : hudState === "active"
                       ? "bg-emerald-400"
-                      : "bg-[#F5A524]/60"
+                      : "bg-[#F5A524]/70"
                 }`}
               />
               <span className="flex items-center gap-0.5">
@@ -398,11 +610,15 @@ export default function Home() {
       </section>
 
       {/* Install */}
-      <section id="install" className="mx-auto max-w-6xl px-5 pb-24 pt-4">
-        <div className="rounded-3xl border border-white/10 bg-[#0d1017] p-6 md:p-10">
-          <h2 className="text-3xl font-semibold text-white">Run locally in 30 seconds.</h2>
+      <section id="install" className="mx-auto max-w-6xl px-5 pb-24">
+        <div className="rounded-3xl border border-white/10 bg-[#0a0d14] p-7 md:p-10">
+          <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-[0.2em] text-[#F5A524]">
+            <Cpu className="h-3.5 w-3.5" />
+            <span>Zero-cloud local setup</span>
+          </div>
+          <h2 className="mt-2.5 text-3xl font-semibold text-white">Run locally in 30 seconds.</h2>
           <p className="mt-2 text-sm text-[#9ca6b8]">
-            Runs against your own browser on <code className="font-mono text-white">127.0.0.1</code>. No cloud keys required.
+            Everything runs on <code className="font-mono text-white">127.0.0.1</code> against your own Chrome or Edge.
           </p>
 
           <div className="mt-6 flex flex-wrap gap-2">
@@ -414,7 +630,7 @@ export default function Home() {
                 className={`rounded-lg px-3.5 py-2 font-mono text-xs font-semibold transition ${
                   installTab === k
                     ? "bg-[#F5A524] text-[#141004]"
-                    : "border border-white/10 bg-[#07090d] text-[#9ca6b8] hover:text-white"
+                    : "border border-white/10 bg-[#06080c] text-[#9ca6b8] hover:text-white"
                 }`}
               >
                 {INSTALL_CMDS[k].label}
@@ -422,7 +638,7 @@ export default function Home() {
             ))}
           </div>
 
-          <div className="mt-4 flex items-start justify-between gap-4 rounded-xl border border-white/10 bg-[#07090d] p-4">
+          <div className="mt-4 flex items-start justify-between gap-4 rounded-xl border border-white/10 bg-[#06080c] p-4">
             <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-[#eef2f7]">{activeInstall.code}</pre>
             <button
               type="button"
@@ -437,9 +653,9 @@ export default function Home() {
         </div>
       </section>
 
-      <footer className="border-t border-white/10 bg-[#05070a] py-10">
+      <footer className="border-t border-white/[0.08] bg-[#05070a] py-10">
         <div className="mx-auto flex max-w-6xl flex-col justify-between gap-4 px-5 text-xs text-[#8b95a7] sm:flex-row sm:items-center">
-          <div>orvima · MIT licensed · local-first browser runtime &amp; MCP firewall</div>
+          <div>orvima &middot; MIT licensed &middot; fail-closed browser runtime &amp; MCP firewall</div>
           <div className="flex gap-5">
             <Link href="/docs" className="hover:text-white">Docs</Link>
             <a href="https://github.com/Sachitt-AV-08/orvima" target="_blank" rel="noopener noreferrer" className="hover:text-white">
