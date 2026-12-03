@@ -64,7 +64,9 @@ DASHBOARD_PAGE = """<!doctype html>
     flex-direction: column;
     padding: 1rem .85rem max(1rem, env(safe-area-inset-bottom));
     gap: 1rem;
+    min-width: 0;
   }
+  .sidebar > * { min-width: 0; }
   .brand-row {
     display: flex; align-items: center; justify-content: space-between;
     padding: .15rem .35rem;
@@ -149,20 +151,21 @@ DASHBOARD_PAGE = """<!doctype html>
   .rail-footer {
     border-top: 1px solid var(--line);
     padding-top: .75rem;
-    display: grid; gap: .5rem;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem;
   }
   .notice {
     font-size: .74rem; line-height: 1.4; color: var(--muted); margin: 0;
+    overflow-wrap: anywhere;
   }
   .notice[hidden] { display: none; }
-  form#auth { display: flex; gap: .35rem; margin: 0; }
+  form#auth { display: flex; gap: .35rem; margin: 0; width: 100%; min-width: 0; }
   form#auth[hidden] { display: none; }
   form#auth input {
-    min-width: 0; flex: 1; padding: .45rem .6rem; font-size: 1rem;
+    min-width: 0; width: 100%; flex: 1 1 0; padding: .45rem .6rem; font-size: 1rem;
     min-height: 44px; border-radius: 8px;
   }
   form#auth button {
-    min-height: 44px; padding: .4rem .7rem; font-size: .78rem; border-radius: 8px;
+    flex: 0 0 auto; min-height: 44px; padding: .4rem .7rem; font-size: .78rem; border-radius: 8px;
   }
 
   /* Main Stage */
