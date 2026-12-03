@@ -1,10 +1,9 @@
 """The local control dashboard: served by `orvima serve` and `orvima mcp --watch`.
 
-3-pane Operator workbench inspired by Linear, Browserbase, and Wispr Flow:
-- Top bar with server health/mode badge, compact token bar, and HUD/Phone links
-- Left rail: active Sessions list + live Sentinel Approvals queue (above the fold)
-- Center stage: Raycast-style goal composer + architectural live browser viewport
-- Right inspector: real-time verified step timeline (`#transcript`)
+Calm Operator workspace modeled after Linear, Raycast, and ChatGPT Operator:
+- Full-height edge-to-edge sidebar (`Sessions`, `Sentinel`, quiet loopback/token footer)
+- Focused hero canvas when idle (unified prompt composer + quiet quick starters)
+- Clean split live browser view + timeline trace when a session is active
 
 Security invariants preserved: zero CDNs, `textContent`-only rendering (no
 `innerHTML`), no token in URLs, and acting controls absent without a token.
@@ -23,479 +22,457 @@ DASHBOARD_PAGE = """<!doctype html>
 <title>orvima &middot; control</title>
 <style>
   :root {
-    --bg: #07090d;
-    --bg-elev: #0c0f16;
-    --card: #10141d;
-    --card-hi: #151b26;
+    --bg: #090a0f;
+    --sidebar: #0d0f16;
+    --surface: #131620;
+    --surface-hi: #191d2a;
     --line: rgba(255, 255, 255, 0.08);
     --line-hi: rgba(255, 255, 255, 0.16);
-    --ink: #eef2f7;
-    --dim: #8b95a7;
-    --muted: #5b6577;
-    --accent: #F5A524;
-    --accent-soft: rgba(245, 165, 36, 0.12);
+    --ink: #f3f4f8;
+    --dim: #8c95a6;
+    --muted: #586174;
+    --cta: #f3f4f8;
+    --cta-ink: #090a0f;
+    --accent: #f5a524;
     --ok: #3fb950;
-    --warn: #d29922;
     --no: #f85149;
     --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
   }
   * { box-sizing: border-box; }
-  html, body { height: 100%; }
+  html, body { height: 100%; margin: 0; }
   body {
-    margin: 0;
-    background:
-      radial-gradient(ellipse 75% 45% at 50% -10%, rgba(245,165,36,0.09), transparent 65%),
-      var(--bg);
+    background: var(--bg);
     color: var(--ink);
-    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
   a { color: inherit; text-decoration: none; }
 
-  /* Sticky glass top bar */
-  .topbar {
-    position: sticky; top: 0; z-index: 30;
-    background: rgba(7, 9, 13, 0.86);
-    backdrop-filter: blur(14px);
-    border-bottom: 1px solid var(--line);
+  /* Full-height flush app shell */
+  .app {
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 264px minmax(0, 1fr);
   }
-  .topbar-inner {
-    max-width: 1460px; margin: 0 auto; padding: .6rem 1.25rem;
-    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-    flex-wrap: wrap;
+  .app > * { min-width: 0; }
+
+  /* Left Navigation & Session Rail */
+  .sidebar {
+    background: var(--sidebar);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    padding: 1rem .85rem max(1rem, env(safe-area-inset-bottom));
+    gap: 1rem;
   }
-  .brand { display: flex; align-items: center; gap: .6rem; font-weight: 650; letter-spacing: -.01em; }
-  .brand-mark {
-    width: 9px; height: 9px; border-radius: 50%; background: var(--accent);
-    box-shadow: 0 0 12px rgba(245, 165, 36, 0.8);
+  .brand-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: .15rem .35rem;
   }
-  .brand-sub { color: var(--dim); font-weight: 400; }
-  .top-right { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+  .brand {
+    display: flex; align-items: center; gap: .55rem;
+    font-weight: 600; font-size: .95rem; letter-spacing: -.015em;
+  }
+  .brand-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--ok); box-shadow: 0 0 10px rgba(63, 185, 80, .6);
+  }
   #stats {
-    margin: 0; color: var(--dim); font-size: .78rem; font-family: var(--mono);
-    padding: .25rem .6rem; border-radius: 999px;
-    border: 1px solid var(--line); background: rgba(255,255,255,0.02);
+    margin: 0; font-family: var(--mono); font-size: .7rem; color: var(--muted);
   }
-  .nav-pill {
-    display: inline-flex; align-items: center; gap: .35rem;
-    padding: .34rem .75rem; border-radius: 8px;
-    border: 1px solid var(--line); background: rgba(255,255,255,0.03);
-    font-size: .8rem; font-weight: 500; color: var(--dim);
+
+  .nav-links {
+    display: grid; grid-template-columns: 1fr 1fr; gap: .4rem;
+  }
+  .nav-link {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 44px; padding: .35rem .5rem; border-radius: 9px;
+    border: 1px solid var(--line); background: rgba(255,255,255,0.02);
+    font-size: .78rem; font-weight: 500; color: var(--dim);
     transition: border-color .15s ease, color .15s ease, background .15s ease;
   }
-  .nav-pill:hover { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
+  .nav-link:hover { border-color: var(--line-hi); color: var(--ink); background: rgba(255,255,255,0.05); }
 
-  .shell { max-width: 1460px; margin: 0 auto; padding: .85rem 1.25rem 0; }
-
-  /* Compact utility strip: loopback status + inline token unlock */
-  .access-strip {
+  .rail-section { display: flex; flex-direction: column; gap: .4rem; min-height: 0; }
+  .rail-grow { flex: 1; overflow-y: auto; }
+  .rail-label {
     display: flex; align-items: center; justify-content: space-between;
-    gap: .75rem; flex-wrap: wrap; margin-bottom: .85rem;
+    padding: 0 .35rem; font-family: var(--mono); font-size: .68rem;
+    letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
   }
-  .access-strip:empty { display: none; }
-  .notice {
-    flex: 1 1 260px; min-width: 0;
-    display: flex; align-items: center; gap: .55rem;
-    background: rgba(245, 165, 36, 0.05);
-    border: 1px solid rgba(245, 165, 36, 0.2);
-    border-left: 3px solid var(--accent);
-    padding: .5rem .8rem; border-radius: 10px;
-    color: var(--dim); font-size: .82rem; line-height: 1.4;
-  }
-  .notice[hidden] { display: none; }
-  form#auth {
-    margin: 0; display: flex; align-items: center; gap: .4rem;
-    flex: 0 1 340px; min-width: 0; width: 100%; max-width: 340px;
-  }
-  form#auth[hidden] { display: none; }
-  form#auth input { padding: .48rem .75rem; min-height: 44px; border-radius: 9px; }
-  form#auth button { min-height: 44px; padding: .45rem .85rem; font-size: .88rem; white-space: nowrap; }
-
-  #err:not(:empty) {
-    color: #ffd0cc; background: rgba(248,81,73,0.1);
-    border: 1px solid rgba(248,81,73,0.35);
-    padding: .48rem .8rem; border-radius: 10px;
-    font-size: .84rem; margin: 0 0 .75rem;
+  .badge {
+    font-family: var(--mono); font-size: .68rem; color: var(--dim);
+    padding: .05rem .4rem; border-radius: 999px; background: rgba(255,255,255,0.05);
   }
 
-  /* Controls & inputs */
-  input, select, textarea {
-    padding: .62rem .8rem; font-size: 1rem; border-radius: 10px;
-    border: 1px solid var(--line); background: var(--bg); color: var(--ink);
-    font-family: inherit; transition: border-color .15s ease, box-shadow .15s ease;
-  }
-  input:focus, select:focus, textarea:focus {
-    outline: none; border-color: rgba(245, 165, 36, 0.55);
-    box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.12);
-  }
-  input, select { flex: 1; min-width: 0; }
-  textarea { width: 100%; resize: none; }
-  button {
-    font: inherit; font-weight: 600; padding: .6rem .95rem; border-radius: 10px;
-    border: 1px solid var(--line-hi); background: var(--card-hi); color: var(--ink);
-    cursor: pointer; min-height: 44px;
-    transition: border-color .15s ease, transform .1s ease, background .15s ease;
-  }
-  button:hover { border-color: var(--dim); background: #1a2130; }
-  button:active { transform: scale(0.985); }
-  button.primary {
-    background: var(--accent); border-color: var(--accent); color: #141004; font-weight: 650;
-  }
-  button.primary:hover { background: #ffb538; border-color: #ffb538; }
-  button.ghost { background: transparent; border-color: var(--line); }
-  button.ghost:hover { border-color: var(--line-hi); background: rgba(255,255,255,0.04); }
-  button.danger { background: rgba(248, 81, 73, 0.14); border-color: rgba(248,81,73,0.45); color: #ff9c96; }
-  button.danger:hover { background: var(--no); border-color: var(--no); color: #fff; }
-  button.small { min-height: 44px; padding: .42rem .82rem; font-size: .86rem; }
-  button:disabled { opacity: .5; cursor: default; }
-
-  /* 3-pane Operator workbench */
-  .layout {
-    display: grid;
-    grid-template-columns: 265px minmax(0, 1fr) 320px;
-    gap: .95rem;
-    align-items: start;
-  }
-  .layout > *, .panel, .composer, .browser-bezel { min-width: 0; }
-  @media (max-width: 1240px) {
-    .layout { grid-template-columns: 220px minmax(0, 1fr) 265px; gap: .75rem; }
-  }
-  @media (max-width: 860px) {
-    .layout { grid-template-columns: minmax(0, 1fr); }
-    .inspector-col { grid-column: auto; }
-  }
-
-  .panel {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    padding: .9rem;
-    margin-bottom: .95rem;
-  }
-  .panel-head {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: .5rem; margin-bottom: .65rem;
-  }
-  h2 {
-    font-size: .72rem; text-transform: uppercase; letter-spacing: .09em;
-    color: var(--dim); margin: 0; font-weight: 700; font-family: var(--mono);
-  }
-  .count-pill {
-    font-family: var(--mono); font-size: .7rem; color: var(--dim);
-    padding: .1rem .45rem; border-radius: 999px;
-    border: 1px solid var(--line); background: rgba(255,255,255,0.03);
-  }
-
-  /* Sessions & Approvals in Left Rail */
-  ul#sessions { list-style: none; margin: 0; padding: 0; max-height: 36vh; overflow-y: auto; }
+  ul#sessions { list-style: none; margin: 0; padding: 0; }
   li.session {
-    position: relative;
-    padding: .6rem .72rem; border: 1px solid var(--line); border-radius: 10px;
-    margin-bottom: .45rem; cursor: pointer; display: grid; gap: .2rem;
-    background: var(--bg-elev); transition: border-color .15s ease, background .15s ease;
+    padding: .55rem .65rem; border-radius: 9px; cursor: pointer;
+    display: grid; gap: .18rem; border: 1px solid transparent;
+    transition: background .12s ease, border-color .12s ease;
   }
-  li.session:hover { border-color: var(--line-hi); background: var(--card-hi); }
+  li.session:hover { background: rgba(255,255,255,0.035); }
   li.session.active {
-    border-color: rgba(245, 165, 36, 0.55);
-    background: linear-gradient(90deg, rgba(245,165,36,0.12), rgba(16,20,29,0.9));
+    background: var(--surface); border-color: var(--line-hi);
   }
-  li.session .id { font-family: var(--mono); font-size: .74rem; color: var(--muted); }
   li.session .goal-line {
-    font-size: .86rem; font-weight: 600; color: var(--ink);
+    font-size: .84rem; font-weight: 500; color: var(--ink);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+  li.session .id {
+    font-family: var(--mono); font-size: .7rem; color: var(--muted);
+  }
   li.session .meta {
-    font-size: .76rem; display: flex; justify-content: space-between;
-    gap: .5rem; color: var(--dim); font-family: var(--mono);
+    display: flex; justify-content: space-between; gap: .4rem;
+    font-family: var(--mono); font-size: .7rem; color: var(--dim);
   }
 
-  /* Center Composer Card (Raycast / Operator prompt bar) */
-  .composer {
-    background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(16,20,29,0.95));
-    border: 1px solid var(--line-hi);
-    border-radius: 14px;
-    padding: .85rem .95rem;
-    margin-bottom: .95rem;
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+  #queue .card {
+    border: 1px solid rgba(245,165,36,0.35); border-radius: 10px;
+    padding: .65rem; margin-bottom: .45rem; background: rgba(245,165,36,0.06);
   }
-  .composer-top {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: .6rem; flex-wrap: wrap; margin-bottom: .6rem;
+  #queue .head { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
+  #queue .tool { font-family: var(--mono); font-size: .78rem; font-weight: 600; }
+  #queue .risk {
+    font-family: var(--mono); font-size: .66rem; color: var(--accent);
+    text-transform: uppercase;
   }
-  .presets { display: flex; flex-wrap: wrap; gap: .38rem; }
-  .preset {
-    font-size: .8rem; padding: .35rem .72rem; border-radius: 999px;
-    border: 1px solid var(--line); background: rgba(255,255,255,0.025); color: var(--dim);
-    min-height: 44px; font-weight: 500;
+  #queue .risk.destructive { color: var(--no); }
+  #queue dl {
+    margin: .4rem 0 0; display: grid; grid-template-columns: auto 1fr;
+    gap: .15rem .5rem; font-size: .74rem;
   }
-  .preset:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-  form#create { display: grid; gap: .55rem; }
-  .create-row {
-    display: grid; grid-template-columns: 150px minmax(110px, 1fr) auto;
-    gap: .5rem; align-items: center;
+  #queue dt { color: var(--muted); font-family: var(--mono); }
+  #queue dd { margin: 0; color: var(--dim); word-break: break-word; }
+  #queue .actions { display: flex; gap: .4rem; margin-top: .55rem; }
+
+  .rail-footer {
+    border-top: 1px solid var(--line);
+    padding-top: .75rem;
+    display: grid; gap: .5rem;
   }
-  @media (max-width: 1120px) {
-    .create-row { grid-template-columns: 145px minmax(0, 1fr); }
-    .create-row button { grid-column: 1 / -1; }
+  .notice {
+    font-size: .74rem; line-height: 1.4; color: var(--muted); margin: 0;
   }
-  @media (max-width: 680px) {
-    .create-row { grid-template-columns: 1fr; }
-    .create-row button { grid-column: auto; }
+  .notice[hidden] { display: none; }
+  form#auth { display: flex; gap: .35rem; margin: 0; }
+  form#auth[hidden] { display: none; }
+  form#auth input {
+    min-width: 0; flex: 1; padding: .45rem .6rem; font-size: 1rem;
+    min-height: 44px; border-radius: 8px;
   }
-  form#create textarea {
-    min-height: 52px; max-height: 110px;
-    background: rgba(7, 9, 13, 0.75);
+  form#auth button {
+    min-height: 44px; padding: .4rem .7rem; font-size: .78rem; border-radius: 8px;
   }
 
-  /* Architectural Browser Bezel */
-  .browser-bezel {
-    background: var(--card); border: 1px solid var(--line-hi); border-radius: 14px;
-    overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.45);
-  }
-  .browser-bar {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: .6rem; padding: .55rem .85rem; background: var(--bg-elev);
-    border-bottom: 1px solid var(--line);
-  }
-  .chrome-left { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; min-width: 0; }
-  .dots { display: inline-flex; gap: 5px; }
-  .dots span { width: 9px; height: 9px; border-radius: 50%; }
-  .dots span:nth-child(1) { background: #f85149; }
-  .dots span:nth-child(2) { background: #F5A524; }
-  .dots span:nth-child(3) { background: #3fb950; }
-  .status {
-    font-size: .78rem; color: var(--dim); display: inline-flex; align-items: center;
-    gap: .4rem; font-family: var(--mono);
-    padding: .2rem .55rem; border-radius: 999px;
-    border: 1px solid var(--line); background: rgba(255,255,255,0.02);
-  }
-  .status .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-  .status.running { color: var(--ink); border-color: rgba(63,185,80,0.35); background: rgba(63,185,80,0.08); }
-  .status.running .dot { background: var(--ok); box-shadow: 0 0 8px rgba(63,185,80,.8); }
-  .status.awaiting_approval {
-    color: var(--accent); border-color: rgba(245,165,36,0.4); background: var(--accent-soft);
-  }
-  .status.awaiting_approval .dot { background: var(--warn); }
-  .status.paused .dot, .status.cancelled .dot { background: var(--no); }
-  .controls { display: flex; gap: .4rem; flex-wrap: wrap; }
-  .controls button { min-height: 44px; padding: .4rem .78rem; font-size: .84rem; }
-
-  .viewport-wrap {
+  /* Main Stage */
+  .stage {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
     background:
-      radial-gradient(circle at 50% 42%, rgba(245,165,36,0.08), transparent 55%),
-      radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1px) 0 0 / 20px 20px,
-      #06080c;
-    aspect-ratio: 16/10;
-    min-height: 290px;
-    display: flex; align-items: center; justify-content: center;
-    overflow: hidden;
+      radial-gradient(ellipse 65% 40% at 50% 0%, rgba(255,255,255,0.035), transparent 70%),
+      var(--bg);
   }
-  img.frame { width: 100%; height: 100%; object-fit: contain; display: block; background: #05070a; }
+  .stage-bar {
+    height: 52px;
+    padding: 0 1.4rem;
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+  }
+  .status {
+    display: inline-flex; align-items: center; gap: .45rem;
+    font-family: var(--mono); font-size: .76rem; color: var(--dim);
+  }
+  .status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .status.running .dot { background: var(--ok); box-shadow: 0 0 8px rgba(63,185,80,.7); }
+  .status.awaiting_approval .dot { background: var(--accent); }
+  .status.paused .dot, .status.cancelled .dot { background: var(--no); }
+
+  .controls { display: flex; gap: .4rem; }
+  .controls[hidden] { display: none; }
+  .controls button { min-height: 44px; padding: .35rem .75rem; font-size: .8rem; }
+
+  #err:not(:empty) {
+    margin: .75rem 1.4rem 0;
+    padding: .5rem .8rem; border-radius: 9px;
+    background: rgba(248,81,73,0.1); border: 1px solid rgba(248,81,73,0.3);
+    color: #ffb8b3; font-size: .82rem;
+  }
+
+  /* Shared Inputs & Buttons */
+  input, select, textarea {
+    font-family: inherit; font-size: 1rem; color: var(--ink);
+    background: rgba(255,255,255,0.03); border: 1px solid var(--line);
+    border-radius: 9px; padding: .5rem .75rem; min-height: 44px;
+    transition: border-color .15s ease;
+  }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--line-hi); }
+  button {
+    font: inherit; font-weight: 550; cursor: pointer;
+    min-height: 44px; padding: .5rem .95rem; border-radius: 9px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    transition: background .14s ease, border-color .14s ease, transform .1s ease;
+  }
+  button:hover { background: var(--surface-hi); border-color: var(--line-hi); }
+  button:active { transform: scale(0.985); }
+  button.primary {
+    background: var(--cta); border-color: var(--cta); color: var(--cta-ink); font-weight: 600;
+  }
+  button.primary:hover { background: #ffffff; border-color: #ffffff; }
+  button.ghost { background: transparent; border-color: transparent; color: var(--dim); }
+  button.ghost:hover { background: rgba(255,255,255,0.05); color: var(--ink); }
+  button.danger { background: rgba(248,81,73,0.14); border-color: rgba(248,81,73,0.35); color: #ffa6a0; }
+  button.danger:hover { background: var(--no); border-color: var(--no); color: #fff; }
+  button.small { min-height: 44px; padding: .4rem .75rem; font-size: .8rem; }
+  button:disabled { opacity: .45; cursor: default; }
+
+  /* Workspace layout transitions cleanly between Idle Prompt Stage and Active Live Split */
+  .workspace {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 1.5rem 1.4rem max(2rem, env(safe-area-inset-bottom));
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+    gap: 1.25rem;
+  }
+  .workspace.has-session {
+    max-width: 100%;
+    justify-content: flex-start;
+    padding: 1rem 1.4rem max(1.5rem, env(safe-area-inset-bottom));
+  }
+
+  .hero-copy { text-align: center; margin-bottom: .35rem; }
+  .hero-copy h1 {
+    margin: 0; font-size: clamp(1.55rem, 2.8vw, 2.1rem);
+    font-weight: 600; letter-spacing: -.03em; color: var(--ink);
+  }
+  .hero-copy p {
+    margin: .45rem auto 0; max-width: 500px;
+    font-size: .92rem; color: var(--dim);
+  }
+  .workspace.has-session .hero-copy { display: none; }
+
+  /* Unified Sleek Command Dock (Raycast / Operator prompt) */
+  .dock {
+    width: 100%; max-width: 720px; margin: 0 auto;
+    background: var(--surface);
+    border: 1px solid var(--line-hi);
+    border-radius: 16px;
+    padding: .7rem .8rem;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .workspace.has-session .dock {
+    max-width: 100%; padding: .55rem .7rem; border-radius: 12px; box-shadow: none;
+  }
+  form#create { display: flex; flex-direction: column; gap: .55rem; }
+  form#create textarea {
+    width: 100%; resize: none; border: none; background: transparent;
+    padding: .35rem .35rem; min-height: 52px; font-size: 1rem;
+  }
+  .workspace.has-session form#create textarea { min-height: 44px; padding: .25rem .35rem; }
+  .dock-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: .5rem; flex-wrap: wrap;
+    border-top: 1px solid var(--line); padding-top: .55rem;
+  }
+  .dock-inputs { display: flex; align-items: center; gap: .45rem; flex: 1 1 280px; min-width: 0; }
+  .dock-inputs select {
+    flex: 0 0 auto; background: rgba(255,255,255,0.04); font-size: 1rem;
+  }
+  .dock-inputs input {
+    flex: 1 1 160px; min-width: 0; background: transparent;
+    border-color: transparent; font-size: 1rem;
+  }
+  .dock-inputs input:focus { border-color: var(--line); background: rgba(255,255,255,0.02); }
+  form#create button[type="submit"] { min-height: 44px; padding: .45rem 1.05rem; font-size: .88rem; }
+
+  /* Quiet suggestion links below dock when idle */
+  .starters {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem;
+  }
+  .workspace.has-session .starters { display: none; }
+  .starter {
+    min-height: 44px; padding: .45rem .9rem; border-radius: 999px;
+    background: transparent; border: 1px solid var(--line); color: var(--dim);
+    font-size: .82rem; font-weight: 450;
+  }
+  .starter:hover { border-color: var(--line-hi); color: var(--ink); background: rgba(255,255,255,0.03); }
+
+  /* Active Split: Live Browser View + Streaming Trace */
+  .live-split {
+    display: none;
+    grid-template-columns: minmax(0, 1.35fr) minmax(290px, .65fr);
+    gap: 1rem;
+    align-items: start;
+  }
+  .workspace.has-session .live-split { display: grid; }
+  .live-split > * { min-width: 0; }
+
+  .canvas-pane {
+    border: 1px solid var(--line); border-radius: 12px;
+    background: #06070b; overflow: hidden;
+    aspect-ratio: 16/10; min-height: 300px;
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+  }
+  img.frame { width: 100%; height: 100%; object-fit: contain; display: block; }
   img.frame:not([src]), img.frame[src=""] { display: none; }
   img.frame.demo-thumb { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
   .viewport-hint {
-    width: calc(100% - 1.5rem); max-width: 470px; margin: .75rem;
-    text-align: center; padding: 1.35rem 1.15rem;
-    background: rgba(12, 15, 22, 0.88);
-    border: 1px solid var(--line-hi);
-    border-radius: 14px;
-    backdrop-filter: blur(10px);
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+    text-align: center; padding: 1.5rem; max-width: 380px;
   }
   .viewport-hint[hidden] { display: none; }
-  .hint-kicker {
-    display: inline-flex; align-items: center; gap: .4rem;
-    font-family: var(--mono); font-size: .7rem; letter-spacing: .08em;
-    text-transform: uppercase; color: var(--accent);
-    padding: .18rem .55rem; border-radius: 999px;
-    border: 1px solid rgba(245,165,36,0.3); background: var(--accent-soft);
-    margin-bottom: .6rem;
-  }
-  .hint-title { margin: 0 0 .35rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
-  .hint-sub { margin: 0 0 .9rem; font-size: .84rem; color: var(--dim); line-height: 1.45; }
-  .hint-pills {
-    display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; margin-bottom: .9rem;
-  }
-  .hint-pill {
-    font-family: var(--mono); font-size: .7rem; color: var(--dim);
-    padding: .2rem .5rem; border-radius: 6px;
-    border: 1px solid var(--line); background: rgba(255,255,255,0.025);
-  }
-  .hint-actions { display: flex; justify-content: center; gap: .5rem; flex-wrap: wrap; }
-  .hint-actions button { min-height: 44px; padding: .45rem .9rem; font-size: .85rem; }
+  .viewport-hint p { margin: 0; color: var(--dim); font-size: .88rem; }
 
-  /* Right Inspector Timeline */
-  .inspector-panel { margin-bottom: 0; }
+  .trace-pane {
+    border: 1px solid var(--line); border-radius: 12px;
+    background: var(--sidebar); overflow: hidden;
+  }
+  .trace-head {
+    padding: .65rem .85rem; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+    font-family: var(--mono); font-size: .72rem; text-transform: uppercase;
+    letter-spacing: .08em; color: var(--dim);
+  }
   ul#transcript {
-    list-style: none; margin: 0; padding: 0;
-    max-height: calc(100vh - 210px); min-height: 360px; overflow-y: auto;
+    list-style: none; margin: 0; padding: .6rem;
+    max-height: 58vh; min-height: 260px; overflow-y: auto;
     font-family: var(--mono); font-size: .78rem;
   }
   ul#transcript li {
-    padding: .48rem .6rem; border-left: 2px solid var(--line-hi);
-    margin-bottom: .35rem; border-radius: 0 8px 8px 0;
+    padding: .45rem .55rem; border-left: 2px solid var(--line-hi);
+    margin-bottom: .35rem; border-radius: 0 7px 7px 0;
     background: rgba(255,255,255,0.02);
     display: grid; grid-template-columns: auto 1fr; gap: .5rem; align-items: start;
   }
-  ul#transcript li.verified-ok {
-    border-left-color: var(--ok); background: rgba(63,185,80,0.06);
-  }
-  ul#transcript li.gate-hold {
-    border-left-color: var(--accent); background: rgba(245,165,36,0.08);
-  }
-  ul#transcript .k {
-    color: var(--muted); font-size: .7rem; text-transform: uppercase;
-    letter-spacing: .04em; padding-top: .12rem; white-space: nowrap;
-  }
+  ul#transcript li.verified-ok { border-left-color: var(--ok); background: rgba(63,185,80,0.06); }
+  ul#transcript li.gate-hold { border-left-color: var(--accent); background: rgba(245,165,36,0.08); }
+  ul#transcript .k { color: var(--muted); font-size: .68rem; text-transform: uppercase; padding-top: .12rem; }
   ul#transcript li.verified-ok .k { color: var(--ok); }
   ul#transcript li.gate-hold .k { color: var(--accent); }
-  ul#transcript .t { word-break: break-word; color: var(--ink); line-height: 1.45; }
+  ul#transcript .t { color: var(--ink); word-break: break-word; line-height: 1.45; }
   ul#transcript li.empty {
     border-left: none; background: transparent; grid-template-columns: 1fr;
-    color: var(--dim); font-family: inherit; padding: .8rem .2rem;
+    color: var(--muted); font-family: inherit; padding: .6rem .3rem;
   }
 
-  /* Sentinel Approvals Queue */
-  #queue .card {
-    border: 1px solid rgba(245, 165, 36, 0.35); border-radius: 10px;
-    padding: .75rem; margin-bottom: .6rem; background: var(--bg-elev);
+  .empty { color: var(--muted); font-size: .8rem; margin: 0; padding: 0 .35rem; }
+
+  @media (max-width: 980px) {
+    .live-split { grid-template-columns: minmax(0, 1fr); }
   }
-  #queue .head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-  #queue .tool { font-family: var(--mono); font-weight: 600; font-size: .84rem; }
-  #queue .risk {
-    font-family: var(--mono); font-size: .7rem; padding: .14rem .48rem;
-    border-radius: 999px; background: var(--accent-soft); color: var(--accent);
-    text-transform: uppercase; letter-spacing: .05em;
+  @media (max-width: 860px) {
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .sidebar { border-right: none; border-bottom: 1px solid var(--line); }
+    .stage { min-height: auto; }
+    .dock-inputs { flex-wrap: wrap; }
   }
-  #queue .risk.destructive { background: rgba(248,81,73,0.16); color: var(--no); }
-  #queue dl {
-    margin: .5rem 0 0; display: grid; grid-template-columns: auto 1fr;
-    gap: .2rem .65rem; font-size: .78rem;
-  }
-  #queue dt { color: var(--muted); font-family: var(--mono); }
-  #queue dd { margin: 0; word-break: break-word; color: var(--dim); }
-  #queue dd.quote { font-family: var(--mono); color: var(--ink); }
-  #queue .actions { display: flex; gap: .45rem; margin-top: .7rem; }
-  .empty { color: var(--dim); font-size: .82rem; margin: 0; }
 </style>
 </head>
 <body>
 
-<header class="topbar">
-  <div class="topbar-inner">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <span>orvima <span class="brand-sub">&middot; operator</span></span>
-    </div>
-    <div class="top-right">
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand-row">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>orvima</span>
+      </div>
       <p id="stats">connecting&hellip;</p>
-      <a class="nav-pill" href="/hud">Ambient HUD</a>
-      <a class="nav-pill" href="/phone">Phone Queue</a>
     </div>
-  </div>
-</header>
 
-<div class="shell">
-  <div class="access-strip">
-    <div id="locked" class="notice" hidden>
-      This server has no API token, so it is on loopback only. You can watch,
-      but nothing here can pause, cancel or approve &mdash; which is the correct
-      state for a machine-reachable port.
+    <div class="nav-links">
+      <a class="nav-link" href="/hud">Ambient HUD</a>
+      <a class="nav-link" href="/phone">Phone Queue</a>
     </div>
-    <form id="auth" autocomplete="off" hidden>
-      <input id="token" type="password" placeholder="API token" aria-label="API token">
-      <button type="submit">Unlock</button>
-    </form>
-  </div>
-  <p id="err" role="alert"></p>
 
-  <div class="layout">
-    <!-- Left Rail: Sessions & Approvals -->
-    <aside>
-      <section class="panel">
-        <div class="panel-head">
-          <h2>Sessions</h2>
-          <span id="sess-count" class="count-pill">0</span>
-        </div>
-        <ul id="sessions"><li class="empty">No active sessions yet.</li></ul>
-      </section>
+    <div class="rail-section rail-grow">
+      <div class="rail-label">
+        <span>Sessions</span>
+        <span id="sess-count" class="badge">0</span>
+      </div>
+      <ul id="sessions"><li class="empty">No sessions yet.</li></ul>
+    </div>
 
-      <section class="panel">
-        <div class="panel-head">
-          <h2>Sentinel Approvals</h2>
-          <span id="queue-count" class="count-pill">0</span>
-        </div>
-        <div id="queue"><p class="empty">Nothing waiting &mdash; safe actions run, risky clicks pause here.</p></div>
-      </section>
-    </aside>
+    <div class="rail-section">
+      <div class="rail-label">
+        <span>Approvals</span>
+        <span id="queue-count" class="badge">0</span>
+      </div>
+      <div id="queue"><p class="empty">Nothing waiting.</p></div>
+    </div>
 
-    <!-- Center Stage: Command Composer + Live Browser Canvas -->
-    <main>
-      <section class="composer">
-        <div class="composer-top">
-          <h2>Operator Command</h2>
-          <div class="presets">
-            <button type="button" class="preset" data-preset="hn">Top HN story</button>
-            <button type="button" class="preset" data-preset="acme">Acme order check</button>
-            <button type="button" class="preset" data-preset="hold">Test Sentinel hold</button>
-          </div>
-        </div>
+    <div class="rail-footer">
+      <p id="locked" class="notice" hidden>
+        Loopback only (no API token set). You can watch runs; pause and approve stay locked.
+      </p>
+      <form id="auth" autocomplete="off" hidden>
+        <input id="token" type="password" placeholder="API token" aria-label="API token">
+        <button type="submit">Unlock</button>
+      </form>
+    </div>
+  </aside>
+
+  <main class="stage">
+    <header class="stage-bar">
+      <span id="status" class="status"><span class="dot"></span><span>idle</span></span>
+      <div id="controls" class="controls" hidden></div>
+    </header>
+
+    <p id="err" role="alert"></p>
+
+    <div id="workspace" class="workspace">
+      <div class="hero-copy">
+        <h1>What should Orvima handle?</h1>
+        <p>Every action runs locally, verifies DOM effects, and pauses on irreversible clicks.</p>
+      </div>
+
+      <section class="dock">
         <form id="create">
-          <textarea id="goal" rows="2" placeholder="Tell Orvima what to do in your browser..."></textarea>
-          <div class="create-row">
-            <select id="mode" aria-label="Browser mode">
-              <option value="real">real browser</option>
-              <option value="demo">offline demo</option>
-            </select>
-            <input id="start_url" placeholder="start url (optional, e.g. https://news.ycombinator.com)">
+          <textarea id="goal" rows="2" placeholder="Describe a browser task..."></textarea>
+          <div class="dock-bar">
+            <div class="dock-inputs">
+              <select id="mode" aria-label="Browser mode">
+                <option value="real">real browser</option>
+                <option value="demo">offline demo</option>
+              </select>
+              <input id="start_url" placeholder="https://... (optional start URL)">
+            </div>
             <button class="primary" type="submit">Start session</button>
           </div>
         </form>
       </section>
 
-      <section class="browser-bezel">
-        <div class="browser-bar">
-          <div class="chrome-left">
-            <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
-            <span id="status" class="status"><span class="dot"></span><span>idle</span></span>
-          </div>
-          <div id="controls" class="controls" hidden></div>
-        </div>
-        <div class="viewport-wrap">
+      <div class="starters">
+        <button type="button" class="starter" data-launch="acme">Run Acme order check</button>
+        <button type="button" class="starter" data-launch="hold">Test Sentinel hold</button>
+        <button type="button" class="starter" data-preset="hn">Prefill HN summary</button>
+      </div>
+
+      <div class="live-split">
+        <section class="canvas-pane">
           <img id="frame" class="frame" alt="live viewport">
           <div id="viewport-hint" class="viewport-hint">
-            <div class="hint-kicker">Fail-Closed Browser Runtime</div>
-            <p class="hint-title">Ready to drive &amp; verify live pages</p>
-            <p class="hint-sub">
-              Every browser action crosses SentinelGate before dispatch and streams real screenshots here.
-            </p>
-            <div class="hint-pills">
-              <span class="hint-pill">Single-Tab CDP</span>
-              <span class="hint-pill">SentinelGate Sudo</span>
-              <span class="hint-pill">SHA-256 Trace</span>
-            </div>
-            <div class="hint-actions">
-              <button type="button" class="primary" data-launch="acme">Run demo session</button>
-              <button type="button" class="ghost" data-launch="hold">Preview Sentinel hold</button>
-            </div>
+            <p>Live browser frames stream here during a session.</p>
           </div>
-        </div>
-      </section>
-    </main>
+        </section>
 
-    <!-- Right Inspector: Live Timeline -->
-    <aside class="inspector-col">
-      <section class="panel inspector-panel">
-        <div class="panel-head">
-          <h2>Live Timeline</h2>
-          <span id="step-count" class="count-pill">0 events</span>
-        </div>
-        <ul id="transcript"><li class="empty">Select or launch a session to inspect every verified step.</li></ul>
-      </section>
-    </aside>
-  </div>
+        <section class="trace-pane">
+          <div class="trace-head">
+            <span>Timeline</span>
+            <span id="step-count">0 events</span>
+          </div>
+          <ul id="transcript"><li class="empty">Waiting for session events&hellip;</li></ul>
+        </section>
+      </div>
+    </div>
+  </main>
 </div>
 
 <script>
@@ -533,25 +510,17 @@ DASHBOARD_PAGE = """<!doctype html>
   async function api(path, opts = {}) {
     const r = await fetch(path, { ...opts, headers: hdrs(opts.headers) });
     if (r.status === 401) {
-      el("err").textContent = "token rejected (clear or update it above)";
+      el("err").textContent = "token rejected (clear or update it in the sidebar)";
       throw new Error("401");
     }
     if (!r.ok) throw new Error(await r.text());
     return r.json();
   }
 
-  function fmtLeft(seconds) {
-    if (seconds <= 0) return "expired";
-    if (seconds < 60) return Math.ceil(seconds) + "s";
-    return Math.ceil(seconds / 60) + "m";
-  }
-
   function remaining(request) {
     if (ttl === null || !request.created_at) return null;
     return ttl - (Date.now() / 1000 - request.created_at);
   }
-
-  // ----------------------------------------------------------------- presets
 
   async function dispatchGoal(sessionId, goal) {
     if (!goal) return;
@@ -568,9 +537,8 @@ DASHBOARD_PAGE = """<!doctype html>
     try {
       const health = await api("/api/health");
       if (health.mode === "demo" || health.mode === "real") el("mode").value = health.mode;
-      el("stats").textContent = "orvima " + (health.version || "?") + " · " +
-        (health.mode || "real") + " · " + (health.sessions || 0) + " session(s)";
-    } catch (e) { el("stats").textContent = "server not reachable"; }
+      el("stats").textContent = (health.mode || "real") + " · v" + (health.version || "?");
+    } catch (e) { el("stats").textContent = "offline"; }
   }
 
   async function launchPreset(key, autoSubmit) {
@@ -602,8 +570,6 @@ DASHBOARD_PAGE = """<!doctype html>
     btn.addEventListener("click", () => launchPreset(btn.getAttribute("data-launch"), true));
   });
 
-  // ---------------------------------------------------------------- sessions
-
   async function refreshSessions() {
     try {
       const data = await api("/api/sessions");
@@ -612,13 +578,12 @@ DASHBOARD_PAGE = """<!doctype html>
       el("sess-count").textContent = String(items.length);
       list.textContent = "";
       if (!items.length) {
-        list.appendChild(node("li", "empty", "No active sessions yet."));
+        list.appendChild(node("li", "empty", "No sessions yet."));
         return;
       }
       for (const s of items) {
         const li = node("li", "session" + (s.id === current ? " active" : ""));
-        li.appendChild(node("span", "id", s.id));
-        if (s.goal) li.appendChild(node("span", "goal-line", s.goal));
+        li.appendChild(node("span", "goal-line", s.goal || s.id));
         const meta = node("div", "meta");
         meta.appendChild(node("span", null, s.status || "?"));
         meta.appendChild(node("span", null, (s.steps || 0) + " steps"));
@@ -664,6 +629,7 @@ DASHBOARD_PAGE = """<!doctype html>
   function select(id) {
     current = id;
     eventCount = 0;
+    el("workspace").classList.add("has-session");
     el("step-count").textContent = "0 events";
     el("err").textContent = "";
     refreshSessions();
@@ -722,8 +688,6 @@ DASHBOARD_PAGE = """<!doctype html>
     if (current) s.appendChild(document.createTextNode(" · " + current));
   }
 
-  // ---------------------------------------------------------------- controls
-
   function buildControls() {
     const wrap = el("controls");
     wrap.textContent = "";
@@ -750,8 +714,6 @@ DASHBOARD_PAGE = """<!doctype html>
       setStatus(r.status || action);
     } catch (e) { el("err").textContent = e.message || action + " failed"; }
   }
-
-  // ------------------------------------------------------- approval queue
 
   function field(dl, label, value, quote) {
     if (value === undefined || value === null || value === "") return;
@@ -812,18 +774,16 @@ DASHBOARD_PAGE = """<!doctype html>
       el("queue-count").textContent = String(list.length);
       queue.textContent = "";
       if (typeof payload.available === "boolean" && !payload.available) {
-        queue.appendChild(node("p", "empty", "gate unavailable - every action needs a human"));
+        queue.appendChild(node("p", "empty", "gate unavailable"));
       } else if (list.length) {
         for (const r of list) queue.appendChild(queueCard(r));
       } else {
-        queue.appendChild(node("p", "empty", "Nothing waiting — safe actions run, risky clicks pause here."));
+        queue.appendChild(node("p", "empty", "Nothing waiting."));
       }
       ttl = typeof payload.approval_ttl === "number" && payload.approval_ttl > 0
         ? payload.approval_ttl : null;
     } catch (e) {}
   }
-
-  // ---------------------------------------------------------------- plumbing
 
   function applyToken() {
     const t = !!token();
