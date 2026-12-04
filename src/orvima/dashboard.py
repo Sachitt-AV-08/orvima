@@ -58,6 +58,10 @@ DASHBOARD_PAGE = """<!doctype html>
     --no-hover-ink: #f7f2f2;
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-snap: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --shadow-dock: 0 12px 32px rgba(4, 6, 12, 0.42);
+    --shadow-card: 0 6px 20px rgba(4, 6, 12, 0.28);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -92,17 +96,29 @@ DASHBOARD_PAGE = """<!doctype html>
   }
 
   /* IDE View Tabs */
-  .ide-nav { display: grid; gap: .25rem; }
+  .ide-nav { position: relative; display: grid; gap: .25rem; }
+  .ide-nav-pill {
+    position: absolute; left: 0; right: 0; top: 0; height: 44px;
+    border-radius: 9px; background: var(--surface); border: 1px solid var(--line-hi);
+    pointer-events: none; z-index: 0; transform-origin: top center;
+    transform: translateY(var(--pill-y, 0px)) scaleY(var(--pill-sy, 1));
+    transition: transform .26s var(--ease-spring), opacity .18s ease;
+  }
   .ide-tab {
+    position: relative; z-index: 1;
     display: flex; align-items: center; justify-content: space-between;
     width: 100%; min-height: 44px; padding: .45rem .65rem; border-radius: 9px;
     border: 1px solid transparent; background: transparent; color: var(--dim);
     font-size: .86rem; font-weight: 500; text-align: left; white-space: nowrap;
-    transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+    transition: background-color .16s ease, border-color .16s ease, color .16s ease, transform .18s var(--ease-spring);
   }
-  .ide-tab:hover { background: var(--surface-tint); color: var(--ink); }
-  .ide-tab.active { background: var(--surface); border-color: var(--line-hi); color: var(--ink); }
-  .ide-tab-tag { font-size: .74rem; color: var(--muted); }
+  .ide-tab:hover { background: var(--surface-tint); color: var(--ink); transform: translateX(2px); }
+  .ide-tab.active { background: transparent; border-color: transparent; color: var(--ink); }
+  .ide-tab-tag {
+    font-size: .74rem; color: var(--muted);
+    transition: color .18s ease, transform .18s var(--ease-spring);
+  }
+  .ide-tab.active .ide-tab-tag { color: var(--ink); }
 
   .nav-links { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; }
   .nav-link {
@@ -129,9 +145,11 @@ DASHBOARD_PAGE = """<!doctype html>
   li.session {
     padding: .52rem .62rem; border-radius: 9px; cursor: pointer;
     display: grid; gap: .16rem; border: 1px solid transparent;
-    transition: background-color .12s ease, border-color .12s ease;
+    transition: background-color .16s ease, border-color .16s ease, transform .18s var(--ease-spring);
+    animation: itemRise .24s var(--ease-spring) both;
+    animation-delay: calc(var(--i, 0) * 22ms);
   }
-  li.session:hover { background: var(--surface-tint); }
+  li.session:hover { background: var(--surface-tint); transform: translateX(2px); }
   li.session.active { background: var(--surface); border-color: var(--line-hi); }
   li.session .goal-line {
     font-size: .84rem; font-weight: 500; color: var(--ink);
@@ -146,7 +164,10 @@ DASHBOARD_PAGE = """<!doctype html>
   #queue .card {
     border: 1px solid var(--accent-border); border-radius: 10px;
     padding: .65rem; margin-bottom: .45rem; background: var(--accent-soft);
+    animation: itemRise .26s var(--ease-spring) both;
+    transition: border-color .18s ease, transform .18s var(--ease-spring);
   }
+  #queue .card:hover { transform: translateY(-1px); border-color: var(--accent); }
   #queue .head { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
   #queue .tool { font-family: var(--mono); font-size: .78rem; font-weight: 600; }
   #queue .risk { font-size: .72rem; color: var(--accent); font-weight: 600; }
@@ -184,7 +205,11 @@ DASHBOARD_PAGE = """<!doctype html>
     font-family: var(--mono); font-size: .78rem; color: var(--dim);
     font-variant-numeric: tabular-nums;
   }
-  .status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .status .dot {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
+    transition: background-color .2s ease, transform .24s var(--ease-spring);
+  }
+  .status.status-changed .dot { animation: dotPop .32s var(--ease-spring); }
   .status.running .dot { background: var(--ok); }
   .status.awaiting_approval .dot { background: var(--accent); }
   .status.paused .dot, .status.cancelled .dot { background: var(--no); }
@@ -229,6 +254,7 @@ DASHBOARD_PAGE = """<!doctype html>
 
   /* Views */
   .view-panel { flex: 1; display: flex; flex-direction: column; }
+  .view-panel:not([hidden]) { animation: ideViewIn .24s var(--ease-spring) both; }
   .view-panel[hidden] { display: none; }
 
   .workspace {
@@ -241,7 +267,7 @@ DASHBOARD_PAGE = """<!doctype html>
     padding: 1rem 1.4rem max(1.5rem, env(safe-area-inset-bottom));
   }
 
-  .hero-copy { text-align: center; margin-bottom: .35rem; }
+  .hero-copy { text-align: center; margin-bottom: .35rem; animation: itemRise .32s var(--ease-spring) both; }
   .hero-copy h1 {
     margin: 0; font-size: clamp(1.55rem, 2.8vw, 2.1rem);
     font-weight: 600; letter-spacing: -.03em; color: var(--ink);
@@ -254,7 +280,9 @@ DASHBOARD_PAGE = """<!doctype html>
     width: 100%; max-width: 720px; margin: 0 auto;
     background: var(--surface); border: 1px solid var(--line-hi); border-radius: 16px;
     padding: .7rem .8rem;
+    transition: border-color .2s ease, transform .22s var(--ease-spring);
   }
+  .dock:focus-within { border-color: var(--accent-border); transform: translateY(-1px); }
   .workspace.has-session .dock { max-width: 100%; padding: .55rem .7rem; border-radius: 12px; }
   form#create { display: flex; flex-direction: column; gap: .55rem; }
   form#create textarea {
@@ -281,14 +309,18 @@ DASHBOARD_PAGE = """<!doctype html>
     min-height: 44px; padding: .45rem .9rem; border-radius: 999px;
     background: transparent; border: 1px solid var(--line); color: var(--dim);
     font-size: .82rem; font-weight: 450;
+    transition: border-color .16s ease, color .16s ease, background-color .16s ease, transform .2s var(--ease-spring);
   }
-  .starter:hover { border-color: var(--line-hi); color: var(--ink); background: var(--surface-tint); }
+  .starter:hover {
+    border-color: var(--line-hi); color: var(--ink);
+    background: var(--surface-tint); transform: translateY(-1px);
+  }
 
   .live-split {
     display: none; grid-template-columns: minmax(0, 1.35fr) minmax(290px, .65fr);
     gap: 1rem; align-items: start;
   }
-  .workspace.has-session .live-split { display: grid; }
+  .workspace.has-session .live-split { display: grid; animation: splitIn .28s var(--ease-spring) both; }
   .live-split > * { min-width: 0; }
 
   .canvas-pane {
@@ -296,8 +328,10 @@ DASHBOARD_PAGE = """<!doctype html>
     background: var(--canvas-bg); overflow: hidden;
     aspect-ratio: 16/10; min-height: 300px;
     display: flex; align-items: center; justify-content: center; position: relative;
+    transition: border-color .22s ease, box-shadow .26s var(--ease-spring);
   }
   img.frame { width: 100%; height: 100%; object-fit: contain; display: block; }
+  img.frame.swap { animation: frameSwap .22s var(--ease-snap); }
   img.frame:not([src]), img.frame[src=""] { display: none; }
   img.frame.demo-thumb { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
@@ -323,6 +357,7 @@ DASHBOARD_PAGE = """<!doctype html>
     margin-bottom: .35rem; border-radius: 0 7px 7px 0;
     background: var(--surface-tint);
     display: grid; grid-template-columns: auto 1fr; gap: .5rem; align-items: start;
+    animation: stepIn .2s var(--ease-spring) both;
   }
   ul#transcript li.verified-ok { border-left-color: var(--ok); background: var(--ok-soft); }
   ul#transcript li.gate-hold { border-left-color: var(--accent); background: var(--accent-soft); }
@@ -352,15 +387,33 @@ DASHBOARD_PAGE = """<!doctype html>
     width: 100%; text-align: left; padding: .55rem .65rem; border-radius: 8px;
     border: 1px solid transparent; background: var(--surface-tint); color: var(--ink);
     min-height: 44px; font-size: .84rem; display: grid; gap: .15rem;
+    animation: itemRise .22s var(--ease-spring) both;
+    animation-delay: calc(var(--i, 0) * 24ms);
+    transition: border-color .16s ease, background-color .16s ease, transform .18s var(--ease-spring);
   }
-  .ide-item:hover { border-color: var(--line-hi); background: var(--surface-tint-hi); }
+  .ide-item:hover { border-color: var(--line-hi); background: var(--surface-tint-hi); transform: translateX(2px); }
   .ide-item.active { border-color: var(--accent-border); background: var(--accent-soft); }
   .ide-meta { font-family: var(--mono); font-size: .72rem; color: var(--dim); }
+  .sg-meter {
+    height: 6px; width: 100%; border-radius: 999px;
+    background: var(--surface-tint-hi); overflow: hidden;
+    border: 1px solid var(--line);
+  }
+  .sg-meter-fill {
+    height: 100%; width: 100%; border-radius: 999px; background: var(--muted);
+    transform-origin: left center; transform: scaleX(var(--meter-scale, 0));
+    transition: transform .42s var(--ease-spring), background-color .22s ease;
+  }
+  .sg-meter-fill.allow { background: var(--ok); }
+  .sg-meter-fill.hold { background: var(--accent); }
+  .sg-meter-fill.block { background: var(--no); }
   .code-box {
     margin: 0; padding: .75rem; border-radius: 9px; border: 1px solid var(--line);
     background: var(--bg); font-family: var(--mono); font-size: .78rem;
     color: var(--ink); overflow-x: auto; white-space: pre-wrap; word-break: break-word;
+    transition: border-color .2s ease;
   }
+  .code-box.flash { animation: verdictFlash .28s var(--ease-spring); }
   .field-grid { display: grid; gap: .65rem; }
   .field-row { display: grid; gap: .25rem; }
   .field-row label { font-size: .8rem; color: var(--dim); font-weight: 500; }
@@ -368,14 +421,48 @@ DASHBOARD_PAGE = """<!doctype html>
   .kv-tile {
     border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
     padding: .8rem .9rem; display: grid; gap: .25rem;
+    animation: itemRise .26s var(--ease-spring) both;
+    animation-delay: calc(var(--i, 0) * 32ms);
+    transition: border-color .18s ease, transform .2s var(--ease-spring);
   }
+  .kv-tile:hover { border-color: var(--line-hi); transform: translateY(-2px); }
   .kv-label { font-size: .78rem; color: var(--dim); }
   .kv-val { font-family: var(--mono); font-size: .95rem; font-weight: 600; color: var(--ink); }
 
   .empty { color: var(--muted); font-size: .8rem; margin: 0; padding: 0 .35rem; }
 
+  @keyframes ideViewIn {
+    from { opacity: 0; transform: translateY(8px) scale(0.994); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes splitIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes itemRise {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes stepIn {
+    from { opacity: 0; transform: translateX(-8px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes frameSwap {
+    from { opacity: 0.55; transform: scale(0.994); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes verdictFlash {
+    from { opacity: 0.55; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes dotPop {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.65); }
+    100% { transform: scale(1); }
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
   }
   @media (max-width: 980px) {
     .live-split, .ide-grid { grid-template-columns: minmax(0, 1fr); }
@@ -401,6 +488,7 @@ DASHBOARD_PAGE = """<!doctype html>
     </div>
 
     <nav class="ide-nav" aria-label="Workspace views">
+      <span id="ide-nav-pill" class="ide-nav-pill" aria-hidden="true"></span>
       <button type="button" class="ide-tab active" data-view="operator">
         <span>Operator</span><span class="ide-tab-tag">Live</span>
       </button>
@@ -555,6 +643,7 @@ DASHBOARD_PAGE = """<!doctype html>
           </form>
           <div class="ide-card">
             <div class="rail-label"><span>Gate verdict</span><span id="sg-status" class="ide-meta">ready</span></div>
+            <div class="sg-meter" aria-hidden="true"><div id="sg-meter-fill" class="sg-meter-fill"></div></div>
             <pre id="sg-output" class="code-box">Run a policy check to inspect allowed, risk, and reason.</pre>
           </div>
         </div>
@@ -646,10 +735,28 @@ DASHBOARD_PAGE = """<!doctype html>
 
   // ------------------------------------------------------- IDE View Switcher
 
+  function syncNavPill(activeBtn) {
+    const pill = el("ide-nav-pill");
+    if (!pill || !activeBtn) return;
+    pill.style.setProperty("--pill-y", activeBtn.offsetTop + "px");
+    pill.style.setProperty("--pill-sy", String(activeBtn.offsetHeight / 44));
+  }
+
+  function flashBox(nodeEl) {
+    if (!nodeEl) return;
+    nodeEl.classList.remove("flash");
+    void nodeEl.offsetWidth;
+    nodeEl.classList.add("flash");
+  }
+
   function switchView(name) {
+    let activeBtn = null;
     document.querySelectorAll(".ide-tab").forEach((b) => {
-      b.classList.toggle("active", b.getAttribute("data-view") === name);
+      const match = b.getAttribute("data-view") === name;
+      b.classList.toggle("active", match);
+      if (match) activeBtn = b;
     });
+    syncNavPill(activeBtn);
     document.querySelectorAll(".view-panel").forEach((p) => {
       p.hidden = p.id !== "view-" + name;
     });
@@ -723,8 +830,10 @@ DASHBOARD_PAGE = """<!doctype html>
         list.appendChild(node("li", "empty", "No sessions yet."));
         return;
       }
-      for (const s of items) {
+      for (let idx = 0; idx < items.length; idx++) {
+        const s = items[idx];
         const li = node("li", "session" + (s.id === current ? " active" : ""));
+        li.style.setProperty("--i", String(Math.min(idx, 10)));
         li.appendChild(node("span", "goal-line", s.goal || s.id));
         const meta = node("div", "meta");
         meta.appendChild(node("span", null, s.status || "?"));
@@ -811,6 +920,9 @@ DASHBOARD_PAGE = """<!doctype html>
           if (img.naturalWidth > 32) {
             img.className = "frame";
             el("viewport-hint").hidden = true;
+            img.classList.remove("swap");
+            void img.offsetWidth;
+            img.classList.add("swap");
           } else {
             img.className = "frame demo-thumb";
           }
@@ -831,6 +943,8 @@ DASHBOARD_PAGE = """<!doctype html>
     s.appendChild(node("span", "dot", ""));
     s.appendChild(node("span", null, status));
     if (current) s.appendChild(document.createTextNode(" · " + current));
+    void s.offsetWidth;
+    s.classList.add("status-changed");
   }
 
   function buildControls() {
@@ -874,9 +988,11 @@ DASHBOARD_PAGE = """<!doctype html>
         list.appendChild(node("li", "empty", "No recipes saved yet."));
         return;
       }
-      for (const r of items) {
+      for (let idx = 0; idx < items.length; idx++) {
+        const r = items[idx];
         const li = document.createElement("li");
         const btn = node("button", "ide-item");
+        btn.style.setProperty("--i", String(Math.min(idx, 12)));
         btn.type = "button";
         btn.appendChild(node("span", null, r.name));
         btn.appendChild(node("span", "ide-meta", r.steps.length + " steps"));
@@ -884,6 +1000,7 @@ DASHBOARD_PAGE = """<!doctype html>
           list.querySelectorAll(".ide-item").forEach((x) => x.classList.remove("active"));
           btn.classList.add("active");
           el("recipe-detail").textContent = JSON.stringify(r, null, 2);
+          flashBox(el("recipe-detail"));
         });
         li.appendChild(btn);
         list.appendChild(li);
@@ -902,9 +1019,11 @@ DASHBOARD_PAGE = """<!doctype html>
         list.appendChild(node("li", "empty", "No traces saved yet."));
         return;
       }
-      for (const t of items) {
+      for (let idx = 0; idx < items.length; idx++) {
+        const t = items[idx];
         const li = document.createElement("li");
         const btn = node("button", "ide-item");
+        btn.style.setProperty("--i", String(Math.min(idx, 12)));
         btn.type = "button";
         btn.appendChild(node("span", null, t.name));
         btn.appendChild(node("span", "ide-meta", t.size + " bytes"));
@@ -913,6 +1032,7 @@ DASHBOARD_PAGE = """<!doctype html>
           btn.classList.add("active");
           const full = await api("/api/traces/" + encodeURIComponent(t.name));
           el("trace-detail").textContent = JSON.stringify(full, null, 2);
+          flashBox(el("trace-detail"));
         });
         li.appendChild(btn);
         list.appendChild(li);
@@ -932,8 +1052,10 @@ DASHBOARD_PAGE = """<!doctype html>
         ["Local Ollama", data.ollama ? data.ollama.model : "not running"],
         ["Bhaasm Transformer", data.bhaasm && data.bhaasm.configured ? "connected" : "awaiting ORVIMA_BHAASM_URL"],
       ];
-      for (const [k, v] of cards) {
+      for (let idx = 0; idx < cards.length; idx++) {
+        const [k, v] = cards[idx];
         const tile = node("div", "kv-tile");
+        tile.style.setProperty("--i", String(idx));
         tile.appendChild(node("span", "kv-label", k));
         tile.appendChild(node("span", "kv-val", v));
         box.appendChild(tile);
@@ -958,9 +1080,18 @@ DASHBOARD_PAGE = """<!doctype html>
         }),
       });
       el("sg-status").textContent = (out.allowed ? "allow" : "hold") + " (" + out.risk + ")";
+      const fill = el("sg-meter-fill");
+      if (fill) {
+        const ratio = Math.max(0.12, Math.min(1, out.probability || (out.allowed ? 0.15 : 0.72)));
+        fill.className = "sg-meter-fill " + (out.allowed ? "allow" : (out.risk === "destructive" ? "block" : "hold"));
+        fill.style.setProperty("--meter-scale", String(ratio));
+      }
       el("sg-output").textContent = JSON.stringify(out, null, 2);
+      flashBox(el("sg-output"));
     } catch (err) {
       el("sg-status").textContent = "error";
+      const fill = el("sg-meter-fill");
+      if (fill) { fill.className = "sg-meter-fill block"; fill.style.setProperty("--meter-scale", "1"); }
       el("sg-output").textContent = err.message || "evaluation failed";
     }
   });
@@ -1080,6 +1211,7 @@ DASHBOARD_PAGE = """<!doctype html>
   });
 
   (async () => {
+    syncNavPill(document.querySelector(".ide-tab.active"));
     applyToken();
     await refreshHealth();
     refreshSessions();
