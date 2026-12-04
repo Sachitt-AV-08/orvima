@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+
 const config: Config = {
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
@@ -8,28 +9,27 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: "#090a0d",
-        "bg-soft": "#0f1115",
-        card: "#111419",
-        line: "#1e242d",
-        "line-bright": "#2a313d",
-        fg: "#f0f2f5",
-        "fg-dim": "#a0a8b3",
-        "fg-faint": "#6b7480",
-        accent: "#f5a524",
-        "accent-dim": "#c4821a",
-        good: "#4ec9a0",
-        danger: "#f0645c",
+        background: "var(--background)",
+        "bg-soft": "var(--bg-soft)",
+        card: "var(--card)",
+        line: "var(--line)",
+        "line-bright": "var(--line-bright)",
+        fg: "var(--fg)",
+        "fg-dim": "var(--fg-dim)",
+        "fg-faint": "var(--fg-faint)",
+        accent: "var(--accent)",
+        "accent-dim": "var(--accent-dim)",
+        "accent-ink": "var(--accent-ink)",
+        good: "var(--good)",
+        danger: "var(--danger)",
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "Consolas", "monospace"],
-      },
-      boxShadow: {
-        glow: "0 12px 48px -8px rgba(0,0,0,0.5)",
+        sans: ["-apple-system", "BlinkMacSystemFont", "Segoe UI", "system-ui", "sans-serif"],
+        mono: ["ui-monospace", "Cascadia Code", "Consolas", "monospace"],
       },
     },
   },
   plugins: [],
 };
+
 export default config;

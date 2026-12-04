@@ -290,6 +290,17 @@ class Approval(BaseModel):
     note: str = ""
 
 
+class SentinelEvalRequest(BaseModel):
+    tool: str
+    args: dict = Field(default_factory=dict)
+    plan: str = ""
+    user_requested: bool = False
+
+
+class SaveRecipeRequest(BaseModel):
+    recipe: dict
+
+
 #: Header a remote caller may present the token in. A custom header rather than
 #: only `Authorization` so a phone page can read the token from a form field and
 #: a CLI can use either.
@@ -707,6 +718,150 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         sess.log("manual_tool", tool=body.tool, args=body.args, result=result)
         sess.maybe_frame(force=True)
         return result
+
+    # ---------------------------------------------- IDE workbench endpoints ----
+    @app.get("/api/errands")
+    def list_errands() -> dict:
+        from pathlib import Path  # noqa: PLC0415
+
+        from .errands.recipes import load_dir  # noqa: PLC0415
+
+        recipe_dir = Path(os.environ.get("ORVIMA_RECIPES_DIR", Path.home() / ".orvima" / "recipes"))
+        if not recipe_dir.exists():
+            return {"ok": True, "recipes": [], "directory": str(recipe_dir)}
+        recipes_out = []
+        for errand in load_dir(recipe_dir):
+            recipes_out.append(
+                {
+                    "name": errand.name,
+                    "description": errand.description,
+                    "triggers": list(errand.triggers),
+                    "tags": list(errand.tags),
+                    "match_threshold": errand.match_threshold,
+                    "preconditions": [p.id for p in errand.preconditions],
+                    "steps": [
+                        {
+                            "id": s.id,
+                            "tool": s.tool,
+                            "args": dict(s.args),
+                            "intent": s.intent,
+                            "expect": list(s.expect),
+                            "gated": s.gated,
+                        }
+                        for s in errand.steps
+                    ],
+                }
+            )
+        return {"ok": True, "recipes": recipes_out, "directory": str(recipe_dir)}
+
+    @app.post("/api/errands", dependencies=[Depends(_require_token)])
+    def save_errand(body: SaveRecipeRequest) -> dict:
+        from pathlib import Path  # noqa: PLC0415
+
+        from .errands.recipes import errand_from_dict  # noqa: PLC0415
+        from .learner import _slug  # noqa: PLC0415
+
+        try:
+            errand = errand_from_dict(body.recipe)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        recipe_dir = Path(os.environ.get("ORVIMA_RECIPES_DIR", Path.home() / ".orvima" / "recipes"))
+        recipe_dir.mkdir(parents=True, exist_ok=True)
+        dst = recipe_dir / f"{_slug(errand.name)}.json"
+        dst.write_text(json.dumps(body.recipe, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return {"ok": True, "name": errand.name, "path": str(dst)}
+
+    @app.post("/api/sentinel/evaluate")
+    def evaluate_sentinel(body: SentinelEvalRequest) -> dict:
+        gate = get_gate()
+        if gate is None:
+            return {
+                "ok": True,
+                "gate_status": gate_status(),
+                "allowed": True,
+                "risk": "low",
+                "reason": "Sentinel gate disabled.",
+                "confidence": 0.0,
+                "probability": 0.0,
+                "degraded": False,
+            }
+        res = gate.check(
+            body.tool,
+            body.args,
+            revalidate=True,
+            plan=body.plan,
+            user_requested=body.user_requested,
+        )
+        return {
+            "ok": True,
+            "gate_status": gate_status(),
+            "allowed": bool(res.allowed),
+            "risk": str(res.risk),
+            "reason": str(res.reason),
+            "confidence": float(getattr(res, "confidence", 0.0)),
+            "probability": float(getattr(res, "probability", 0.0)),
+            "degraded": bool(getattr(res, "degraded", False)),
+        }
+
+    @app.get("/api/traces")
+    def list_traces() -> dict:
+        from pathlib import Path  # noqa: PLC0415
+
+        trace_dir = Path(os.environ.get("ORVIMA_TRACE_DIR", Path.home() / ".orvima" / "traces"))
+        if not trace_dir.exists():
+            return {"ok": True, "traces": [], "directory": str(trace_dir)}
+        files = sorted(trace_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:30]
+        return {
+            "ok": True,
+            "directory": str(trace_dir),
+            "traces": [
+                {"name": p.name, "size": p.stat().st_size, "mtime": p.stat().st_mtime}
+                for p in files
+            ],
+        }
+
+    @app.get("/api/traces/{trace_name}")
+    def inspect_trace(trace_name: str) -> dict:
+        from pathlib import Path  # noqa: PLC0415
+
+        from . import trace as _trace  # noqa: PLC0415
+        from .flight_recorder import build_timeline  # noqa: PLC0415
+
+        if "/" in trace_name or "\\" in trace_name or ".." in trace_name or not trace_name.endswith(".jsonl"):
+            raise HTTPException(status_code=400, detail="invalid trace filename")
+        trace_dir = Path(os.environ.get("ORVIMA_TRACE_DIR", Path.home() / ".orvima" / "traces"))
+        target = trace_dir / trace_name
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="trace not found")
+        events = _trace.read_trace(target)
+        return {
+            "ok": True,
+            "name": trace_name,
+            "chain_problems": _trace.verify_chain(events),
+            "audit": _trace.audit(events),
+            "timeline": build_timeline(events),
+        }
+
+    @app.get("/api/brain")
+    def brain_status() -> dict:
+        from .planner import _ollama_available  # noqa: PLC0415
+
+        llm_ok = bool(os.environ.get("ORVIMA_LLM_BASE") and os.environ.get("ORVIMA_LLM_KEY"))
+        ollama_url, ollama_model = _ollama_available()
+        bhaasm_url = os.environ.get("ORVIMA_BHAASM_URL", "")
+        bhaasm_ckpt = os.environ.get("ORVIMA_BHAASM_CHECKPOINT", "")
+        return {
+            "ok": True,
+            "mode": _default_session_mode(),
+            "tools_count": len(TOOL_NAMES),
+            "llm": {"configured": llm_ok, "model": os.environ.get("ORVIMA_LLM_MODEL", "gpt-4o-mini")},
+            "ollama": {"url": ollama_url, "model": ollama_model} if ollama_url else None,
+            "bhaasm": {
+                "configured": bool(bhaasm_url or bhaasm_ckpt),
+                "url": bhaasm_url or None,
+                "checkpoint": bool(bhaasm_ckpt),
+            },
+        }
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

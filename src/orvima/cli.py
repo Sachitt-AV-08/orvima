@@ -136,7 +136,8 @@ def cmd_serve(host: str, port: int, mode: str) -> int:
             f"no API token set, so acting endpoints are open to anything on "
             f"{host} - fine on loopback, not fine on a network"
         )
-    return uvicorn.run(app, host=host, port=port, log_level="warning")
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+    return 0
 
 
 def cmd_mcp(
@@ -221,6 +222,66 @@ def cmd_jarvis(host: str = "127.0.0.1", port: int = 8301, mode: str = "real") ->
     ).start()
     print(f"orvima jarvis listening on http://{host}:{port} (dashboard /, ambient HUD /hud)")
     return cmd_hud(url=f"http://{host}:{port}")
+
+
+def _open_app_window(url: str) -> None:
+    import shutil  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    import webbrowser  # noqa: PLC0415
+
+    for candidate in ("msedge", "chrome", "chromium", "brave", "google-chrome"):
+        exe = shutil.which(candidate)
+        if exe:
+            try:
+                subprocess.Popen([exe, f"--app={url}"])
+                return
+            except Exception:
+                pass
+    if sys.platform.startswith("win"):
+        for path in (
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        ):
+            if os.path.exists(path):
+                try:
+                    subprocess.Popen([path, f"--app={url}"])
+                    return
+                except Exception:
+                    pass
+    webbrowser.open(url)
+
+
+def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_hud: bool = False) -> int:
+    """Start the Orvima Studio IDE server and open it in a dedicated app window."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    import uvicorn  # noqa: PLC0415
+
+    problem = check_bind(host)
+    if problem:
+        print(f"orvima: {problem}", file=sys.stderr)
+        return 1
+    _mode_env(mode)
+    from .api import create_app  # noqa: PLC0415
+
+    app = create_app(host)
+    url = f"http://{host}:{port}/"
+    threading.Thread(
+        target=lambda: (time.sleep(0.7), _open_app_window(url)),
+        daemon=True,
+        name="orvima-app-window",
+    ).start()
+    print(f"orvima app listening on {url} (Studio IDE + Errands + Sentinel + Traces)")
+    if with_hud:
+        threading.Thread(
+            target=lambda: uvicorn.run(app, host=host, port=port, log_level="warning"),
+            daemon=True,
+            name="orvima-app-api",
+        ).start()
+        return cmd_hud(url=url)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+    return 0
 
 
 def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
@@ -649,6 +710,12 @@ def main(argv: list[str] | None = None) -> int:
     p_jarvis.add_argument("--port", type=int, default=8301)
     p_jarvis.add_argument("--mode", choices=["real", "demo"], default=None)
 
+    p_app = sub.add_parser("app", help="open Orvima Studio IDE as a standalone desktop app window")
+    p_app.add_argument("--host", default="127.0.0.1")
+    p_app.add_argument("--port", type=int, default=8301)
+    p_app.add_argument("--mode", choices=["real", "demo"], default=None)
+    p_app.add_argument("--hud", action="store_true", help="also float the ambient pill HUD")
+
     args = parser.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -708,6 +775,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_hud(url=args.url)
         if args.command == "jarvis":
             return cmd_jarvis(host=args.host, port=args.port, mode=mode)
+        if args.command == "app":
+            return cmd_app(host=args.host, port=args.port, mode=mode, with_hud=getattr(args, "hud", False))
         return 2
     except Exception as exc:  # noqa: BLE001 - friendly CLI errors
         print(f"orvima: {exc}", file=sys.stderr)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import urllib.request
+from pathlib import Path
 
 from _shim_tc import TestClient
 
@@ -181,3 +182,48 @@ def test_hud_desktop_widget_with_fake_tk(monkeypatch) -> None:
         lambda _u: {"state": "hold", "label": "hold: click", "approval": {"id": "a1"}},
     )
     assert hud.launch_desktop_hud() == 0
+
+
+def test_ide_endpoints_and_app_cli(tmp_path: Path, monkeypatch) -> None:
+    from orvima import cli, trace
+
+    monkeypatch.setenv("ORVIMA_RECIPES_DIR", str(tmp_path / "recipes"))
+    monkeypatch.setenv("ORVIMA_TRACE_DIR", str(tmp_path / "traces"))
+    monkeypatch.setenv("ORVIMA_API_TOKEN", "")
+    monkeypatch.setenv("ORVIMA_SENTINEL", "on")
+    api.get_gate(rebuild=True)
+    client = TestClient(api.create_app())
+
+    assert client.get("/api/errands").json()["recipes"] == []
+    recipe = {
+        "name": "check_portal",
+        "triggers": ["check portal"],
+        "steps": [{"id": "s1", "tool": "navigate", "args": {"url": "https://acme.dev"}}],
+    }
+    saved = client.post("/api/errands", json={"recipe": recipe})
+    assert saved.status_code == 201 or saved.status_code == 200
+    assert saved.json()["name"] == "check_portal"
+    assert len(client.get("/api/errands").json()["recipes"]) == 1
+
+    ev = client.post(
+        "/api/sentinel/evaluate",
+        json={"tool": "browse_click", "args": {"selector": "button:has-text('Delete everything')"}},
+    ).json()
+    assert ev["ok"] is True and ev["allowed"] is False
+
+    tr_dir = tmp_path / "traces"
+    tr_dir.mkdir(parents=True, exist_ok=True)
+    w = trace.TraceWriter(tr_dir, trace_id="sample")
+    w.emit("run.start", {"goal": "demo", "mode": "freeform", "versions": {"orvima": "0.3.0"}, "policy_hash": "h"})
+    w.emit("run.end", {"outcome": "done", "steps": 0})
+    assert len(client.get("/api/traces").json()["traces"]) == 1
+    assert client.get("/api/traces/sample.jsonl").json()["chain_problems"] == []
+    assert client.get("/api/traces/../bad.jsonl").status_code in (400, 404)
+
+    brain = client.get("/api/brain").json()
+    assert brain["ok"] is True and brain["tools_count"] > 0
+
+    monkeypatch.setenv("ORVIMA_MODE", "demo")
+    monkeypatch.setattr("uvicorn.run", lambda *a, **kw: None)
+    monkeypatch.setattr(cli, "_open_app_window", lambda _u: None)
+    assert cli.main(["app", "--mode", "demo", "--port", "8398"]) == 0
