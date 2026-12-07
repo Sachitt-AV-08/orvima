@@ -844,11 +844,11 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
     @app.get("/api/brain")
     def brain_status() -> dict:
-        from .planner import _ollama_available  # noqa: PLC0415
+        from .planner import _bhaasm_available, _ollama_available  # noqa: PLC0415
 
         llm_ok = bool(os.environ.get("ORVIMA_LLM_BASE") and os.environ.get("ORVIMA_LLM_KEY"))
         ollama_url, ollama_model = _ollama_available()
-        bhaasm_url = os.environ.get("ORVIMA_BHAASM_URL", "")
+        bhaasm_url, bhaasm_model = _bhaasm_available()
         bhaasm_ckpt = os.environ.get("ORVIMA_BHAASM_CHECKPOINT", "")
         return {
             "ok": True,
@@ -859,6 +859,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             "bhaasm": {
                 "configured": bool(bhaasm_url or bhaasm_ckpt),
                 "url": bhaasm_url or None,
+                "model": bhaasm_model or None,
                 "checkpoint": bool(bhaasm_ckpt),
             },
         }

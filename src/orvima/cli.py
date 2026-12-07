@@ -538,18 +538,30 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
         detail = f"not writable: {exc}"
     checks.append({"name": "Profile dir", "ok": profile_ok, "detail": detail})
 
-    # 3. API port free
+    # 3. API port free (or already serving Orvima /api/health)
     port_free = True
+    port_detail = "free"
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 8301))
     except OSError:
-        port_free = False
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8301/api/health", timeout=1) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+                if resp.status == 200 and data.get("ok") is True:
+                    port_free = True
+                    port_detail = "Orvima API already live on 127.0.0.1:8301"
+                else:
+                    port_free = False
+                    port_detail = "in use (another service on 8301)"
+        except Exception:
+            port_free = False
+            port_detail = "in use (another process or server running)"
     checks.append(
         {
             "name": "API port 8301",
             "ok": port_free,
-            "detail": "free" if port_free else "in use (another orvima serve running?)",
+            "detail": port_detail,
         }
     )
 

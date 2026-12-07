@@ -34,3 +34,15 @@ def test_ollama_available():
     base, model = _ollama_available()
     assert isinstance(base, str)
     assert isinstance(model, str)
+
+
+def test_bhaasm_available_env(monkeypatch):
+    from orvima.planner import _bhaasm_available, planner_for
+
+    monkeypatch.setenv("ORVIMA_BHAASM_URL", "http://127.0.0.1:8765/v1")
+    monkeypatch.setenv("ORVIMA_BHAASM_MODEL", "bhaasm-2.2b")
+    base, model = _bhaasm_available()
+    assert base == "http://127.0.0.1:8765/v1"
+    assert model == "bhaasm-2.2b"
+    p = planner_for("real")
+    assert getattr(p, "_structured_json", False) is True

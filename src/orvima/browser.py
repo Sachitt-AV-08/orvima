@@ -175,8 +175,21 @@ _OUTLINE_JS = """(() => {
 
   const text = (el) => (el.innerText || "").trim().replace(/\\s+/g, " ").slice(0, 400);
   const role = (el) => {
-    if (el.tagName === "A" || el.tagName === "BUTTON") return el.tagName.toLowerCase();
-    return el.getAttribute("role") || "";
+    const explicit = el.getAttribute("role");
+    if (explicit) return explicit;
+    const tag = el.tagName;
+    if (tag === "A" || tag === "BUTTON") return tag.toLowerCase();
+    if (tag === "TEXTAREA") return "textbox";
+    if (tag === "SELECT") return "combobox";
+    if (tag === "INPUT") {
+      const t = (el.getAttribute("type") || el.type || "text").toLowerCase();
+      if (t === "password") return "password";
+      if (t === "search") return "searchbox";
+      if (t === "checkbox" || t === "radio") return t;
+      if (t === "submit" || t === "button" || t === "reset") return "button";
+      return "textbox";
+    }
+    return "";
   };
   const isVisible = (el) => {
     // The hidden attribute is display:none by UA stylesheet, but a page that
@@ -240,6 +253,7 @@ _OUTLINE_JS = """(() => {
         out.push({
           ref,
           tag: el.tagName.toLowerCase(),
+          type: (el.getAttribute("type") || el.type || "").toLowerCase(),
           role: r,
           label: label || own,
           text: own,
@@ -307,13 +321,27 @@ _IDENTITY_JS = """(ref) => {
   if (!el) return null;
   const text = (e) => (e.innerText || "").trim().replace(/\\s+/g, " ").slice(0, 400);
   const role = (e) => {
-    if (e.tagName === "A" || e.tagName === "BUTTON") return e.tagName.toLowerCase();
-    return e.getAttribute("role") || "";
+    const explicit = e.getAttribute("role");
+    if (explicit) return explicit;
+    const tag = e.tagName;
+    if (tag === "A" || tag === "BUTTON") return tag.toLowerCase();
+    if (tag === "TEXTAREA") return "textbox";
+    if (tag === "SELECT") return "combobox";
+    if (tag === "INPUT") {
+      const t = (e.getAttribute("type") || e.type || "text").toLowerCase();
+      if (t === "password") return "password";
+      if (t === "search") return "searchbox";
+      if (t === "checkbox" || t === "radio") return t;
+      if (t === "submit" || t === "button" || t === "reset") return "button";
+      return "textbox";
+    }
+    return "";
   };
   const label = el.getAttribute("aria-label") || el.getAttribute("placeholder") ||
                 el.getAttribute("title") || (el.tagName === "LABEL" ? text(el) : "");
   return {
     tag: el.tagName.toLowerCase(),
+    type: (el.getAttribute("type") || el.type || "").toLowerCase(),
     role: role(el),
     label: label || text(el),
     text: text(el),

@@ -84,12 +84,46 @@ def _ollama_available() -> tuple[str, str]:
     return "", ""
 
 
+def _bhaasm_available() -> tuple[str, str]:
+    """Probe configured Bhaasm / local llama-server OpenAI-compatible endpoint.
+
+    Returns (base_url, model) if reachable, else ("", "").
+    """
+    import httpx
+
+    raw = os.environ.get("ORVIMA_BHAASM_URL", "").strip()
+    candidates = [raw] if raw else ["http://127.0.0.1:8765/v1"]
+    model = os.environ.get("ORVIMA_BHAASM_MODEL", "bhaasm-2.2b")
+    for base in candidates:
+        base_clean = base.rstrip("/")
+        if not base_clean.endswith("/v1"):
+            v1_url = base_clean + "/v1"
+        else:
+            v1_url = base_clean
+        try:
+            r = httpx.get(f"{v1_url}/models", timeout=1.5)
+            if r.status_code == 200:
+                data = r.json().get("data", [])
+                if data and isinstance(data, list):
+                    model = data[0].get("id", model)
+                return v1_url, model
+        except Exception:
+            if raw:
+                return v1_url, model
+    return "", ""
+
+
 def planner_for(mode: str) -> Planner:
     if mode == "demo":
         return DemoPlanner()
     base = os.environ.get("ORVIMA_LLM_BASE")
     key = os.environ.get("ORVIMA_LLM_KEY")
     model = os.environ.get("ORVIMA_LLM_MODEL", "gpt-4o-mini")
+    # Bhaasm / local CUDA llama-server fallback
+    if not (base and key):
+        bhaasm_base, bhaasm_model = _bhaasm_available()
+        if bhaasm_base:
+            return LLMPlanner(base=bhaasm_base, key="bhaasm-local", model=bhaasm_model, structured_json=True)
     # Ollama fallback when no cloud key configured (independent AI assistant)
     if not (base and key):
         ollama_base, ollama_model = _ollama_available()
@@ -98,8 +132,9 @@ def planner_for(mode: str) -> Planner:
     if not (base and key):
         raise RuntimeError(
             "real-mode planning needs an LLM: set ORVIMA_LLM_BASE, ORVIMA_LLM_KEY "
-            "(any OpenAI-compatible endpoint — OpenAI, OpenRouter, Groq, or local "
-            "Ollama at http://localhost:11434/v1), or drive Orvima via MCP instead."
+            "(any OpenAI-compatible endpoint — OpenAI, OpenRouter, Groq, Bhaasm on "
+            "http://127.0.0.1:8765/v1, or local Ollama at http://localhost:11434/v1), "
+            "or drive Orvima via MCP instead."
         )
     return LLMPlanner(base=base, key=key, model=model)
 
@@ -108,10 +143,11 @@ class LLMPlanner(Planner):
     """What actually makes Orvima 'do anything': an LLM reads the latest snapshot
     and history and names the next single tool call or says it is done."""
 
-    def __init__(self, *, base: str, key: str, model: str):
+    def __init__(self, *, base: str, key: str, model: str, structured_json: bool = False):
         self._url = base.rstrip("/") + "/chat/completions"
         self._key = key
         self._model = model
+        self._structured_json = structured_json
 
     _SYSTEM = (
         "You are the step-planner for Orvima, a self-hosted browser agent. "
@@ -138,10 +174,13 @@ class LLMPlanner(Planner):
         if last_snapshot:
             messages.append({"role": "user", "content": "Current page snapshot:\n" + last_snapshot})
 
+        payload: dict = {"model": self._model, "temperature": 0, "messages": messages}
+        if self._structured_json:
+            payload["response_format"] = {"type": "json_object"}
         resp = httpx.post(
             self._url,
             headers={"Authorization": f"Bearer {self._key}"},
-            json={"model": self._model, "temperature": 0, "messages": messages},
+            json=payload,
             timeout=120,
         )
         resp.raise_for_status()

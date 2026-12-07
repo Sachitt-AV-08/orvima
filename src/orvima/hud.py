@@ -24,26 +24,44 @@ HUD_PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<meta name="description" content="Orvima ambient HUD: live session status, quick commands, and Sentinel approvals.">
 <title>orvima &middot; hud</title>
 <style>
+/* Hallmark · v2.0.0 · genre: modern-minimal · scope: app · Orvima Ambient HUD */
   :root {
-    --bg: rgba(11, 13, 18, 0.92);
+    --bg: #07090d;
     --card: #12161f;
+    --input-bg: #0a0c10;
+    --btn-bg: #181c26;
     --line: rgba(255, 255, 255, 0.10);
+    --line-strong: rgba(255, 255, 255, 0.24);
     --line-hi: rgba(245, 165, 36, 0.45);
+    --stage-glow: rgba(245, 165, 36, 0.06);
+    --meta-bg: rgba(255, 255, 255, 0.03);
     --ink: #f0f2f5;
+    --ink-soft: rgba(240, 242, 245, 0.35);
     --dim: #8b949e;
     --accent: #F5A524;
+    --accent-soft: rgba(245, 165, 36, 0.16);
+    --accent-border: rgba(245, 165, 36, 0.35);
+    --accent-ink: #141004;
     --ok: #3fb950;
     --no: #f85149;
+    --no-btn-bg: #b82c25;
+    --no-soft: rgba(248, 81, 73, 0.16);
+    --no-border: rgba(248, 81, 73, 0.45);
+    --no-ink: #f7f2f2;
+    --disabled-bg: #151821;
+    --disabled-ink: #7d8594;
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
   }
   * { box-sizing: border-box; }
   html, body {
-    margin: 0; padding: 0; min-height: 100vh;
-    background: radial-gradient(circle at 50% 85%, rgba(245,165,36,0.08), transparent 55%), #07090d;
+    margin: 0; padding: 0; min-height: 100vh; overflow-x: clip;
+    background: radial-gradient(circle at 50% 85%, var(--stage-glow), transparent 55%), var(--bg);
     color: var(--ink);
-    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
     display: flex; align-items: flex-end; justify-content: center;
     padding-bottom: max(28px, env(safe-area-inset-bottom));
   }
@@ -54,128 +72,120 @@ HUD_PAGE = """<!doctype html>
   /* Expanded drawer (command bar or Sentinel hold card) */
   .drawer {
     width: 100%;
-    background: var(--bg);
-    backdrop-filter: blur(18px);
+    background: var(--card);
     border: 1px solid var(--line);
-    border-radius: 18px;
-    padding: 14px 16px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
-    transition: opacity .2s ease, transform .2s ease;
+    border-radius: 16px;
+    padding: 16px;
+    transition: opacity .22s var(--ease-spring), transform .24s var(--ease-spring), border-color .18s ease;
+    animation: drawerIn .24s var(--ease-spring) both;
   }
   .drawer.hold { border-color: var(--line-hi); }
   .drawer-head {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 8px; margin-bottom: 10px;
+    gap: 8px; margin-bottom: 12px;
   }
   .badge {
-    font-family: var(--mono); font-size: 11px; font-weight: 700;
-    letter-spacing: .06em; text-transform: uppercase;
+    font-size: 12px; font-weight: 600;
     padding: 2px 8px; border-radius: 999px;
-    background: rgba(245,165,36,0.16); color: var(--accent);
-    border: 1px solid rgba(245,165,36,0.35);
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid var(--accent-border);
   }
   .badge.destructive {
-    background: rgba(248,81,73,0.16); color: var(--no);
-    border-color: rgba(248,81,73,0.4);
+    background: var(--no-soft); color: var(--no);
+    border-color: var(--no-border);
   }
   .tool { font-family: var(--mono); font-size: 12px; color: var(--ink); font-weight: 600; }
-  .reason { margin: 6px 0 10px; color: var(--dim); font-size: 13px; }
+  .reason { margin: 8px 0 12px; color: var(--dim); font-size: 13px; }
   .meta-line {
     font-family: var(--mono); font-size: 11px; color: var(--dim);
-    background: rgba(255,255,255,0.03); border: 1px solid var(--line);
-    border-radius: 10px; padding: 8px 10px; word-break: break-word;
+    background: var(--meta-bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 12px; word-break: break-word;
   }
-  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row { display: flex; gap: 8px; margin-top: 12px; }
   input.cmd {
-    flex: 1; min-width: 0; border-radius: 12px;
-    border: 1px solid var(--line); background: #0a0c10; color: var(--ink);
-    padding: 9px 12px; font-size: 13px; outline: none;
+    flex: 1; min-width: 0; border-radius: 12px; min-height: 44px;
+    border: 1px solid var(--line); background: var(--input-bg); color: var(--ink);
+    padding: 8px 12px; font-size: 16px;
   }
-  input.cmd:focus { border-color: var(--accent); }
+  input.cmd:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button {
-    border: 1px solid var(--line); background: #181c26; color: var(--ink);
-    border-radius: 11px; padding: 8px 13px; font-size: 12px; font-weight: 600;
-    cursor: pointer; min-height: 36px; transition: transform .12s ease, border-color .15s ease;
+    border: 1px solid var(--line); background: var(--btn-bg); color: var(--ink);
+    border-radius: 12px; padding: 8px 12px; font-size: 13px; font-weight: 600;
+    cursor: pointer; min-height: 44px; transition: transform .14s var(--ease-spring), border-color .15s ease;
   }
-  button:hover { border-color: rgba(255,255,255,0.25); }
+  button:hover { border-color: var(--line-strong); }
   button:active { transform: scale(0.97); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #141004; }
-  button.danger { background: var(--no); border-color: var(--no); color: #fff; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled {
+    background: var(--disabled-bg); border-color: var(--line);
+    color: var(--disabled-ink); cursor: not-allowed;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.danger { background: var(--no-btn-bg); border-color: var(--no-border); color: var(--no-ink); }
   button.ghost { background: transparent; color: var(--dim); }
 
   /* Wispr-style ambient pill */
   .pill {
-    display: inline-flex; align-items: center; gap: 10px;
-    height: 40px; padding: 0 16px;
+    display: inline-flex; align-items: center; gap: 12px;
+    height: 44px; padding: 0 16px; white-space: nowrap;
     border-radius: 999px;
-    background: var(--bg);
-    backdrop-filter: blur(20px);
+    background: var(--card);
     border: 1px solid var(--line);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255,255,255,0.06);
     cursor: pointer; user-select: none;
-    transition: all .28s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform .24s var(--ease-spring), border-color .2s ease, background-color .2s ease;
     max-width: 100%;
   }
-  .pill:hover { border-color: rgba(255,255,255,0.22); transform: translateY(-1px); }
-  .pill.active { border-color: var(--line-hi); padding: 0 18px; }
-  .pill.hold { border-color: rgba(248,81,73,0.65); }
+  .pill:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+  .pill.active { border-color: var(--line-hi); }
+  .pill.hold { border-color: var(--no-border); }
 
   .dot {
     width: 8px; height: 8px; border-radius: 50%;
     background: var(--dim); flex-shrink: 0;
-    transition: background .2s ease, box-shadow .2s ease;
+    transition: background-color .2s ease, transform .24s var(--ease-spring);
   }
-  .pill.idle .dot {
-    background: rgba(245, 165, 36, 0.55);
-    animation: breathe 3.2s ease-in-out infinite;
-  }
-  .pill.active .dot {
-    background: var(--ok);
-    box-shadow: 0 0 10px rgba(63,185,80,0.65);
-  }
-  .pill.hold .dot {
-    background: var(--accent);
-    box-shadow: 0 0 12px rgba(245,165,36,0.85);
-    animation: pulse 1.1s ease-in-out infinite;
-  }
+  .pill.idle .dot { background: var(--accent); opacity: 0.72; }
+  .pill.active .dot { background: var(--ok); transform: scale(1.15); }
+  .pill.hold .dot { background: var(--no); transform: scale(1.25); }
 
-  .bars { display: inline-flex; align-items: center; gap: 2.5px; height: 14px; }
+  .bars { display: inline-flex; align-items: center; gap: 4px; height: 14px; }
   .bars span {
-    width: 2.5px; height: 4px; border-radius: 99px;
-    background: rgba(240,242,245,0.35);
-    transition: height .18s ease, background .18s ease;
+    width: 3px; height: 12px; border-radius: 99px;
+    background: var(--ink-soft); transform-origin: center bottom;
+    transform: scaleY(0.32);
+    transition: transform .22s var(--ease-spring), background-color .18s ease;
   }
   .pill.active .bars span {
     background: var(--accent);
-    animation: wave 0.9s ease-in-out infinite;
+    transform: scaleY(1);
+    animation: waveScale 0.85s var(--ease-spring) 3 alternate;
   }
-  .pill.active .bars span:nth-child(2) { animation-delay: .12s; }
-  .pill.active .bars span:nth-child(3) { animation-delay: .24s; }
-  .pill.active .bars span:nth-child(4) { animation-delay: .36s; }
-  .pill.active .bars span:nth-child(5) { animation-delay: .48s; }
+  .pill.active .bars span:nth-child(2) { animation-delay: .08s; }
+  .pill.active .bars span:nth-child(3) { animation-delay: .16s; }
+  .pill.active .bars span:nth-child(4) { animation-delay: .24s; }
+  .pill.active .bars span:nth-child(5) { animation-delay: .32s; }
 
   .label {
-    font-family: var(--mono); font-size: 12px; color: var(--dim);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px;
+    font-size: 13px; color: var(--dim);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;
   }
   .pill.active .label, .pill.hold .label { color: var(--ink); }
   .kbd {
-    font-family: var(--mono); font-size: 10px; color: var(--dim);
-    border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px;
+    font-family: var(--mono); font-size: 11px; color: var(--dim);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
   }
   [hidden] { display: none !important; }
 
-  @keyframes breathe {
-    0%, 100% { opacity: 0.45; transform: scale(0.92); }
-    50% { opacity: 0.95; transform: scale(1.08); }
+  @keyframes drawerIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
   }
-  @keyframes pulse {
-    0%, 100% { transform: scale(1); }
-    50% { transform: scale(1.3); }
+  @keyframes waveScale {
+    from { transform: scaleY(0.32); }
+    to { transform: scaleY(1); }
   }
-  @keyframes wave {
-    0%, 100% { height: 4px; }
-    50% { height: 14px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 </style>
 </head>
@@ -186,7 +196,7 @@ HUD_PAGE = """<!doctype html>
   <div id="cmd-drawer" class="drawer" hidden>
     <div class="drawer-head">
       <span class="tool">orvima &middot; quick command</span>
-      <a href="/" style="color: var(--accent); font-size: 12px; text-decoration: none;">Open Control &rarr;</a>
+      <a href="/" style="color: var(--accent); font-size: 13px; text-decoration: none;">Open control</a>
     </div>
     <form id="cmd-form" class="row">
       <input id="cmd-input" class="cmd" type="text" placeholder="Tell Orvima what to do..." autocomplete="off">
