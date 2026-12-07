@@ -329,6 +329,7 @@ def runner_for(
     classifier_mode: str = "off",
     approval_timeout: float = 300.0,
     on_event: Callable[[dict], None] | None = None,
+    gate: Any | None = None,
 ) -> tuple[ErrandRunner, OrvimaBrowser, Any]:
     """Assemble a runner wired to a live browser and a live gate.
 
@@ -343,8 +344,8 @@ def runner_for(
         result = runner.run_goal("buy this item", errands)
     """
     browser = OrvimaBrowser(controller)
-    gate = build_gate(browser, classifier_mode=classifier_mode)
-    policy = getattr(gate, "_policy", None)
+    active_gate = gate if gate is not None else build_gate(browser, classifier_mode=classifier_mode)
+    policy = getattr(active_gate, "_policy", None)
 
     classify: Callable[[str, Mapping[str, Any], PlanContext], Any] | None = None
     if isinstance(policy, Policy):
@@ -355,7 +356,7 @@ def runner_for(
     # is absent, so an unattended run still cannot buy anything.
 
     approver = GateApprover(
-        gate, session_id, timeout=approval_timeout, on_event=on_event
+        active_gate, session_id, timeout=approval_timeout, on_event=on_event
     )
     runner = ErrandRunner(browser, classify=classify, approver=approver)
-    return runner, browser, gate
+    return runner, browser, active_gate

@@ -422,3 +422,45 @@ class CDPPage:
             params["captureBeyondViewport"] = True
         return base64.b64decode(self.socket.call("Page.captureScreenshot", params)["data"])
 
+    def ax_tree(self, interactive_only: bool = True) -> list[dict]:
+        """Return the page's CDP accessibility tree via Accessibility.getFullAXTree."""
+        self.socket.call("Accessibility.enable")
+        raw = self.socket.call("Accessibility.getFullAXTree").get("nodes") or []
+        interactive_roles = {
+            "button", "link", "textbox", "searchbox", "checkbox", "radio",
+            "combobox", "listbox", "option", "menuitem", "tab", "switch",
+            "slider", "spinbutton",
+        }
+        out: list[dict] = []
+        for node in raw:
+            if node.get("ignored"):
+                continue
+            role = ((node.get("role") or {}).get("value") or "").lower()
+            name = (node.get("name") or {}).get("value") or ""
+            value = (node.get("value") or {}).get("value")
+            if interactive_only and role not in interactive_roles:
+                continue
+            out.append({
+                "node_id": node.get("nodeId"),
+                "role": role,
+                "name": name,
+                "value": value,
+                "backend_dom_node_id": node.get("backendDOMNodeId"),
+            })
+        return out
+
+    def dom_snapshot(
+        self,
+        computed_styles: list[str] | None = None,
+        include_dom_rects: bool = True,
+    ) -> dict:
+        """Capture a structured DOM + layout snapshot via DOMSnapshot.captureSnapshot."""
+        self.socket.call("DOMSnapshot.enable")
+        return self.socket.call(
+            "DOMSnapshot.captureSnapshot",
+            {
+                "computedStyles": computed_styles or [],
+                "includeDOMRects": include_dom_rects,
+            },
+        )
+
