@@ -306,6 +306,30 @@ class MediaGenerateRequest(BaseModel):
     prefer: str = "auto"
 
 
+class UserRegisterRequest(BaseModel):
+    email: str = Field(min_length=3)
+    password: str = Field(min_length=6)
+    name: str = ""
+
+
+class UserLoginRequest(BaseModel):
+    email: str = Field(min_length=3)
+    password: str = Field(min_length=1)
+
+
+class CreateKeyRequest(BaseModel):
+    label: str = "default"
+    scopes: str = "browse,brain,media"
+
+
+class ChatV1Request(BaseModel):
+    prompt: str = Field(min_length=1)
+    system: str = "You are Bhaasm running via Orvima. Be direct, accurate, and helpful."
+    model: str = ""
+    max_tokens: int = Field(default=320, ge=16, le=2048)
+    temperature: float = Field(default=0.3, ge=0.0, le=1.5)
+
+
 class SaveRecipeRequest(BaseModel):
     recipe: dict
 
@@ -389,24 +413,53 @@ def _gate_health(active: Any | None) -> dict:
 def _require_token(request: Request) -> None:
     """FastAPI dependency guarding the endpoints that act.
 
-    Applied to the endpoints that approve an irreversible action or drive the
-    browser directly - not to the read-only ones, because a phone on the other
-    side of a VPN still needs to see whether the server is up and what it is
-    waiting on.
+    Accepts either the host loopback secret (`X-Orvima-Token` / Bearer) OR a
+    valid active per-user API key (`X-API-Key: orv_...` / Bearer `orv_...`).
     """
+    from .users import QuotaExceededError, verify_and_meter_api_key  # noqa: PLC0415
+
     offered = request.headers.get(TOKEN_HEADER)
-    if not offered:
-        authorization = request.headers.get("Authorization", "")
-        if authorization.lower().startswith("bearer "):
-            offered = authorization[7:].strip()
+    authorization = request.headers.get("Authorization", "")
+    bearer = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not offered and bearer and not bearer.startswith("orv_"):
+        offered = bearer
+
+    api_key = request.headers.get("X-API-Key", "").strip()
+    if not api_key and bearer.startswith("orv_"):
+        api_key = bearer
+
+    if api_key:
+        try:
+            verified = verify_and_meter_api_key(api_key, increment=True)
+        except QuotaExceededError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        if verified is not None:
+            request.state.api_user = verified[0]
+            request.state.api_key_usage = verified[1]
+            return
+        raise HTTPException(status_code=401, detail="invalid or revoked per-user API key")
+
     if not token_ok(offered):
         raise HTTPException(
             status_code=401,
             detail=(
                 "this endpoint acts on a real browser; present the API token in "
-                f"the {TOKEN_HEADER} header or as a bearer token"
+                f"the {TOKEN_HEADER} header or a per-user X-API-Key (orv_...)"
             ),
         )
+
+
+def _cors_origins() -> list[str]:
+    extra = [o.strip() for o in os.environ.get("ORVIMA_CORS_ORIGINS", "").split(",") if o.strip()]
+    base = [
+        "https://orvima.in",
+        "https://www.orvima.in",
+        "http://127.0.0.1",
+        "http://localhost",
+        "http://127.0.0.1:8301",
+        "http://localhost:3000",
+    ]
+    return list(dict.fromkeys([*base, *extra]))
 
 
 def create_app(host: str = DEFAULT_HOST) -> FastAPI:
@@ -435,7 +488,8 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     app = FastAPI(title="Orvima", version=__version__, docs_url="/docs")
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1", "http://localhost"],
+        allow_origins=_cors_origins(),
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -895,6 +949,177 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             caller_capabilities=body.caller_capabilities,
             prefer=body.prefer,
         )
+
+    @app.get("/manifest.webmanifest")
+    def web_manifest() -> Response:
+        manifest = {
+            "name": "Orvima Workbench IDE",
+            "short_name": "Orvima IDE",
+            "description": "Installable browser automation, Bhaasm AI, and capability-aware media IDE.",
+            "start_url": "/",
+            "display": "standalone",
+            "background_color": "#090a0f",
+            "theme_color": "#090a0f",
+        }
+        return Response(json.dumps(manifest), media_type="application/manifest+json")
+
+    def _current_user(request: Request):
+        from .users import QuotaExceededError, verify_and_meter_api_key, verify_session_token  # noqa: PLC0415
+
+        auth = request.headers.get("Authorization", "")
+        bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if bearer and not bearer.startswith("orv_"):
+            user = verify_session_token(bearer)
+            if user is not None:
+                return user, None
+        raw_key = request.headers.get("X-API-Key", "").strip() or (bearer if bearer.startswith("orv_") else "")
+        if raw_key:
+            try:
+                res = verify_and_meter_api_key(raw_key, increment=False)
+            except QuotaExceededError as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+            if res is not None:
+                return res[0], res[1]
+        raise HTTPException(status_code=401, detail="valid session bearer token or X-API-Key required")
+
+    @app.get("/api/users/stats")
+    def get_userbase_stats() -> dict:
+        from .users import userbase_stats  # noqa: PLC0415
+
+        return {"ok": True, **userbase_stats()}
+
+    @app.post("/api/users/register")
+    def register_user_endpoint(body: UserRegisterRequest) -> dict:
+        from .users import UserLimitError, register_user  # noqa: PLC0415
+
+        try:
+            created = register_user(body.email, body.password, name=body.name)
+        except UserLimitError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **created}
+
+    @app.post("/api/users/login")
+    def login_user_endpoint(body: UserLoginRequest) -> dict:
+        from .users import login_user  # noqa: PLC0415
+
+        out = login_user(body.email, body.password)
+        if out is None:
+            raise HTTPException(status_code=401, detail="invalid email or password")
+        return {"ok": True, **out}
+
+    @app.get("/api/users/me")
+    def get_me_endpoint(request: Request) -> dict:
+        from .users import list_user_keys, usage_for_user  # noqa: PLC0415
+
+        user, _key = _current_user(request)
+        return {
+            "ok": True,
+            "user": user.to_public(),
+            "usage": usage_for_user(user.id),
+            "keys": list_user_keys(user.id),
+        }
+
+    @app.post("/api/users/keys")
+    def create_key_endpoint(request: Request, body: CreateKeyRequest) -> dict:
+        from .users import create_user_key  # noqa: PLC0415
+
+        user, _key = _current_user(request)
+        issued = create_user_key(user.id, label=body.label, scopes=body.scopes)
+        return {"ok": True, **issued}
+
+    @app.delete("/api/users/keys/{key_id}")
+    def revoke_key_endpoint(request: Request, key_id: str) -> dict:
+        from .users import revoke_user_key  # noqa: PLC0415
+
+        user, _key = _current_user(request)
+        if not revoke_user_key(user.id, key_id):
+            raise HTTPException(status_code=404, detail="API key not found")
+        return {"ok": True, "revoked": key_id}
+
+    @app.post("/api/v1/chat")
+    def chat_v1_endpoint(request: Request, body: ChatV1Request) -> dict:
+        import urllib.request  # noqa: PLC0415
+
+        from .planner import _bhaasm_available, _ollama_available  # noqa: PLC0415
+        from .users import QuotaExceededError, verify_and_meter_api_key  # noqa: PLC0415
+
+        auth = request.headers.get("Authorization", "")
+        bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        raw_key = request.headers.get("X-API-Key", "").strip() or (bearer if bearer.startswith("orv_") else "")
+        try:
+            verified = verify_and_meter_api_key(raw_key, increment=True)
+        except QuotaExceededError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        if verified is None:
+            raise HTTPException(status_code=401, detail="valid per-user X-API-Key (orv_...) required")
+        user, key_usage = verified
+
+        bhaasm_url, bhaasm_model = _bhaasm_available()
+        ollama_url, ollama_model = _ollama_available()
+        endpoint = bhaasm_url or (f"{ollama_url.rstrip('/')}/v1" if ollama_url else "")
+        if not endpoint:
+            raise HTTPException(status_code=503, detail="No live Bhaasm or Ollama backend configured on host.")
+
+        payload = json.dumps({
+            "model": body.model or bhaasm_model or ollama_model or "bhaasm-v2",
+            "messages": [
+                {"role": "system", "content": body.system},
+                {"role": "user", "content": body.prompt},
+            ],
+            "max_tokens": body.max_tokens,
+            "temperature": body.temperature,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{endpoint.rstrip('/')}/chat/completions",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
+                data = json.loads(r.read().decode())
+            reply = str(data["choices"][0]["message"]["content"]).strip()
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"backend chat failed: {exc}") from exc
+
+        return {
+            "ok": True,
+            "user": user.email,
+            "usage": key_usage,
+            "model": body.model or bhaasm_model or ollama_model,
+            "reply": reply,
+        }
+
+    @app.post("/api/v1/media")
+    def media_v1_endpoint(request: Request, body: MediaGenerateRequest) -> dict:
+        from .media import media_generate  # noqa: PLC0415
+        from .users import QuotaExceededError, verify_and_meter_api_key  # noqa: PLC0415
+
+        auth = request.headers.get("Authorization", "")
+        bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        raw_key = request.headers.get("X-API-Key", "").strip() or (bearer if bearer.startswith("orv_") else "")
+        try:
+            verified = verify_and_meter_api_key(raw_key, increment=True, count_media=True)
+        except QuotaExceededError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        if verified is None:
+            raise HTTPException(status_code=401, detail="valid per-user X-API-Key (orv_...) required")
+        user, key_usage = verified
+
+        res = media_generate(
+            body.kind,
+            body.prompt,
+            forma_code=body.forma_code,
+            worker_url=body.worker_url,
+            caller_capabilities=body.caller_capabilities,
+            prefer=body.prefer,
+        )
+        if isinstance(res, dict):
+            res["user"] = user.email
+            res["usage"] = key_usage
+        return res
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

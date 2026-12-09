@@ -18,6 +18,11 @@ export const metadata: Metadata = {
   title: "Orvima — Fail-Closed Browser Runtime & MCP Firewall",
   description:
     "Give Claude, Cursor, and Copilot eyes and hands on your real Chrome — behind a fail-closed Sentinel gate, Wispr-style ambient HUD, hash-chained traces, and deterministic Errands.",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
   openGraph: {
     title: "Orvima — Fail-Closed Browser Runtime & MCP Firewall",
     description:

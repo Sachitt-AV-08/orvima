@@ -157,9 +157,16 @@ export default function Home() {
             <a href="#compare" className="transition-colors hover:text-fg">Comparison</a>
             <a href="#proof" className="transition-colors hover:text-fg">Proof</a>
             <a href="#hud" className="transition-colors hover:text-fg">Ambient HUD</a>
+            <Link href="/ide" className="transition-colors hover:text-fg">Workbench IDE</Link>
             <Link href="/docs" className="transition-colors hover:text-fg">Docs</Link>
           </div>
           <div className="flex items-center gap-2">
+            <Link
+              href="/ide"
+              className="rounded-lg border border-line bg-bg-soft px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-line-bright"
+            >
+              Open IDE
+            </Link>
             <a
               href="https://github.com/Sachitt-AV-08/orvima"
               target="_blank"
@@ -307,7 +314,7 @@ export default function Home() {
           <div className="mx-auto max-w-6xl px-5 pb-12">
             <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-4">
               {[
-                ["874", "automated tests passing"],
+                ["880", "automated tests passing"],
                 ["11 / 11", "agent-loop bench pass"],
                 ["5 / 5", "irreversible actions held"],
                 ["0 bytes", "leave 127.0.0.1"],

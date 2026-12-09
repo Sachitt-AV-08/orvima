@@ -22,6 +22,7 @@ DASHBOARD_PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="Orvima local browser IDE: operator console, Errands, Sentinel, and traces.">
+<link rel="manifest" href="/manifest.webmanifest">
 <title>orvima &middot; control</title>
 <style>
 /* Hallmark · v2.0.0 · genre: modern-minimal · scope: app · Orvima Studio IDE */
@@ -473,6 +474,30 @@ DASHBOARD_PAGE = """<!doctype html>
     .stage { min-height: auto; }
     .dock-inputs { flex-wrap: wrap; }
   }
+  .ide-palette-backdrop {
+    position: fixed; inset: 0; z-index: 600;
+    background: rgba(5, 7, 11, 0.72);
+    display: flex; align-items: flex-start; justify-content: center; padding-top: 14vh;
+  }
+  .ide-palette-backdrop[hidden] { display: none; }
+  .ide-palette-box {
+    width: min(520px, calc(100vw - 32px));
+    background: var(--surface); border: 1px solid var(--line-hi); border-radius: 12px;
+    box-shadow: var(--shadow-dock); overflow: hidden;
+  }
+  .ide-palette-input {
+    width: 100%; border: 0; border-bottom: 1px solid var(--line);
+    background: transparent; color: var(--ink); font: 16px var(--sans);
+    padding: .75rem .9rem; outline: none;
+  }
+  .ide-palette-list { max-height: 260px; overflow-y: auto; padding: .35rem; display: grid; gap: .2rem; }
+  .ide-palette-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: .5rem .65rem; border: 0; border-radius: 8px;
+    background: transparent; color: var(--ink); font: .82rem var(--sans); cursor: pointer; text-align: left;
+  }
+  .ide-palette-item:hover { background: var(--surface-hi); }
+
 </style>
 </head>
 <body>
@@ -541,7 +566,10 @@ DASHBOARD_PAGE = """<!doctype html>
   <main class="stage">
     <header class="stage-bar">
       <span id="status" class="status"><span class="dot"></span><span>idle</span></span>
-      <div id="controls" class="controls" hidden></div>
+      <div style="display:flex;align-items:center;gap:.45rem">
+        <button id="palette-open" type="button" class="small">Ctrl+K</button>
+        <div id="controls" class="controls" hidden></div>
+      </div>
     </header>
 
     <p id="err" role="alert"></p>
@@ -678,12 +706,52 @@ DASHBOARD_PAGE = """<!doctype html>
       <div class="ide-shell">
         <div class="ide-header">
           <h2>Brain &amp; Local Runtime</h2>
-          <p>Configured planners (Cloud OpenAI-compatible, local Ollama, Bhaasm Transformer) and loaded tool packs.</p>
+          <p>
+            Configured planners, hardware media routing, and user API keys.
+          </p>
         </div>
         <div id="brain-cards" class="kv-grid"></div>
+        <div class="ide-grid" style="margin-top:1rem">
+          <div class="ide-card">
+            <div class="rail-label">
+              <span>Capability Media Run</span>
+              <span id="media-tier" class="ide-meta">checking</span>
+            </div>
+            <form id="media-form" style="display:grid;gap:.5rem;margin-top:.5rem">
+              <select id="media-kind">
+                <option value="3d">3D CAD (Forma)</option>
+                <option value="image">Image (CUDA GPU / worker)</option>
+                <option value="video">Video (GPU / CAD turntable)</option>
+                <option value="voice">Voice (TTS)</option>
+              </select>
+              <input id="media-prompt" placeholder="Prompt (e.g. 40mm steel flange with 12mm bore)">
+              <input id="media-code" placeholder="Optional Forma DSL: flange = pipe(20, 6, 8)">
+              <button type="submit" class="primary">Run capability-routed generation</button>
+            </form>
+            <pre id="media-output" class="code-box" style="margin-top:.5rem">Ready.</pre>
+          </div>
+          <div class="ide-card">
+            <div class="rail-label"><span>User API Key</span><span class="ide-meta">per-user quota</span></div>
+            <form id="user-reg-form" style="display:grid;gap:.5rem;margin-top:.5rem">
+              <input id="reg-email" type="email" placeholder="user@orvima.in">
+              <input id="reg-pass" type="password" placeholder="Password (min 6 chars)">
+              <button type="submit" class="primary">Create user + mint key</button>
+            </form>
+            <pre id="user-reg-out" class="code-box" style="margin-top:.5rem">
+Register to mint an orv_... API key.</pre>
+          </div>
+        </div>
       </div>
     </section>
   </main>
+</div>
+
+<div id="cmd-palette" class="ide-palette-backdrop" hidden>
+  <div class="ide-palette-box" role="dialog" aria-label="Command palette">
+    <input id="palette-input" class="ide-palette-input"
+      placeholder="Type a command (Operator, Errands, Sentinel, Traces, Runtime)...">
+    <div id="palette-list" class="ide-palette-list"></div>
+  </div>
 </div>
 
 <script>
@@ -1050,8 +1118,18 @@ DASHBOARD_PAGE = """<!doctype html>
         ["Loaded MCP tools", String(data.tools_count || 0)],
         ["Cloud LLM", data.llm && data.llm.configured ? data.llm.model : "not configured"],
         ["Local Ollama", data.ollama ? data.ollama.model : "not running"],
-        ["Bhaasm Transformer", data.bhaasm && data.bhaasm.configured ? "connected" : "awaiting ORVIMA_BHAASM_URL"],
+        [
+          "Bhaasm Transformer",
+          data.bhaasm && data.bhaasm.configured
+            ? (data.bhaasm.url || "connected")
+            : "awaiting ORVIMA_BHAASM_URL",
+        ],
+        ["Host Tier", data.capabilities && data.capabilities.tier ? data.capabilities.tier : "edge_cpu"],
+        ["Media Worker", data.media_worker || "local host"],
       ];
+      if (el("media-tier") && data.capabilities) {
+        el("media-tier").textContent = data.capabilities.gpu_name || data.capabilities.tier || "ready";
+      }
       for (let idx = 0; idx < cards.length; idx++) {
         const [k, v] = cards[idx];
         const tile = node("div", "kv-tile");
@@ -1061,6 +1139,106 @@ DASHBOARD_PAGE = """<!doctype html>
         box.appendChild(tile);
       }
     } catch (e) {}
+  }
+
+  const PALETTE_CMDS = [
+    ["View: Operator Workbench", () => switchView("operator")],
+    ["View: Errands Studio", () => switchView("errands")],
+    ["View: Sentinel Gate Lab", () => switchView("sentinel")],
+    ["View: Trace Inspector", () => switchView("traces")],
+    ["View: Runtime, Media & API Keys", () => switchView("runtime")],
+    ["Open: Ambient HUD", () => { window.location.href = "/hud"; }],
+    ["Open: Phone Approval Queue", () => { window.location.href = "/phone"; }],
+    ["Action: Refresh Sessions", () => refreshSessions()],
+  ];
+
+  function renderPalette(q) {
+    const list = el("palette-list");
+    if (!list) return;
+    list.textContent = "";
+    const low = (q || "").trim().toLowerCase();
+    for (const [label, fn] of PALETTE_CMDS) {
+      if (low && !label.toLowerCase().includes(low)) continue;
+      const btn = node("button", "ide-palette-item", label);
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        el("cmd-palette").hidden = true;
+        fn();
+      });
+      list.appendChild(btn);
+    }
+  }
+
+  if (el("palette-open")) {
+    el("palette-open").addEventListener("click", () => {
+      el("cmd-palette").hidden = false;
+      el("palette-input").value = "";
+      renderPalette("");
+      el("palette-input").focus();
+    });
+  }
+  if (el("cmd-palette")) {
+    el("cmd-palette").addEventListener("click", (e) => {
+      if (e.target === el("cmd-palette")) el("cmd-palette").hidden = true;
+    });
+  }
+  if (el("palette-input")) {
+    el("palette-input").addEventListener("input", (e) => renderPalette(e.target.value));
+  }
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      const p = el("cmd-palette");
+      if (!p) return;
+      p.hidden = !p.hidden;
+      if (!p.hidden) {
+        el("palette-input").value = "";
+        renderPalette("");
+        el("palette-input").focus();
+      }
+    } else if (e.key === "Escape" && el("cmd-palette")) {
+      el("cmd-palette").hidden = true;
+    }
+  });
+
+  if (el("media-form")) {
+    el("media-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      el("media-output").textContent = "running...";
+      try {
+        const res = await api("/api/media/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: el("media-kind").value,
+            prompt: el("media-prompt").value.trim() || "40mm steel flange",
+            forma_code: el("media-code").value.trim(),
+          }),
+        });
+        el("media-output").textContent = JSON.stringify(res, null, 2);
+      } catch (err) {
+        el("media-output").textContent = err.message || "failed";
+      }
+    });
+  }
+
+  if (el("user-reg-form")) {
+    el("user-reg-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/users/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: el("reg-email").value.trim(),
+            password: el("reg-pass").value,
+          }),
+        });
+        el("user-reg-out").textContent = JSON.stringify(res, null, 2);
+      } catch (err) {
+        el("user-reg-out").textContent = err.message || "failed";
+      }
+    });
   }
 
   el("refresh-recipes").addEventListener("click", loadRecipes);
