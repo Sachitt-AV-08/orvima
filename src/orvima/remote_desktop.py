@@ -631,7 +631,7 @@ def run_remote_brain_goal(
         tool_name = str(decision.get("tool", ""))
         args = dict(decision.get("args") or {})
         if gate is not None:
-            verdict = gate.check(tool_name, args, plan=goal, user_requested=True)
+            verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
             if not getattr(verdict, "allowed", True):
                 return {
                     "ok": False,
@@ -668,3 +668,90 @@ def run_remote_brain_goal(
         "error": f"Did not complete within {max_steps} steps.",
         "history": steps_log,
     }
+
+
+def _normalize_remote_ws_url(server: str, peer_id: str, *, api_key: str = "", token: str = "") -> str:
+    """Build `/ws/remote/{peer_id}` WebSocket URL from http/https/ws/wss base."""
+    from urllib.parse import quote
+
+    raw = (server or "ws://127.0.0.1:8301").strip().rstrip("/")
+    if raw.startswith("https://"):
+        base = "wss://" + raw[len("https://"):]
+    elif raw.startswith("http://"):
+        base = "ws://" + raw[len("http://"):]
+    elif raw.startswith(("ws://", "wss://")):
+        base = raw
+    else:
+        base = f"ws://{raw}"
+    pid = quote((peer_id or socket.gethostname()).strip() or "desktop-node", safe="._-")
+    params: list[str] = []
+    if token:
+        params.append(f"token={quote(token)}")
+    if api_key:
+        params.append(f"api_key={quote(api_key)}")
+    qs = f"?{'&'.join(params)}" if params else ""
+    return f"{base}/ws/remote/{pid}{qs}"
+
+
+def run_remote_node(
+    server: str = "ws://127.0.0.1:8301",
+    peer_id: str = "",
+    *,
+    api_key: str = "",
+    token: str = "",
+    reconnect_delay: float = 3.0,
+    max_reconnects: int = 0,
+) -> int:
+    """Connect this PC/Pi outbound to an Orvima server so Remote Desk can view & drive it."""
+    import json
+    import time
+
+    from websockets.sync.client import connect
+
+    pid = (peer_id or socket.gethostname()).strip() or "desktop-node"
+    ws_url = _normalize_remote_ws_url(server, pid, api_key=api_key, token=token)
+    attempts = 0
+
+    while True:
+        try:
+            with connect(ws_url, ping_interval=20, open_timeout=15) as ws:
+                w, h = desktop_screen_size()
+                hello = {
+                    "type": "register",
+                    "hostname": socket.gethostname(),
+                    "os": platform.system(),
+                    "arch": platform.machine(),
+                    "screen": f"{w}x{h}",
+                }
+                ws.send(json.dumps(hello))
+                attempts = 0
+                for raw in ws:
+                    try:
+                        msg = json.loads(raw)
+                    except Exception:
+                        continue
+                    req_id = str(msg.get("id") or "")
+                    action = str(msg.get("action") or "")
+                    params = msg.get("params") or {}
+                    if not req_id or not action:
+                        continue
+                    if action == "frame":
+                        res = capture_desktop_frame(
+                            quality=int(params.get("quality", 72)),
+                            max_width=int(params.get("max_width", 1280)),
+                            fmt="jpeg",
+                        )
+                        res.pop("bytes", None)
+                    elif action == "input":
+                        res = execute_local_input(str(params.get("action") or ""), params.get("params"))
+                    else:
+                        res = {"ok": False, "error": f"unsupported remote node action: {action}"}
+                    ws.send(json.dumps({"id": req_id, "result": res}))
+        except KeyboardInterrupt:
+            return 0
+        except Exception as exc:
+            attempts += 1
+            if max_reconnects > 0 and attempts >= max_reconnects:
+                return 1
+            print(f"[orvima node] reconnecting in {reconnect_delay:.1f}s ({exc})", flush=True)
+            time.sleep(reconnect_delay)

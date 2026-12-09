@@ -168,6 +168,7 @@ export default function OrvimaWorkbenchPage() {
   const [remoteTypeText, setRemoteTypeText] = useState("");
   const [remoteStreaming, setRemoteStreaming] = useState(false);
   const [remoteFrameTick, setRemoteFrameTick] = useState(0);
+  const [remoteFrameError, setRemoteFrameError] = useState(false);
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [remoteResult, setRemoteResult] = useState<Record<string, unknown> | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -283,11 +284,13 @@ export default function OrvimaWorkbenchPage() {
   );
 
   const refreshBackend = useCallback(async () => {
-    const [health, brain, caps, stats] = await Promise.all([
+    const [health, brain, caps, stats, peersRes, adevRes] = await Promise.all([
       callApi("/api/health"),
       callApi("/api/brain"),
       callApi("/api/media/capabilities"),
       callApi("/api/users/stats"),
+      callApi("/api/remote/peers"),
+      callApi("/api/android/devices"),
     ]);
     setHealthOk(Boolean(health.ok && health.data?.ok));
     setBackendMode(health.ok ? String(health.data?.mode || "live") : "offline");
@@ -301,6 +304,12 @@ export default function OrvimaWorkbenchPage() {
     }
     if (stats.ok) {
       setUserStats({ users: Number(stats.data?.users || 0), max_users: Number(stats.data?.max_users || 50) });
+    }
+    if (peersRes.ok && Array.isArray(peersRes.data?.peers)) {
+      setRemotePeers(peersRes.data.peers);
+    }
+    if (adevRes.ok && Array.isArray(adevRes.data?.devices)) {
+      setAndroidDevices(adevRes.data.devices);
     }
     if (sessionToken || activeApiKey) {
       const me = await callApi("/api/users/me");
@@ -869,7 +878,11 @@ export default function OrvimaWorkbenchPage() {
                   <div className="flex items-center gap-2">
                     <select
                       value={activePeer}
-                      onChange={(e) => setActivePeer(e.target.value)}
+                      onChange={(e) => {
+                        setActivePeer(e.target.value);
+                        setRemoteFrameError(false);
+                        setRemoteFrameTick((t) => t + 1);
+                      }}
                       className="rounded-md border border-[#242938] bg-[#10131c] px-2.5 py-1.5 font-mono text-xs text-[#f2f4f8]"
                     >
                       {remotePeers.length === 0 && <option value="local:desktop">local:desktop</option>}
@@ -898,25 +911,78 @@ export default function OrvimaWorkbenchPage() {
                     >
                       {remoteStreaming ? "Live Stream ON" : "Start Live View"}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRemoteFrameError(false);
+                        setRemoteFrameTick((t) => t + 1);
+                      }}
+                      className="rounded-md border border-[#242938] bg-[#161a26] px-2.5 py-1.5 text-xs text-[#d8deeb]"
+                    >
+                      Frame
+                    </button>
                   </div>
                 </div>
 
-                <div className="grid gap-3 rounded-xl border border-[#1d2231] bg-[#10131c] p-3 lg:grid-cols-[1fr_auto]">
-                  <input
-                    value={remoteGoal}
-                    onChange={(e) => setRemoteGoal(e.target.value)}
-                    placeholder="Ask Orvima's Brain to control this screen (uses host Bhaasm or Gemini/Claude key in Android tab)..."
-                    className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 text-xs text-[#f2f4f8]"
-                  />
-                  <button
-                    type="button"
-                    onClick={runRemoteBrain}
-                    disabled={remoteBusy}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#f5a524] px-4 py-2 text-xs font-semibold text-[#090a0f] disabled:opacity-60"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>{remoteBusy ? "Brain Driving..." : "Let Brain Drive"}</span>
-                  </button>
+                <div className="space-y-2 rounded-xl border border-[#1d2231] bg-[#10131c] p-3">
+                  <div className="grid gap-2 lg:grid-cols-[1fr_auto]">
+                    <input
+                      value={remoteGoal}
+                      onChange={(e) => setRemoteGoal(e.target.value)}
+                      placeholder="Ask Orvima Brain to control this peer (or use mouse/keyboard directly below)..."
+                      className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 text-xs text-[#f2f4f8]"
+                    />
+                    <button
+                      type="button"
+                      onClick={runRemoteBrain}
+                      disabled={remoteBusy}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#f5a524] px-4 py-2 text-xs font-semibold text-[#090a0f] disabled:opacity-60"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{remoteBusy ? "Brain Driving..." : "Let Brain Drive"}</span>
+                    </button>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-[160px_160px_1fr_auto]">
+                    <select
+                      value={androidProvider}
+                      onChange={(e) => setAndroidProvider(e.target.value)}
+                      className="rounded-md border border-[#242938] bg-[#090a0f] px-2.5 py-1.5 text-xs text-[#f2f4f8]"
+                    >
+                      <option value="auto">Auto (Key / Bhaasm)</option>
+                      <option value="gemini">Gemini</option>
+                      <option value="claude">Claude</option>
+                      <option value="openai">OpenAI / Groq</option>
+                      <option value="bhaasm">Pi Bhaasm</option>
+                    </select>
+                    <input
+                      value={androidModel}
+                      onChange={(e) => setAndroidModel(e.target.value)}
+                      placeholder="Model override"
+                      className="rounded-md border border-[#242938] bg-[#090a0f] px-2.5 py-1.5 font-mono text-xs text-[#f2f4f8]"
+                    />
+                    <input
+                      type="password"
+                      value={androidApiKey}
+                      onChange={(e) => {
+                        setAndroidApiKey(e.target.value);
+                        localStorage.setItem("orvima_ide_provider_key", e.target.value);
+                      }}
+                      placeholder="Provider API key (AIza..., sk-ant-..., sk-...) or blank for Bhaasm"
+                      className="rounded-md border border-[#242938] bg-[#090a0f] px-2.5 py-1.5 font-mono text-xs text-[#f2f4f8]"
+                    />
+                    {androidApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAndroidApiKey("");
+                          localStorage.removeItem("orvima_ide_provider_key");
+                        }}
+                        className="rounded-md border border-[#242938] bg-[#161a26] px-2.5 py-1.5 text-xs text-[#9aa3b4]"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="overflow-hidden rounded-xl border border-[#1d2231] bg-[#06070b]">
@@ -967,11 +1033,13 @@ export default function OrvimaWorkbenchPage() {
                       </button>
                     </div>
                   </div>
-                  <div className="flex min-h-[320px] items-center justify-center p-2">
+                  <div className="flex min-h-[320px] flex-col items-center justify-center p-2">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={`${normalizedBackend}/api/remote/frame/${encodeURIComponent(activePeer)}?t=${remoteFrameTick}`}
                       alt={`Live viewport of ${activePeer}`}
+                      onLoad={() => setRemoteFrameError(false)}
+                      onError={() => setRemoteFrameError(true)}
                       onMouseDown={(e) => {
                         const [x, y] = mapCanvasCoords(e);
                         dragStartRef.current = { x, y };
@@ -991,8 +1059,23 @@ export default function OrvimaWorkbenchPage() {
                         const [x, y] = mapCanvasCoords(e);
                         sendRemoteInput("rightclick", { x, y });
                       }}
-                      className="max-h-[62vh] w-auto cursor-crosshair rounded border border-[#1d2231] select-none"
+                      className={`max-h-[62vh] w-auto cursor-crosshair rounded border border-[#1d2231] select-none ${
+                        remoteFrameError ? "hidden" : "block"
+                      }`}
                     />
+                    {remoteFrameError && (
+                      <div className="max-w-lg space-y-2 rounded-lg border border-[#242938] bg-[#10131c] p-5 text-center text-xs text-[#9aa3b4]">
+                        <div className="font-semibold text-[#f2f4f8]">
+                          No live screen frame available yet for {activePeer}
+                        </div>
+                        <p>
+                          For a phone (no Developer Mode): install Orvima Daemon APK, allow restricted settings in App Info, enable Accessibility Service, and point WS URL at this server.
+                        </p>
+                        <p className="font-mono text-[11px] text-[#7c8599]">
+                          For another PC/Pi desktop: run `orvima node --server ws://HOST:8301 --id my-pc`
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 

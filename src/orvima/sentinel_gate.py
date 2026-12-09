@@ -117,6 +117,62 @@ class GateResult:
         }
 
 
+_FIRST_PARTY_POLICY_MAP: dict[str, str] = {
+    "android_devices": "browse_list_tabs",
+    "android_list_apps": "browse_list_tabs",
+    "android_snapshot": "browse_snapshot",
+    "android_screenshot": "browse_screenshot",
+    "android_scroll": "browse_scroll",
+    "android_swipe": "browse_scroll",
+    "android_open_app": "browse_navigate",
+    "android_tap": "browse_click",
+    "android_tap_xy": "browse_click",
+    "android_type": "browse_type",
+    "android_key": "browse_press",
+    "desktop_peers": "browse_list_tabs",
+    "desktop_snapshot": "browse_snapshot",
+    "desktop_screenshot": "browse_screenshot",
+    "desktop_scroll": "browse_scroll",
+    "desktop_click": "browse_click",
+    "desktop_type": "browse_type",
+    "desktop_hotkey": "browse_press",
+}
+
+
+def _map_tool_for_policy(tool: str, args: Mapping[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    """Map Orvima's native Android/Desktop tools onto Sentinel's baseline schema."""
+    raw_args = dict(args or {})
+    mapped = _FIRST_PARTY_POLICY_MAP.get(tool)
+    if not mapped:
+        return tool, raw_args
+
+    normalized = dict(raw_args)
+    if tool in ("android_tap", "desktop_click") and not normalized.get("selector"):
+        label = (
+            normalized.get("target_label")
+            or normalized.get("target")
+            or (f"({normalized.get('x')},{normalized.get('y')})" if "x" in normalized and "y" in normalized else "")
+        )
+        if label:
+            normalized["selector"] = str(label)
+    elif tool in ("android_type", "desktop_type") and not normalized.get("selector"):
+        label = normalized.get("target_label") or normalized.get("target") or "input"
+        normalized["selector"] = str(label)
+    elif tool == "android_open_app":
+        app = str(normalized.get("package_or_name") or normalized.get("app") or "").strip()
+        if app:
+            normalized.setdefault("url", f"app://{app}")
+            normalized.setdefault("selector", app)
+    elif tool in ("android_key", "desktop_hotkey"):
+        keys = normalized.get("keys") or normalized.get("key") or ""
+        if isinstance(keys, (list, tuple)):
+            keys = "+".join(str(k) for k in keys)
+        if keys:
+            normalized["key"] = str(keys)
+            normalized.setdefault("selector", str(keys))
+    return mapped, normalized
+
+
 class SentinelGate:
     """Decides which actions may run unattended, and queues the rest.
 
@@ -376,9 +432,10 @@ class SentinelGate:
 
         self.stats["evaluated"] += 1
         try:
+            policy_tool, policy_args = _map_tool_for_policy(tool, args)
             decision = policy.evaluate(
-                tool,
-                dict(args or {}),
+                policy_tool,
+                policy_args,
                 resolver=self._resolver(session_id, record=not revalidate),
                 page_url=self._page(),
                 item_resolver=_item_resolver(),

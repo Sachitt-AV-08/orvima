@@ -20,11 +20,13 @@ import re
 import pytest
 
 from orvima import (
+    android,
     call_router,
     compute,
     gate,
     mail,
     media,
+    remote_desktop,
     router,
     tool_annotations,
     tools,
@@ -53,6 +55,8 @@ ALL_NAMES += [fn.__name__ for fn in router.ROUTER_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in call_router.CALL_ROUTER_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in vision.VISION_TOOLS_SIMPLE]
 ALL_NAMES += [fn.__name__ for fn in vision.VISION_TOOLS_BROWSER]
+ALL_NAMES += [fn.__name__ for fn in android.ANDROID_TOOLS]
+ALL_NAMES += [fn.__name__ for fn in remote_desktop.REMOTE_TOOLS]
 ALL_NAMES = sorted(set(ALL_NAMES))
 
 # The full set of 60 registered tools is referenced by ALL_NAMES.

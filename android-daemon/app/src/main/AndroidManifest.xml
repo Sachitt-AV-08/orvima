@@ -26,7 +26,6 @@
         <service
             android:name=".OrvimaAccessibilityService"
             android:exported="true"
-            android:foregroundServiceType="dataSync"
             android:label="Orvima Accessibility Daemon"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

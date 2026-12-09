@@ -728,6 +728,12 @@ def main(argv: list[str] | None = None) -> int:
     p_app.add_argument("--mode", choices=["real", "demo"], default=None)
     p_app.add_argument("--hud", action="store_true", help="also float the ambient pill HUD")
 
+    p_node = sub.add_parser("node", help="join this PC/Pi to an Orvima server for Remote Desk & Brain control")
+    p_node.add_argument("--server", default="ws://127.0.0.1:8301", help="Orvima server URL (ws:// or https://)")
+    p_node.add_argument("--id", default="", help="Peer ID shown in Remote Desk (default: hostname)")
+    p_node.add_argument("--api-key", default="", help="Optional Orvima orv_... API key")
+    p_node.add_argument("--token", default="", help="Optional ORVIMA_TOKEN if bound remotely")
+
     args = parser.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -789,6 +795,15 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_jarvis(host=args.host, port=args.port, mode=mode)
         if args.command == "app":
             return cmd_app(host=args.host, port=args.port, mode=mode, with_hud=getattr(args, "hud", False))
+        if args.command == "node":
+            from .remote_desktop import run_remote_node
+
+            return run_remote_node(
+                server=args.server,
+                peer_id=args.id,
+                api_key=args.api_key,
+                token=args.token,
+            )
         return 2
     except Exception as exc:  # noqa: BLE001 - friendly CLI errors
         print(f"orvima: {exc}", file=sys.stderr)

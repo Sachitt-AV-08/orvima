@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.widget.Button
 import android.widget.EditText
@@ -15,6 +17,27 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var statusViewRef: TextView? = null
+    private val statusTicker = object : Runnable {
+        override fun run() {
+            refreshStatusText()
+            uiHandler.postDelayed(this, 1500L)
+        }
+    }
+
+    private fun refreshStatusText() {
+        val active = OrvimaAccessibilityService.instance != null
+        statusViewRef?.text = "Accessibility: ${if (active) "ACTIVE" else "OFF — enable below"}\n" +
+            "WS: ${OrvimaAccessibilityService.connectionState}\n" +
+            "Brain: ${OrvimaAccessibilityService.lastBrainStatus}"
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacks(statusTicker)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
@@ -37,11 +60,13 @@ class MainActivity : Activity() {
             setPadding(0, 12, 0, 20)
         }
         val statusView = TextView(this).apply {
-            text = "WS: ${OrvimaAccessibilityService.connectionState}\nBrain: ${OrvimaAccessibilityService.lastBrainStatus}"
             textSize = 12f
             setTextColor(Color.parseColor("#F5A524"))
             setPadding(0, 0, 0, 20)
         }
+        statusViewRef = statusView
+        refreshStatusText()
+        uiHandler.postDelayed(statusTicker, 1500L)
 
         val serverInput = EditText(this).apply {
             hint = "Remote AnyDesk WS: ws://192.168.31.133:8301"
@@ -131,6 +156,20 @@ class MainActivity : Activity() {
                 })
             }
         }
+        val appInfoBtn = Button(this).apply {
+            text = "3. App Info (Android 13+ Allow Restricted Settings)"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                })
+            }
+        }
+        val hintView = TextView(this).apply {
+            text = "Android 13+ sideload tip: tap (3) App Info -> top-right menu -> Allow restricted settings -> then (1) Enable Accessibility."
+            textSize = 11f
+            setTextColor(Color.parseColor("#8A93A5"))
+            setPadding(0, 14, 0, 24)
+        }
 
         root.addView(title)
         root.addView(subtitle)
@@ -146,6 +185,8 @@ class MainActivity : Activity() {
         root.addView(stopBrainBtn)
         root.addView(a11yBtn)
         root.addView(batteryBtn)
+        root.addView(appInfoBtn)
+        root.addView(hintView)
 
         setContentView(ScrollView(this).apply { addView(root) })
     }

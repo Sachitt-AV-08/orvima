@@ -5,8 +5,11 @@ import android.accessibilityservice.GestureDescription
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
@@ -30,6 +33,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -50,10 +54,26 @@ class OrvimaAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var webSocket: WebSocket? = null
     private val running = AtomicBoolean(false)
+    private val reconnectQueued = AtomicBoolean(false)
     private val brainStopRequested = AtomicBoolean(false)
-    private val lastRefs = HashMap<String, Pair<Int, Int>>()
+    private val lastRefs = ConcurrentHashMap<String, Pair<Int, Int>>()
+    private val screenshotLock = Any()
+    @Volatile
+    private var cachedScreenshotB64: String = ""
+    @Volatile
+    private var cachedScreenshotAt: Long = 0L
+
+    private val stopBrainReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_STOP_BRAIN) {
+                stopOnDeviceBrain()
+            }
+        }
+    }
 
     companion object {
+        const val ACTION_STOP_BRAIN = "in.orvima.daemon.ACTION_STOP_BRAIN"
+
         @Volatile
         var instance: OrvimaAccessibilityService? = null
 
@@ -67,7 +87,14 @@ class OrvimaAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        startForegroundNotification("Ready for agent & remote AnyDesk control (no Developer Mode)")
+        val filter = IntentFilter(ACTION_STOP_BRAIN)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(stopBrainReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(stopBrainReceiver, filter)
+        }
+        updateNotification("Ready for remote AnyDesk & Brain control (no Developer Mode)")
         running.set(true)
         connectSocket()
     }
@@ -83,6 +110,11 @@ class OrvimaAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         running.set(false)
         brainStopRequested.set(true)
+        handler.removeCallbacksAndMessages(null)
+        try {
+            unregisterReceiver(stopBrainReceiver)
+        } catch (_: Exception) {
+        }
         webSocket?.close(1000, "service stopped")
         instance = null
         connectionState = "stopped"
@@ -195,7 +227,16 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 }
             }
             "tap_xy", "android_tap_xy" -> performTap(args.getDouble("x").toFloat(), args.getDouble("y").toFloat())
-            "type", "android_type" -> performType(args.optString("text", ""), args.optBoolean("submit", false))
+            "type", "android_type" -> {
+                val target = args.optString("target", "")
+                if (target.isNotBlank()) {
+                    lastRefs[target]?.let {
+                        performTap(it.first.toFloat(), it.second.toFloat())
+                        Thread.sleep(250)
+                    }
+                }
+                performType(args.optString("text", ""), args.optBoolean("submit", false))
+            }
             "key", "android_key" -> performKey(args.optString("key", "back"))
             "open_app", "android_open_app" -> openApp(args.optString("package_or_name", args.optString("app", "")))
             "swipe", "android_swipe" -> performSwipe(
@@ -229,7 +270,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     .post(body.toString().toRequestBody(jsonType))
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    val root = JSONObject(resp.body?.string() ?: "{}")
+                    val raw = resp.body?.string() ?: "{}"
+                    if (!resp.isSuccessful) throw RuntimeException("Gemini HTTP ${resp.code}: ${raw.take(180)}")
+                    val root = JSONObject(raw)
                     root.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
                 }
             }
@@ -252,7 +295,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     .post(body.toString().toRequestBody(jsonType))
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    val root = JSONObject(resp.body?.string() ?: "{}")
+                    val raw = resp.body?.string() ?: "{}"
+                    if (!resp.isSuccessful) throw RuntimeException("Claude HTTP ${resp.code}: ${raw.take(180)}")
+                    val root = JSONObject(raw)
                     root.getJSONArray("content").getJSONObject(0).getString("text")
                 }
             }
@@ -266,7 +311,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 val reqBuilder = Request.Builder().url("$base/chat/completions").post(body.toString().toRequestBody(jsonType))
                 if (key.isNotEmpty()) reqBuilder.addHeader("Authorization", "Bearer $key")
                 client.newCall(reqBuilder.build()).execute().use { resp ->
-                    val root = JSONObject(resp.body?.string() ?: "{}")
+                    val raw = resp.body?.string() ?: "{}"
+                    if (!resp.isSuccessful) throw RuntimeException("LLM HTTP ${resp.code}: ${raw.take(180)}")
+                    val root = JSONObject(raw)
                     root.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
                 }
             }
@@ -280,19 +327,18 @@ class OrvimaAccessibilityService : AccessibilityService() {
         return JSONObject(clean)
     }
 
-    private fun startForegroundNotification(text: String) {
-        val channelId = "orvima_daemon"
-        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(channelId, "Orvima AOD Daemon", NotificationManager.IMPORTANCE_LOW)
-            mgr.createNotificationChannel(ch)
-        }
-        startForeground(4810, buildNotification(text))
-    }
-
     private fun updateNotification(text: String) {
-        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        mgr.notify(4810, buildNotification(text))
+        try {
+            val channelId = "orvima_daemon"
+            val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(channelId, "Orvima AOD Daemon", NotificationManager.IMPORTANCE_LOW)
+                mgr.createNotificationChannel(ch)
+            }
+            mgr.notify(4810, buildNotification(text))
+        } catch (_: Exception) {
+            // Do not crash AccessibilityService if notifications are denied on Android 13+
+        }
     }
 
     private fun buildNotification(text: String): Notification {
@@ -302,16 +348,26 @@ class OrvimaAccessibilityService : AccessibilityService() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        val stopIntent = Intent(ACTION_STOP_BRAIN).setPackage(packageName)
+        val stopPi = PendingIntent.getBroadcast(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         return builder
             .setContentTitle("Orvima Phone Daemon")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop Brain", stopPi).build())
             .build()
     }
 
     private fun connectSocket() {
         if (!running.get()) return
+        reconnectQueued.set(false)
+        webSocket?.cancel()
         val prefs = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
         val rawServer = prefs.getString("server_url", "ws://192.168.31.133:8301")!!.trim().trimEnd('/')
         val wsBase = when {
@@ -372,7 +428,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
     private fun scheduleReconnect() {
         if (!running.get()) return
-        handler.postDelayed({ connectSocket() }, 4000)
+        if (reconnectQueued.compareAndSet(false, true)) {
+            handler.postDelayed({ connectSocket() }, 4000)
+        }
     }
 
     private fun handleAction(action: String, params: JSONObject): JSONObject {
@@ -545,6 +603,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
             ?: return JSONObject().put("ok", false).put("error", "cannot build launch intent")
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(launch)
+        Thread.sleep(1200)
         return JSONObject().put("ok", true).put("package", match.activityInfo.packageName)
     }
 
@@ -552,33 +611,45 @@ class OrvimaAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return JSONObject().put("ok", false).put("error", "screenshot requires Android 11+ (API 30)")
         }
-        val latch = CountDownLatch(1)
-        var outB64 = ""
-        var err = ""
-        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-            override fun onSuccess(screenshot: ScreenshotResult) {
-                try {
-                    val bmp = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                    val baos = ByteArrayOutputStream()
-                    bmp?.compress(Bitmap.CompressFormat.PNG, 90, baos)
-                    outB64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                    screenshot.hardwareBuffer.close()
-                } catch (e: Exception) {
-                    err = e.message ?: "encode failed"
-                } finally {
+        // Android 11+ enforces ~1s cooldown between takeScreenshot() calls (error code 3).
+        // Serving the cached PNG within 900ms keeps live AnyDesk polling smooth without hitting cooldown.
+        synchronized(screenshotLock) {
+            val now = System.currentTimeMillis()
+            if (cachedScreenshotB64.isNotEmpty() && now - cachedScreenshotAt < 900L) {
+                return JSONObject().put("ok", true).put("screenshot_b64", cachedScreenshotB64).put("cached", true)
+            }
+            val latch = CountDownLatch(1)
+            var outB64 = ""
+            var err = ""
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    try {
+                        val bmp = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                        val baos = ByteArrayOutputStream()
+                        bmp?.compress(Bitmap.CompressFormat.PNG, 90, baos)
+                        outB64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                        screenshot.hardwareBuffer.close()
+                    } catch (e: Exception) {
+                        err = e.message ?: "encode failed"
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+                override fun onFailure(errorCode: Int) {
+                    err = "takeScreenshot failed ($errorCode)"
                     latch.countDown()
                 }
+            })
+            latch.await(5, TimeUnit.SECONDS)
+            if (outB64.isNotEmpty()) {
+                cachedScreenshotB64 = outB64
+                cachedScreenshotAt = System.currentTimeMillis()
+                return JSONObject().put("ok", true).put("screenshot_b64", outB64)
             }
-            override fun onFailure(errorCode: Int) {
-                err = "takeScreenshot failed ($errorCode)"
-                latch.countDown()
+            if (cachedScreenshotB64.isNotEmpty()) {
+                return JSONObject().put("ok", true).put("screenshot_b64", cachedScreenshotB64).put("cached", true)
             }
-        })
-        latch.await(5, TimeUnit.SECONDS)
-        return if (outB64.isNotEmpty()) {
-            JSONObject().put("ok", true).put("screenshot_b64", outB64)
-        } else {
-            JSONObject().put("ok", false).put("error", err.ifEmpty { "screenshot timeout" })
+            return JSONObject().put("ok", false).put("error", err.ifEmpty { "screenshot timeout" })
         }
     }
 }

@@ -674,7 +674,13 @@ def run_android_goal(
         args = dict(decision.get("args") or {})
 
         if gate is not None:
-            verdict = gate.check(tool_name, args, plan=goal, user_requested=True)
+            gate_args = dict(args)
+            if tool_name in ("android_tap", "android_type") and gate_args.get("target") and serial:
+                node_map = _LAST_REFS.get(serial) or {}
+                node = node_map.get(str(gate_args["target"]))
+                if node and node.get("label"):
+                    gate_args["target_label"] = node["label"]
+            verdict = gate.check(tool_name, gate_args, plan=goal, user_requested=False)
             if not getattr(verdict, "allowed", True):
                 return {
                     "ok": False,
