@@ -330,6 +330,27 @@ class ChatV1Request(BaseModel):
     temperature: float = Field(default=0.3, ge=0.0, le=1.5)
 
 
+class AndroidConnectRequest(BaseModel):
+    host: str = Field(min_length=3)
+
+
+class AndroidActionRequest(BaseModel):
+    tool: str = Field(min_length=1)
+    args: dict = Field(default_factory=dict)
+    device: str = ""
+
+
+class AndroidRunRequest(BaseModel):
+    goal: str = Field(min_length=1)
+    device: str = ""
+    api_key: str = ""
+    provider: str = "auto"
+    model: str = ""
+    base_url: str = ""
+    include_vision: bool = False
+    max_steps: int = Field(default=12, ge=1, le=30)
+
+
 class SaveRecipeRequest(BaseModel):
     recipe: dict
 
@@ -1120,6 +1141,72 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             res["user"] = user.email
             res["usage"] = key_usage
         return res
+
+    # -------------------------------------------------------- Android ADB --
+    @app.get("/api/android/devices")
+    def get_android_devices() -> dict:
+        from .android import android_devices  # noqa: PLC0415
+
+        return android_devices()
+
+    @app.post("/api/android/connect", dependencies=[Depends(_require_token)])
+    def post_android_connect(body: AndroidConnectRequest) -> dict:
+        from .android import android_connect  # noqa: PLC0415
+
+        return android_connect(body.host)
+
+    @app.get("/api/android/snapshot")
+    def get_android_snapshot(device: str = "", tappable: bool = False) -> dict:
+        from .android import android_snapshot  # noqa: PLC0415
+
+        return android_snapshot(device=device, tappable=tappable)
+
+    @app.get("/api/android/screen")
+    def get_android_screen(device: str = "") -> Response:
+        from .android import android_screenshot  # noqa: PLC0415
+
+        res = android_screenshot(device=device, return_b64=False)
+        if not res.get("ok"):
+            raise HTTPException(status_code=503, detail=str(res.get("error", "screencap failed")))
+        return Response(content=res["png_bytes"], media_type="image/png")
+
+    @app.post("/api/android/action", dependencies=[Depends(_require_token)])
+    def post_android_action(body: AndroidActionRequest) -> dict:
+        from .android import ANDROID_TOOL_NAMES, call_android_tool  # noqa: PLC0415
+
+        if body.tool not in ANDROID_TOOL_NAMES:
+            raise HTTPException(status_code=400, detail=f"unknown android tool {body.tool!r}")
+        gate = get_gate()
+        if gate is not None:
+            verdict = gate.check(body.tool, body.args, user_requested=True)
+            if not getattr(verdict, "allowed", True):
+                return {
+                    "ok": False,
+                    "blocked_by_sentinel": True,
+                    "risk": str(getattr(verdict, "risk", "high")),
+                    "reason": str(getattr(verdict, "reason", "blocked by SentinelGate")),
+                }
+        return call_android_tool(body.tool, body.args, device=body.device)
+
+    @app.post("/api/android/run", dependencies=[Depends(_require_token)])
+    def post_android_run(request: Request, body: AndroidRunRequest) -> dict:
+        from .android import run_android_goal  # noqa: PLC0415
+
+        provider_key = body.api_key or request.headers.get("X-Provider-Key", "").strip()
+        try:
+            return run_android_goal(
+                body.goal,
+                device=body.device,
+                api_key=provider_key,
+                provider=body.provider,
+                model=body.model,
+                base_url=body.base_url,
+                include_vision=body.include_vision,
+                max_steps=body.max_steps,
+                gate=get_gate(),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

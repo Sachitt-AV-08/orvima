@@ -17,13 +17,14 @@ import {
   Search,
   Server,
   Shield,
+  Smartphone,
   Sparkles,
   Terminal,
   Trash2,
   X,
 } from "lucide-react";
 
-type ActivityId = "operator" | "studio" | "keys" | "sentinel" | "install";
+type ActivityId = "operator" | "android" | "studio" | "keys" | "sentinel" | "install";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -83,6 +84,7 @@ const DEFAULT_BACKEND =
 
 const ACTIVITY_ITEMS: { id: ActivityId; label: string; tabTitle: string }[] = [
   { id: "operator", label: "Operator", tabTitle: "operator.session" },
+  { id: "android", label: "Android", tabTitle: "android.device" },
   { id: "studio", label: "Media & AI", tabTitle: "bhaasm.studio" },
   { id: "keys", label: "Users & Keys", tabTitle: "keys.api" },
   { id: "sentinel", label: "Sentinel", tabTitle: "sentinel.gate" },
@@ -142,6 +144,19 @@ export default function OrvimaWorkbenchPage() {
   const [sentinelArgs, setSentinelArgs] = useState('{"selector": "button:has-text(\'Delete account\')"}');
   const [sentinelResult, setSentinelResult] = useState<Record<string, unknown> | null>(null);
 
+  // Android phone control state
+  const [adbHost, setAdbHost] = useState("");
+  const [androidDevice, setAndroidDevice] = useState("");
+  const [androidDevices, setAndroidDevices] = useState<{ serial: string; model: string; state: string }[]>([]);
+  const [androidProvider, setAndroidProvider] = useState("auto");
+  const [androidApiKey, setAndroidApiKey] = useState("");
+  const [androidModel, setAndroidModel] = useState("");
+  const [androidGoal, setAndroidGoal] = useState("Open Settings and read Battery percentage");
+  const [androidVision, setAndroidVision] = useState(true);
+  const [androidBusy, setAndroidBusy] = useState(false);
+  const [androidOutput, setAndroidOutput] = useState<Record<string, unknown> | null>(null);
+  const [androidElements, setAndroidElements] = useState<{ ref: string; role: string; label: string; clickable: boolean }[]>([]);
+
   const [consoleLogs, setConsoleLogs] = useState<ConsoleEntry[]>([]);
   const paletteInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -166,9 +181,11 @@ export default function OrvimaWorkbenchPage() {
       const savedUrl = localStorage.getItem("orvima_ide_backend");
       const savedKey = localStorage.getItem("orvima_ide_api_key");
       const savedTok = localStorage.getItem("orvima_ide_session_token");
+      const savedProvKey = localStorage.getItem("orvima_ide_provider_key");
       if (savedUrl) setBackendUrl(savedUrl);
       if (savedKey) setActiveApiKey(savedKey);
       if (savedTok) setSessionToken(savedTok);
+      if (savedProvKey) setAndroidApiKey(savedProvKey);
     } catch {
       // ignore storage failure in private windows
     }
@@ -433,10 +450,71 @@ export default function OrvimaWorkbenchPage() {
 
   function renderIcon(id: ActivityId) {
     if (id === "operator") return <Terminal className="h-4 w-4" />;
+    if (id === "android") return <Smartphone className="h-4 w-4" />;
     if (id === "studio") return <Sparkles className="h-4 w-4" />;
     if (id === "keys") return <KeyRound className="h-4 w-4" />;
     if (id === "sentinel") return <Shield className="h-4 w-4" />;
     return <Download className="h-4 w-4" />;
+  }
+
+  async function refreshAndroidDevices() {
+    const res = await callApi("/api/android/devices");
+    if (res.ok && Array.isArray(res.data?.devices)) {
+      setAndroidDevices(res.data.devices);
+      if (!androidDevice && res.data.devices[0]?.serial) {
+        setAndroidDevice(String(res.data.devices[0].serial));
+      }
+    }
+    setAndroidOutput(res.data);
+  }
+
+  async function connectWirelessAdb() {
+    if (!adbHost.trim()) return;
+    const res = await callApi("/api/android/connect", {
+      method: "POST",
+      body: JSON.stringify({ host: adbHost.trim() }),
+    });
+    setAndroidOutput(res.data);
+    if (res.ok) await refreshAndroidDevices();
+  }
+
+  async function readAndroidTree() {
+    const q = androidDevice ? `?device=${encodeURIComponent(androidDevice)}` : "";
+    const res = await callApi(`/api/android/snapshot${q}`);
+    if (res.ok && Array.isArray(res.data?.elements)) {
+      setAndroidElements(res.data.elements);
+    }
+    setAndroidOutput(res.data);
+  }
+
+  async function tapAndroidRef(refId: string) {
+    const res = await callApi("/api/android/action", {
+      method: "POST",
+      body: JSON.stringify({ tool: "android_tap", args: { target: refId }, device: androidDevice }),
+    });
+    setAndroidOutput(res.data);
+  }
+
+  async function runAndroidGoal() {
+    setAndroidBusy(true);
+    setAndroidOutput(null);
+    try {
+      const res = await callApi("/api/android/run", {
+        method: "POST",
+        headers: androidApiKey.trim() ? { "X-Provider-Key": androidApiKey.trim() } : {},
+        body: JSON.stringify({
+          goal: androidGoal,
+          device: androidDevice,
+          provider: androidProvider,
+          model: androidModel.trim(),
+          include_vision: androidVision,
+          max_steps: 12,
+        }),
+      });
+      setAndroidOutput(res.data);
+    } finally {
+      setAndroidBusy(false);
+    }
   }
 
   const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -460,6 +538,7 @@ export default function OrvimaWorkbenchPage() {
     () =>
       [
         { id: "view.keys", label: "Open Users & Per-User API Keys", group: "View", run: () => openView("keys") },
+        { id: "view.android", label: "Open Android Phone Control (ADB)", group: "View", run: () => openView("android") },
         { id: "view.studio", label: "Open Bhaasm & Media Studio", group: "View", run: () => openView("studio") },
         { id: "view.operator", label: "Open Browser Operator", group: "View", run: () => openView("operator") },
         { id: "view.sentinel", label: "Open Sentinel Gate Lab", group: "View", run: () => openView("sentinel") },
@@ -857,6 +936,156 @@ export default function OrvimaWorkbenchPage() {
                     }" \\\n  -H "Content-Type: application/json" \\\n  -d '{"kind":"3d","prompt":"40mm flange","forma_code":"flange = pipe(20, 6, 8)"}'`}
                   </pre>
                 </div>
+              </div>
+            )}
+
+            {activeView === "android" && (
+              <div className="mx-auto max-w-4xl space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-lg font-semibold text-[#f2f4f8]">Android phone control (ADB + any LLM key)</h1>
+                    <p className="text-xs text-[#8e97aa]">
+                      Drive an attached USB or wireless ADB Android phone using Gemini, Claude, OpenAI, or Bhaasm behind Sentinel.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={refreshAndroidDevices}
+                    className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#161a26] px-3 py-1.5 text-xs text-[#d8deeb]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Scan ADB devices</span>
+                  </button>
+                </div>
+
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="space-y-3 rounded-xl border border-[#1d2231] bg-[#10131c] p-4">
+                    <div className="text-xs font-medium text-[#d8deeb]">Device &amp; wireless ADB</div>
+                    <div className="flex gap-2">
+                      <input
+                        value={adbHost}
+                        onChange={(e) => setAdbHost(e.target.value)}
+                        placeholder="Wireless ADB ip:port (e.g. 192.168.31.50:5555)"
+                        className="flex-1 rounded-md border border-[#242938] bg-[#090a0f] px-3 py-1.5 font-mono text-xs text-[#f2f4f8]"
+                      />
+                      <button
+                        type="button"
+                        onClick={connectWirelessAdb}
+                        className="rounded-md border border-[#2a3145] bg-[#181d2b] px-3 py-1.5 text-xs text-[#f2f4f8]"
+                      >
+                        Connect
+                      </button>
+                    </div>
+                    <div className="flex gap-2">
+                      <select
+                        value={androidDevice}
+                        onChange={(e) => setAndroidDevice(e.target.value)}
+                        className="flex-1 rounded-md border border-[#242938] bg-[#090a0f] px-3 py-1.5 font-mono text-xs text-[#f2f4f8]"
+                      >
+                        <option value="">Auto-pick first online device ({androidDevices.length} found)</option>
+                        {androidDevices.map((d) => (
+                          <option key={d.serial} value={d.serial}>
+                            {d.serial} ({d.model || d.state})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={readAndroidTree}
+                        className="rounded-md border border-[#2a3145] bg-[#181d2b] px-3 py-1.5 text-xs text-[#f2f4f8]"
+                      >
+                        Read screen
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-[#1d2231] bg-[#10131c] p-4">
+                    <div className="text-xs font-medium text-[#d8deeb]">Planner provider &amp; API key</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={androidProvider}
+                        onChange={(e) => setAndroidProvider(e.target.value)}
+                        className="rounded-md border border-[#242938] bg-[#090a0f] px-2.5 py-1.5 text-xs text-[#f2f4f8]"
+                      >
+                        <option value="auto">Auto-detect from key</option>
+                        <option value="gemini">Google Gemini</option>
+                        <option value="anthropic">Anthropic Claude</option>
+                        <option value="openai">OpenAI</option>
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="groq">Groq</option>
+                      </select>
+                      <input
+                        value={androidModel}
+                        onChange={(e) => setAndroidModel(e.target.value)}
+                        placeholder="Optional model override"
+                        className="rounded-md border border-[#242938] bg-[#090a0f] px-2.5 py-1.5 font-mono text-xs text-[#f2f4f8]"
+                      />
+                    </div>
+                    <input
+                      type="password"
+                      value={androidApiKey}
+                      onChange={(e) => {
+                        setAndroidApiKey(e.target.value);
+                        localStorage.setItem("orvima_ide_provider_key", e.target.value);
+                      }}
+                      placeholder="Paste AIza... (Gemini), sk-ant-... (Claude), sk-... (OpenAI), or leave blank for host Bhaasm"
+                      className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-1.5 font-mono text-xs text-[#f2f4f8]"
+                    />
+                    <label className="flex items-center gap-2 text-xs text-[#9aa3b4]">
+                      <input
+                        type="checkbox"
+                        checked={androidVision}
+                        onChange={(e) => setAndroidVision(e.target.checked)}
+                      />
+                      <span>Attach screen PNG to Gemini / Claude / OpenAI vision planners</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-[#1d2231] bg-[#10131c] p-4">
+                  <textarea
+                    rows={2}
+                    value={androidGoal}
+                    onChange={(e) => setAndroidGoal(e.target.value)}
+                    placeholder="What should Orvima do on your phone?"
+                    className="w-full rounded-md border border-[#242938] bg-[#090a0f] p-3 text-xs text-[#f2f4f8]"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={runAndroidGoal}
+                      disabled={androidBusy}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#f5a524] px-4 py-1.5 text-xs font-semibold text-[#090a0f] disabled:opacity-60"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>{androidBusy ? "Running on phone..." : "Run on phone"}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {androidElements.length > 0 && (
+                  <div className="rounded-xl border border-[#1d2231] bg-[#10131c] p-4">
+                    <div className="mb-2 text-xs font-medium text-[#d8deeb]">Screen elements ({androidElements.length}) — click to tap</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {androidElements.slice(0, 30).map((el) => (
+                        <button
+                          key={el.ref}
+                          type="button"
+                          onClick={() => tapAndroidRef(el.ref)}
+                          className="rounded border border-[#242938] bg-[#090a0f] px-2 py-1 font-mono text-[11px] text-[#c8d0de] hover:border-[#f5a524]"
+                        >
+                          {el.ref}: {el.label.slice(0, 28)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {androidOutput && (
+                  <pre className="overflow-x-auto rounded-xl border border-[#1d2231] bg-[#0d1017] p-4 font-mono text-[11px] text-[#c8d0de]">
+                    {JSON.stringify(androidOutput, null, 2)}
+                  </pre>
+                )}
               </div>
             )}
 

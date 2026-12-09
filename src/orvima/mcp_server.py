@@ -21,6 +21,7 @@ import threading
 from typing import Any, get_type_hints
 
 from . import (
+    android,
     call_router,
     compute,
     gate,
@@ -55,6 +56,7 @@ ALL_PACKS = frozenset(
         "media",
         "compute",
         "vision",
+        "android",
     }
 )
 
@@ -341,6 +343,7 @@ def run(
         ("router", router.ROUTER_TOOLS, True),
         ("call_router", call_router.CALL_ROUTER_TOOLS, True),
         ("vision", vision.VISION_TOOLS_SIMPLE, True),
+        ("android", android.ANDROID_TOOLS, True),
     ]
     for mod_name, mod_tools, available in _module_groups:
         if mod_name not in selected:

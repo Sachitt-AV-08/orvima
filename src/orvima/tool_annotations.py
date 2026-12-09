@@ -218,6 +218,19 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "goal_route": ToolBehaviour(True, False, True, False, "matches goal to recipe; read-only"),
     "route_call_intent": ToolBehaviour(True, False, True, False, "matches caller speech to call recipe; read-only"),
     "list_call_recipes": ToolBehaviour(True, False, True, False, "lists available call recipes; read-only"),
+    # Android ADB tools
+    "android_devices": ToolBehaviour(True, False, True, False, "lists connected Android ADB devices; read-only"),
+    "android_connect": ToolBehaviour(False, False, True, False, "connects to wireless ADB endpoint; local network"),
+    "android_snapshot": ToolBehaviour(True, False, True, False, "reads Android accessibility tree; read-only"),
+    "android_screenshot": ToolBehaviour(True, False, True, False, "captures Android screen PNG; read-only"),
+    "android_tap": ToolBehaviour(False, True, False, False, "taps an Android UI element; changes phone state"),
+    "android_tap_xy": ToolBehaviour(False, True, False, False, "taps Android screen coordinates; changes phone state"),
+    "android_type": ToolBehaviour(False, True, False, False, "types text on Android phone; changes phone state"),
+    "android_swipe": ToolBehaviour(False, False, False, False, "swipes Android touchscreen; changes scroll/screen"),
+    "android_scroll": ToolBehaviour(False, False, False, False, "scrolls Android screen; changes viewport"),
+    "android_key": ToolBehaviour(False, True, False, False, "sends Android hardware keyevent; changes state"),
+    "android_list_apps": ToolBehaviour(True, False, True, False, "lists installed Android packages; read-only"),
+    "android_open_app": ToolBehaviour(False, False, True, False, "launches an installed Android app"),
 }
 
 

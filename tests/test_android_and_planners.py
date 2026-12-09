@@ -1,0 +1,159 @@
+"""Tests for multi-provider planners (Gemini/Claude/OpenAI) and Android ADB control."""
+
+from __future__ import annotations
+
+import json
+
+from fastapi.testclient import TestClient
+
+from orvima import android, mcp_server, planner, tool_annotations
+from orvima.api import create_app
+
+
+def test_provider_auto_detection_from_keys() -> None:
+    p_gem, base_gem, model_gem = planner._detect_provider("AIzaSyFakeGeminiKey123")
+    assert p_gem == "gemini"
+    assert "generativelanguage.googleapis.com" in base_gem
+    assert "gemini" in model_gem
+
+    p_claude, base_claude, model_claude = planner._detect_provider("sk-ant-api03-FakeClaudeKey")
+    assert p_claude == "anthropic"
+    assert "api.anthropic.com" in base_claude
+    assert "claude" in model_claude
+
+    p_or, base_or, _ = planner._detect_provider("sk-or-v1-FakeRouter")
+    assert p_or == "openai" and "openrouter.ai" in base_or
+
+    p_groq, base_groq, _ = planner._detect_provider("gsk_FakeGroq")
+    assert p_groq == "openai" and "groq.com" in base_groq
+
+
+def test_gemini_and_claude_decide_calls(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, body: dict) -> None:
+            self._body = body
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._body
+
+    def _fake_post(url: str, **kwargs):
+        calls.append({"url": url, "kwargs": kwargs})
+        if "generativelanguage.googleapis.com" in url:
+            body = json.dumps({"tool": "android_tap", "args": {"target": "a1"}})
+            return _FakeResp({"candidates": [{"content": {"parts": [{"text": body}]}}]})
+        if "api.anthropic.com" in url:
+            return _FakeResp({
+                "content": [{"type": "text", "text": json.dumps({"done": True, "summary": "Completed on phone"})}]
+            })
+        raise AssertionError(f"Unexpected URL {url}")
+
+    monkeypatch.setattr("httpx.post", _fake_post)
+
+    gem = planner.make_planner("real", api_key="AIzaFakeKey", allowed_tools=android.ANDROID_TOOL_NAMES)
+    hist = [{"kind": "tool", "tool": "android_snapshot", "result": {"ok": True, "device": "dev1", "items": ["a1"]}}]
+    d1 = gem.decide("Tap Settings", hist, image_b64="AAAA")
+    assert d1 == {"tool": "android_tap", "args": {"target": "a1"}}
+    assert calls[0]["kwargs"]["params"] == {"key": "AIzaFakeKey"}
+    assert "inline_data" in calls[0]["kwargs"]["json"]["contents"][0]["parts"][1]
+
+    claude = planner.make_planner("real", api_key="sk-ant-FakeKey", allowed_tools=android.ANDROID_TOOL_NAMES)
+    d2 = claude.decide("Tap Settings", [], image_b64="BBBB")
+    assert d2 == {"done": True, "summary": "Completed on phone"}
+    assert calls[1]["kwargs"]["headers"]["x-api-key"] == "sk-ant-FakeKey"
+    assert calls[1]["kwargs"]["json"]["messages"][0]["content"][0]["type"] == "image"
+
+
+def test_parse_ui_xml_and_android_annotations() -> None:
+    sample_xml = """
+    <hierarchy rotation="0">
+      <node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]" clickable="false">
+        <node class="android.widget.Button" text="Battery" content-desc=""
+              resource-id="com.android.settings:id/bat" clickable="true"
+              focusable="true" enabled="true" bounds="[40,300][1040,420]" />
+        <node class="android.widget.EditText" text="" content-desc="Search settings"
+              resource-id="search" clickable="true"
+              focusable="true" enabled="true" bounds="[40,120][1040,240]" />
+      </node>
+    </hierarchy>
+    """
+    items = android.parse_ui_xml(sample_xml, tappable=True)
+    assert len(items) == 2
+    assert items[0]["ref"] == "a1"
+    assert items[0]["label"] == "Battery"
+    assert items[0]["center"] == [540, 360]
+    assert items[1]["editable"] is True
+
+    for fn in android.ANDROID_TOOLS:
+        beh = tool_annotations.for_tool(fn.__name__)
+        assert beh.why
+    assert "android" in mcp_server.parse_packs("all")
+
+
+def test_run_android_goal_and_sentinel_block(monkeypatch) -> None:
+    monkeypatch.setattr(
+        android,
+        "android_snapshot",
+        lambda device="", tappable=False: {
+            "ok": True,
+            "device": "emulator-5554",
+            "window": "Settings",
+            "items": ["a1 [CFE-] Button 'Delete Account' @(500,800)"],
+            "elements": [{"ref": "a1", "label": "Delete Account", "center": [500, 800]}],
+            "screen_text": "a1 Delete Account",
+        },
+    )
+
+    class _FakeGate:
+        def check(self, tool, args=None, **_kw):
+            class _Verdict:
+                allowed = False
+                risk = "destructive"
+                reason = "Blocked risky phone tap"
+
+            return _Verdict()
+
+    class _ScriptedPlanner:
+        def decide(self, _goal, _history, image_b64=None):
+            return {"tool": "android_tap", "args": {"target": "a1"}}
+
+    out = android.run_android_goal("Delete my account", planner=_ScriptedPlanner(), gate=_FakeGate())
+    assert out["ok"] is False
+    assert out["blocked_by_sentinel"] is True
+    assert out["risk"] == "destructive"
+
+
+def test_android_api_routes(monkeypatch) -> None:
+    monkeypatch.setattr(
+        android,
+        "android_devices",
+        lambda: {"ok": True, "adb": "adb", "devices": [{"serial": "pixel-9", "state": "device", "model": "Pixel_9"}]},
+    )
+    monkeypatch.setattr(
+        android,
+        "run_android_goal",
+        lambda goal, **kw: {
+            "ok": True,
+            "goal": goal,
+            "api_key_len": len(kw.get("api_key", "")),
+            "provider": kw.get("provider"),
+        },
+    )
+
+    client = TestClient(create_app())
+    r_dev = client.get("/api/android/devices")
+    assert r_dev.status_code == 200
+    assert r_dev.json()["devices"][0]["serial"] == "pixel-9"
+
+    r_run = client.post(
+        "/api/android/run",
+        headers={"X-Provider-Key": "AIzaHeaderSecret"},
+        json={"goal": "Open Clock", "provider": "gemini"},
+    )
+    assert r_run.status_code == 200
+    assert r_run.json()["api_key_len"] == len("AIzaHeaderSecret")
+    assert r_run.json()["provider"] == "gemini"

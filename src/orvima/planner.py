@@ -113,41 +113,189 @@ def _bhaasm_available() -> tuple[str, str]:
     return "", ""
 
 
-def planner_for(mode: str) -> Planner:
+def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = "") -> tuple[str, str, str]:
+    """Resolve (provider_name, default_base_url, default_model) from key or explicit flags."""
+    p = (provider or "auto").strip().lower()
+    key = (api_key or "").strip()
+    base = (base_url or "").strip().rstrip("/")
+
+    if p in ("gemini", "google"):
+        return "gemini", base or "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash"
+    if p in ("anthropic", "claude"):
+        return "anthropic", base or "https://api.anthropic.com/v1", "claude-sonnet-4-20250514"
+    if p in ("openrouter",):
+        return "openai", base or "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4"
+    if p in ("groq",):
+        return "openai", base or "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"
+    if p in ("openai", "openai_compatible"):
+        return "openai", base or "https://api.openai.com/v1", "gpt-4o-mini"
+
+    if base:
+        if "generativelanguage.googleapis.com" in base:
+            return "gemini", base, "gemini-2.5-flash"
+        if "api.anthropic.com" in base:
+            return "anthropic", base, "claude-sonnet-4-20250514"
+        return "openai", base, "gpt-4o-mini"
+
+    if key.startswith("AIza"):
+        return "gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash"
+    if key.startswith("sk-ant-"):
+        return "anthropic", "https://api.anthropic.com/v1", "claude-sonnet-4-20250514"
+    if key.startswith("sk-or-v1-"):
+        return "openai", "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4"
+    if key.startswith("gsk_"):
+        return "openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"
+    return "openai", "https://api.openai.com/v1", "gpt-4o-mini"
+
+
+def make_planner(
+    mode: str = "real",
+    *,
+    api_key: str = "",
+    provider: str = "auto",
+    model: str = "",
+    base_url: str = "",
+    allowed_tools: set[str] | frozenset[str] | None = None,
+    system_prompt: str | None = None,
+) -> Planner:
+    """Build a Planner from explicit credentials, env vars (Gemini/Claude/OpenAI/etc.), Bhaasm, or Ollama."""
     if mode == "demo":
         return DemoPlanner()
-    base = os.environ.get("ORVIMA_LLM_BASE")
-    key = os.environ.get("ORVIMA_LLM_KEY")
-    model = os.environ.get("ORVIMA_LLM_MODEL", "gpt-4o-mini")
-    # Bhaasm / local CUDA llama-server fallback
-    if not (base and key):
-        bhaasm_base, bhaasm_model = _bhaasm_available()
-        if bhaasm_base:
-            return LLMPlanner(base=bhaasm_base, key="bhaasm-local", model=bhaasm_model, structured_json=True)
-    # Ollama fallback when no cloud key configured (independent AI assistant)
-    if not (base and key):
-        ollama_base, ollama_model = _ollama_available()
-        if ollama_base:
-            return LLMPlanner(base=ollama_base, key="ollama", model=ollama_model)
-    if not (base and key):
-        raise RuntimeError(
-            "real-mode planning needs an LLM: set ORVIMA_LLM_BASE, ORVIMA_LLM_KEY "
-            "(any OpenAI-compatible endpoint — OpenAI, OpenRouter, Groq, Bhaasm on "
-            "http://127.0.0.1:8765/v1, or local Ollama at http://localhost:11434/v1), "
-            "or drive Orvima via MCP instead."
+
+    explicit_key = (api_key or "").strip()
+    if explicit_key:
+        prov, d_base, d_model = _detect_provider(explicit_key, provider=provider, base_url=base_url)
+        return LLMPlanner(
+            base=d_base,
+            key=explicit_key,
+            model=model.strip() or d_model,
+            provider=prov,
+            structured_json=(prov in ("openai", "gemini")),
+            allowed_tools=allowed_tools,
+            system_prompt=system_prompt,
         )
-    return LLMPlanner(base=base, key=key, model=model)
+
+    env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
+    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
+    env_model = os.environ.get("ORVIMA_LLM_MODEL", "").strip()
+    env_prov = os.environ.get("ORVIMA_LLM_PROVIDER", "auto").strip()
+    if env_key:
+        prov, d_base, d_model = _detect_provider(env_key, provider=env_prov, base_url=env_base)
+        return LLMPlanner(
+            base=env_base or d_base,
+            key=env_key,
+            model=env_model or d_model,
+            provider=prov,
+            structured_json=(prov in ("openai", "gemini")),
+            allowed_tools=allowed_tools,
+            system_prompt=system_prompt,
+        )
+
+    gemini_key = (
+        os.environ.get("ORVIMA_GEMINI_KEY")
+        or os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("GOOGLE_API_KEY")
+        or ""
+    ).strip()
+    if gemini_key:
+        return LLMPlanner(
+            base="https://generativelanguage.googleapis.com/v1beta",
+            key=gemini_key,
+            model=env_model or os.environ.get("ORVIMA_GEMINI_MODEL", "gemini-2.5-flash"),
+            provider="gemini",
+            structured_json=True,
+            allowed_tools=allowed_tools,
+            system_prompt=system_prompt,
+        )
+
+    claude_key = (
+        os.environ.get("ORVIMA_CLAUDE_KEY")
+        or os.environ.get("ANTHROPIC_API_KEY")
+        or os.environ.get("CLAUDE_API_KEY")
+        or ""
+    ).strip()
+    if claude_key:
+        return LLMPlanner(
+            base="https://api.anthropic.com/v1",
+            key=claude_key,
+            model=env_model or os.environ.get("ORVIMA_CLAUDE_MODEL", "claude-sonnet-4-20250514"),
+            provider="anthropic",
+            structured_json=False,
+            allowed_tools=allowed_tools,
+            system_prompt=system_prompt,
+        )
+
+    for env_name in ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY"):
+        cand = os.environ.get(env_name, "").strip()
+        if cand:
+            prov, d_base, d_model = _detect_provider(cand)
+            return LLMPlanner(
+                base=d_base,
+                key=cand,
+                model=env_model or d_model,
+                provider=prov,
+                structured_json=True,
+                allowed_tools=allowed_tools,
+                system_prompt=system_prompt,
+            )
+
+    bhaasm_base, bhaasm_model = _bhaasm_available()
+    if bhaasm_base:
+        return LLMPlanner(
+            base=bhaasm_base,
+            key="bhaasm-local",
+            model=bhaasm_model,
+            provider="openai",
+            structured_json=True,
+            allowed_tools=allowed_tools,
+            system_prompt=system_prompt,
+        )
+
+    ollama_base, ollama_model = _ollama_available()
+    if ollama_base:
+        return LLMPlanner(
+            base=ollama_base,
+            key="ollama",
+            model=ollama_model,
+            provider="openai",
+            allowed_tools=allowed_tools,
+            system_prompt=system_prompt,
+        )
+
+    raise RuntimeError(
+        "real-mode planning needs an LLM: pass api_key or set GEMINI_API_KEY, "
+        "ANTHROPIC_API_KEY, OPENAI_API_KEY, ORVIMA_LLM_BASE+ORVIMA_LLM_KEY, "
+        "ORVIMA_BHAASM_URL, or run Ollama locally."
+    )
+
+
+def planner_for(mode: str) -> Planner:
+    return make_planner(mode)
 
 
 class LLMPlanner(Planner):
     """What actually makes Orvima 'do anything': an LLM reads the latest snapshot
     and history and names the next single tool call or says it is done."""
 
-    def __init__(self, *, base: str, key: str, model: str, structured_json: bool = False):
-        self._url = base.rstrip("/") + "/chat/completions"
+    def __init__(
+        self,
+        *,
+        base: str,
+        key: str,
+        model: str,
+        provider: str = "openai",
+        structured_json: bool = False,
+        allowed_tools: set[str] | frozenset[str] | None = None,
+        system_prompt: str | None = None,
+    ):
+        self._base = base.rstrip("/")
+        self._url = self._base + "/chat/completions"
         self._key = key
         self._model = model
+        self._provider = provider
         self._structured_json = structured_json
+        self._allowed_tools = frozenset(allowed_tools) if allowed_tools is not None else frozenset(tools.TOOL_NAMES)
+        self._system = system_prompt or self._SYSTEM
 
     _SYSTEM = (
         "You are the step-planner for Orvima, a self-hosted browser agent. "
@@ -161,20 +309,25 @@ class LLMPlanner(Planner):
         "unsure; keep working until done."
     )
 
-    def decide(self, goal: str, history: list[dict]) -> dict:
+    def _call_openai(self, sys_text: str, user_text: str, image_b64: str | None) -> str:
         import httpx
 
-        messages = [
-            {"role": "system", "content": self._SYSTEM + "\nTools: " + self.toolset()},
-            {"role": "user", "content": f"Goal: {goal}"},
-        ]
-        transcript, last_snapshot = self._render(history)
-        if transcript:
-            messages.append({"role": "user", "content": "History:\n" + transcript})
-        if last_snapshot:
-            messages.append({"role": "user", "content": "Current page snapshot:\n" + last_snapshot})
-
-        payload: dict = {"model": self._model, "temperature": 0, "messages": messages}
+        user_content: str | list[dict]
+        if image_b64 and self._key != "bhaasm-local":
+            user_content = [
+                {"type": "text", "text": user_text},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
+            ]
+        else:
+            user_content = user_text
+        payload: dict = {
+            "model": self._model,
+            "temperature": 0,
+            "messages": [
+                {"role": "system", "content": sys_text},
+                {"role": "user", "content": user_content},
+            ],
+        }
         if self._structured_json:
             payload["response_format"] = {"type": "json_object"}
         resp = httpx.post(
@@ -184,11 +337,79 @@ class LLMPlanner(Planner):
             timeout=120,
         )
         resp.raise_for_status()
-        content = resp.json()["choices"][0]["message"]["content"]
-        return self._parse(content)
+        return str(resp.json()["choices"][0]["message"]["content"])
+
+    def _call_gemini(self, sys_text: str, user_text: str, image_b64: str | None) -> str:
+        import httpx
+
+        parts: list[dict] = [{"text": user_text}]
+        if image_b64:
+            parts.append({"inline_data": {"mime_type": "image/png", "data": image_b64}})
+        url = f"{self._base}/models/{self._model}:generateContent"
+        payload: dict = {
+            "system_instruction": {"parts": [{"text": sys_text}]},
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
+        }
+        resp = httpx.post(url, params={"key": self._key}, json=payload, timeout=120)
+        resp.raise_for_status()
+        candidates = resp.json().get("candidates") or []
+        content_parts = ((candidates[0] if candidates else {}).get("content") or {}).get("parts") or []
+        return "".join(str(p.get("text", "")) for p in content_parts)
+
+    def _call_anthropic(self, sys_text: str, user_text: str, image_b64: str | None) -> str:
+        import httpx
+
+        content_blocks: list[dict] = []
+        if image_b64:
+            content_blocks.append({
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/png", "data": image_b64},
+            })
+        content_blocks.append({"type": "text", "text": user_text})
+        url = f"{self._base}/messages"
+        payload = {
+            "model": self._model,
+            "max_tokens": 1024,
+            "temperature": 0,
+            "system": sys_text,
+            "messages": [{"role": "user", "content": content_blocks}],
+        }
+        resp = httpx.post(
+            url,
+            headers={
+                "x-api-key": self._key,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            json=payload,
+            timeout=120,
+        )
+        resp.raise_for_status()
+        blocks = resp.json().get("content") or []
+        return "".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
+
+    def decide(self, goal: str, history: list[dict], *, image_b64: str | None = None) -> dict:
+        sys_text = self._system + "\nTools: " + ", ".join(sorted(self._allowed_tools))
+        transcript, last_snapshot = self._render(history)
+        user_chunks = [f"Goal: {goal}"]
+        if transcript:
+            user_chunks.append("History:\n" + transcript)
+        if last_snapshot:
+            user_chunks.append("Current screen/page snapshot:\n" + last_snapshot)
+        user_text = "\n\n".join(user_chunks)
+
+        if self._provider == "gemini":
+            content = self._call_gemini(sys_text, user_text, image_b64)
+        elif self._provider == "anthropic":
+            content = self._call_anthropic(sys_text, user_text, image_b64)
+        else:
+            content = self._call_openai(sys_text, user_text, image_b64)
+        return self._parse(content, allowed_tools=self._allowed_tools)
 
     @classmethod
-    def _parse(cls, content: str) -> dict:
+    def _parse(cls, content: str, allowed_tools: frozenset[str] | set[str] | None = None) -> dict:
+        valid = allowed_tools if allowed_tools is not None else tools.TOOL_NAMES
         try:
             parsed = json.loads(content)
         except json.JSONDecodeError:
@@ -201,29 +422,13 @@ class LLMPlanner(Planner):
         if parsed.get("done"):
             return {"done": True, "summary": str(parsed.get("summary", "done"))}
         tool = parsed.get("tool")
-        if not tool or tool not in tools.TOOL_NAMES:
+        if not tool or tool not in valid:
             raise RuntimeError(f"planner named unknown tool {tool!r}")
         return {"tool": tool, "args": parsed.get("args") or {}}
 
     @staticmethod
     def _render(history: list[dict]) -> tuple[str, str]:
-        """Render history into a bounded transcript, plus the current page.
-
-        The transcript goes through :mod:`orvima.context` so a long run has a
-        bounded prompt instead of one that grows until something upstream
-        truncates it silently. Redaction is applied there.
-
-        The snapshot lookup used to test ``row["tool"] == "snapshot"``. No such
-        tool exists - it is ``browse_snapshot`` - so ``last_snapshot`` was always
-        empty and the ``if last_snapshot:`` guard below meant the planner was
-        **never sent the current page at all**. It re-planned from the goal and
-        its own history, blind. Nothing caught it: the only test touching this
-        module called ``_parse``, and every end-to-end test uses a scripted
-        planner that does not render anything.
-
-        Matched on the result's shape as well as its name, so a renamed tool
-        cannot silently disable this again.
-        """
+        """Render history into a bounded transcript, plus the current page or phone screen."""
         last_snapshot = ""
         for row in reversed(history or []):
             if row.get("kind") != "tool":
@@ -231,7 +436,7 @@ class LLMPlanner(Planner):
             result = row.get("result") or {}
             if (
                 result.get("ok")
-                and row.get("tool") in {"snapshot", "browse_snapshot"}
+                and row.get("tool") in {"snapshot", "browse_snapshot", "android_snapshot"}
                 and result.get("items") is not None
             ):
                 # Redacted before rendering, like every other page content that
@@ -242,19 +447,19 @@ class LLMPlanner(Planner):
 
     @staticmethod
     def _snapshot_text(result: dict) -> str:
-        """The current page, in the shape a planner can act on.
-
-        Bounded on purpose: items are capped at MAX_SNAPSHOT_ITEMS and body text
-        at MAX_SNAPSHOT_BODY. A long page must not be able to crowd out the
-        goal and the recent history.
-        """
+        """The current page or phone screen, in the shape a planner can act on."""
         items = result.get("items") or []
-        body = result.get("body") or ""
-        parts = [f"  URL: {result.get('url', '')}", f"  Title: {result.get('title', '')}"]
+        body = result.get("body") or result.get("screen_text") or ""
+        parts = []
+        if result.get("device"):
+            parts.append(f"  Device: {result.get('device', '')} {result.get('window', '')}")
+        else:
+            parts.append(f"  URL: {result.get('url', '')}")
+            parts.append(f"  Title: {result.get('title', '')}")
         if items:
             parts.append("  Elements: " + " | ".join(str(i) for i in items[:MAX_SNAPSHOT_ITEMS]))
         if body:
-            parts.append("  Text: " + body[:MAX_SNAPSHOT_BODY])
+            parts.append("  Text: " + str(body)[:MAX_SNAPSHOT_BODY])
         return "\n".join(parts)
 
 
