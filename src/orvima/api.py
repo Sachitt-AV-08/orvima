@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
@@ -1207,6 +1207,50 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/android/daemon/status")
+    def get_android_daemon_status() -> dict:
+        from .android_daemon import HUB  # noqa: PLC0415
+
+        devices = HUB.list_devices()
+        return {"ok": True, "count": len(devices), "daemons": devices}
+
+    @app.websocket("/ws/android/{device_id}")
+    async def android_daemon_ws(websocket: WebSocket, device_id: str) -> None:
+        import asyncio  # noqa: PLC0415
+
+        from .android_daemon import HUB  # noqa: PLC0415
+        from .users import verify_and_meter_api_key  # noqa: PLC0415
+
+        if configured_token():
+            tok = websocket.query_params.get("token") or websocket.headers.get(TOKEN_HEADER, "")
+            api_key = websocket.query_params.get("api_key") or websocket.headers.get("X-API-Key", "")
+            ok_tok = token_ok(tok)
+            ok_user = bool(api_key and verify_and_meter_api_key(api_key, increment=False))
+            if not (ok_tok or ok_user):
+                await websocket.close(code=4401)
+                return
+
+        await websocket.accept()
+        loop = asyncio.get_running_loop()
+        HUB.register(device_id, ws=websocket, loop=loop)
+        try:
+            await websocket.send_json({"type": "welcome", "device_id": device_id, "daemon": "orvima-aod"})
+            while True:
+                msg = await websocket.receive_json()
+                if not isinstance(msg, dict):
+                    continue
+                mtype = str(msg.get("type") or "")
+                if mtype in ("hello", "register", "heartbeat"):
+                    HUB.update_meta(device_id, msg)
+                    if mtype != "heartbeat":
+                        await websocket.send_json({"type": "ack", "device_id": device_id})
+                elif "id" in msg:
+                    HUB.resolve_response(msg)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            HUB.unregister(device_id)
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

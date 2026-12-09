@@ -147,7 +147,9 @@ export default function OrvimaWorkbenchPage() {
   // Android phone control state
   const [adbHost, setAdbHost] = useState("");
   const [androidDevice, setAndroidDevice] = useState("");
-  const [androidDevices, setAndroidDevices] = useState<{ serial: string; model: string; state: string }[]>([]);
+  const [androidDevices, setAndroidDevices] = useState<
+    { serial: string; model: string; state: string; transport?: string; developer_mode_required?: boolean }[]
+  >([]);
   const [androidProvider, setAndroidProvider] = useState("auto");
   const [androidApiKey, setAndroidApiKey] = useState("");
   const [androidModel, setAndroidModel] = useState("");
@@ -960,12 +962,16 @@ export default function OrvimaWorkbenchPage() {
 
                 <div className="grid gap-4 lg:grid-cols-2">
                   <div className="space-y-3 rounded-xl border border-[#1d2231] bg-[#10131c] p-4">
-                    <div className="text-xs font-medium text-[#d8deeb]">Device &amp; wireless ADB</div>
+                    <div className="text-xs font-medium text-[#d8deeb]">No-Dev-Mode Accessibility Daemon (AOD-style) or ADB</div>
+                    <div className="rounded border border-[#1d2231] bg-[#090a0f] px-3 py-2 font-mono text-[11px] text-[#b4bdd0]">
+                      <div>Phone Daemon WebSocket: {normalizedBackend.replace(/^http/, "ws")}/ws/android/my-phone</div>
+                      <div className="mt-1 text-[#7a8499]">Install Orvima Daemon APK -&gt; Enable Accessibility -&gt; Connect (no USB debugging).</div>
+                    </div>
                     <div className="flex gap-2">
                       <input
                         value={adbHost}
                         onChange={(e) => setAdbHost(e.target.value)}
-                        placeholder="Wireless ADB ip:port (e.g. 192.168.31.50:5555)"
+                        placeholder="Optional wireless ADB ip:port"
                         className="flex-1 rounded-md border border-[#242938] bg-[#090a0f] px-3 py-1.5 font-mono text-xs text-[#f2f4f8]"
                       />
                       <button
@@ -982,10 +988,10 @@ export default function OrvimaWorkbenchPage() {
                         onChange={(e) => setAndroidDevice(e.target.value)}
                         className="flex-1 rounded-md border border-[#242938] bg-[#090a0f] px-3 py-1.5 font-mono text-xs text-[#f2f4f8]"
                       >
-                        <option value="">Auto-pick first online device ({androidDevices.length} found)</option>
+                        <option value="">Auto-pick daemon/ADB phone ({androidDevices.length} online)</option>
                         {androidDevices.map((d) => (
                           <option key={d.serial} value={d.serial}>
-                            {d.serial} ({d.model || d.state})
+                            {d.serial} [{d.transport || "adb"}] ({d.model || d.state})
                           </option>
                         ))}
                       </select>

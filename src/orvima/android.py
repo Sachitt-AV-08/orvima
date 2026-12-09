@@ -17,6 +17,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from .android_daemon import HUB as DAEMON_HUB
+
 _BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 _A11Y_MENU = "com.android.systemui.accessibility.accessibilitymenu"
 _LAST_REFS: dict[str, dict[str, dict[str, Any]]] = {}
@@ -138,35 +140,66 @@ def _pick_device(device: str | None = None) -> str:
     return online[0]
 
 
+def _resolve_backend(device: str = "") -> tuple[str, str]:
+    """Return ('daemon', daemon_id) if a no-Dev-Mode daemon matches, else ('adb', serial)."""
+    raw = (device or "").strip()
+    if raw.startswith("daemon:"):
+        did = DAEMON_HUB.pick_device(raw)
+        if did:
+            return "daemon", did
+        raise AdbError(f"Android daemon {raw!r} is not connected.")
+    if not raw:
+        did = DAEMON_HUB.pick_device()
+        if did:
+            return "daemon", did
+    else:
+        did = DAEMON_HUB.pick_device(raw)
+        if did:
+            return "daemon", did
+    return "adb", _pick_device(raw)
+
+
 def android_devices() -> dict:
-    """List connected Android devices visible to ADB."""
+    """List connected Android phones across No-Dev-Mode Accessibility Daemons AND ADB."""
+    daemon_list = DAEMON_HUB.list_devices()
+    adb_list: list[dict[str, Any]] = []
+    adb_bin = ""
+    adb_err = ""
     try:
         adb_bin = find_adb()
         out = _adb("devices", "-l")
+        for line in out.splitlines()[1:]:
+            line = line.strip()
+            if not line:
+                continue
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            serial, state = parts[0], parts[1]
+            meta = {}
+            for tok in parts[2:]:
+                if ":" in tok:
+                    k, v = tok.split(":", 1)
+                    meta[k] = v
+            adb_list.append({
+                "serial": serial,
+                "state": state,
+                "transport": "adb",
+                "developer_mode_required": True,
+                "model": meta.get("model", ""),
+                "device": meta.get("device", ""),
+            })
     except Exception as exc:
-        return {"ok": False, "error": str(exc), "devices": []}
+        adb_err = str(exc)
 
-    found: list[dict[str, str]] = []
-    for line in out.splitlines()[1:]:
-        line = line.strip()
-        if not line:
-            continue
-        parts = line.split()
-        if len(parts) < 2:
-            continue
-        serial, state = parts[0], parts[1]
-        meta = {}
-        for tok in parts[2:]:
-            if ":" in tok:
-                k, v = tok.split(":", 1)
-                meta[k] = v
-        found.append({
-            "serial": serial,
-            "state": state,
-            "model": meta.get("model", ""),
-            "device": meta.get("device", ""),
-        })
-    return {"ok": True, "adb": adb_bin, "devices": found}
+    combined = [*daemon_list, *adb_list]
+    return {
+        "ok": bool(daemon_list or adb_bin),
+        "adb": adb_bin or None,
+        "adb_error": adb_err or None,
+        "daemons_online": len(daemon_list),
+        "devices": combined,
+    }
 
 
 def android_connect(host: str) -> dict:
@@ -265,9 +298,36 @@ def parse_ui_xml(xml_text: str, *, tappable: bool = False) -> list[dict[str, Any
 
 
 def android_snapshot(device: str = "", tappable: bool = False) -> dict:
-    """Capture the active Android screen accessibility hierarchy as indexed refs."""
+    """Capture the active Android screen accessibility hierarchy (Daemon or ADB)."""
     try:
-        serial = _pick_device(device)
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            res = DAEMON_HUB.call(target_id, "snapshot", {"tappable": tappable})
+            if not res.get("ok"):
+                return res
+            elements = res.get("elements") or []
+            ref_key = f"daemon:{target_id}"
+            _LAST_REFS[ref_key] = {
+                str(it["ref"]): it for it in elements if isinstance(it, dict) and "ref" in it
+            }
+            compact = [
+                f"{it['ref']} [{it.get('flags', '----')}] {it.get('role', 'node')} "
+                f"'{str(it.get('label', ''))[:60]}' @({it['center'][0]},{it['center'][1]})"
+                for it in elements
+                if isinstance(it, dict) and "center" in it
+            ]
+            return {
+                "ok": True,
+                "device": ref_key,
+                "transport": "accessibility_daemon",
+                "window": res.get("window", ""),
+                "count": len(elements),
+                "elements": elements,
+                "items": compact,
+                "screen_text": "\n".join(compact[:40]),
+            }
+
+        serial = target_id
         a11y_state = _enable_temp_a11y(serial)
         try:
             dump_out = _adb("shell", "uiautomator", "dump", "/sdcard/orvima_ui.xml", device=serial)
@@ -301,9 +361,30 @@ def android_snapshot(device: str = "", tappable: bool = False) -> dict:
 
 
 def android_screenshot(device: str = "", return_b64: bool = False) -> dict:
-    """Capture current Android screen PNG bytes (and optional base64)."""
+    """Capture current Android screen PNG bytes (via Accessibility Daemon or ADB)."""
     try:
-        serial = _pick_device(device)
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            res = DAEMON_HUB.call(target_id, "screenshot", {}, timeout=20.0)
+            if not res.get("ok"):
+                return res
+            b64 = str(res.get("screenshot_b64") or "")
+            if not b64:
+                return {"ok": False, "device": f"daemon:{target_id}", "error": "daemon returned empty screenshot"}
+            raw_bytes = base64.b64decode(b64)
+            out: dict[str, Any] = {
+                "ok": True,
+                "device": f"daemon:{target_id}",
+                "transport": "accessibility_daemon",
+                "bytes": len(raw_bytes),
+            }
+            if return_b64:
+                out["screenshot_b64"] = b64
+            else:
+                out["png_bytes"] = raw_bytes
+            return out
+
+        serial = target_id
         png = _adb_bytes("exec-out", "screencap", "-p", device=serial, timeout=20)
         if not png.startswith(b"\x89PNG"):
             return {"ok": False, "device": serial, "error": "screencap did not return PNG bytes"}
@@ -341,13 +422,19 @@ def _resolve_target(serial: str, target: str, first: bool = False) -> dict[str, 
 def android_tap(target: str, device: str = "", first: bool = False, settle_s: float = 0.8) -> dict:
     """Tap an Android UI element by ref (`a4`) or label substring."""
     try:
-        serial = _pick_device(device)
-        node = _resolve_target(serial, target, first=first)
+        kind, target_id = _resolve_backend(device)
+        ref_key = f"daemon:{target_id}" if kind == "daemon" else target_id
+        node = _resolve_target(ref_key, target, first=first)
         x, y = node["center"]
-        _adb("shell", "input", "tap", str(x), str(y), device=serial)
+        if kind == "daemon":
+            res = DAEMON_HUB.call(target_id, "tap_xy", {"x": x, "y": y})
+            if not res.get("ok"):
+                return res
+        else:
+            _adb("shell", "input", "tap", str(x), str(y), device=target_id)
         if settle_s > 0:
             time.sleep(settle_s)
-        return {"ok": True, "device": serial, "ref": node["ref"], "label": node["label"], "x": x, "y": y}
+        return {"ok": True, "device": ref_key, "ref": node["ref"], "label": node["label"], "x": x, "y": y}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
@@ -355,11 +442,18 @@ def android_tap(target: str, device: str = "", first: bool = False, settle_s: fl
 def android_tap_xy(x: int, y: int, device: str = "", settle_s: float = 0.6) -> dict:
     """Tap exact pixel coordinates on an Android screen."""
     try:
-        serial = _pick_device(device)
-        _adb("shell", "input", "tap", str(int(x)), str(int(y)), device=serial)
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            res = DAEMON_HUB.call(target_id, "tap_xy", {"x": int(x), "y": int(y)})
+            if not res.get("ok"):
+                return res
+            out_dev = f"daemon:{target_id}"
+        else:
+            _adb("shell", "input", "tap", str(int(x)), str(int(y)), device=target_id)
+            out_dev = target_id
         if settle_s > 0:
             time.sleep(settle_s)
-        return {"ok": True, "device": serial, "x": int(x), "y": int(y)}
+        return {"ok": True, "device": out_dev, "x": int(x), "y": int(y)}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
@@ -367,16 +461,23 @@ def android_tap_xy(x: int, y: int, device: str = "", settle_s: float = 0.6) -> d
 def android_type(text: str, target: str = "", submit: bool = False, device: str = "") -> dict:
     """Type text on Android (optionally tapping `target` ref/label first, and pressing Enter)."""
     try:
-        serial = _pick_device(device)
+        kind, target_id = _resolve_backend(device)
         if target.strip():
-            tapped = android_tap(target, device=serial, first=True, settle_s=0.3)
+            tapped = android_tap(
+                target,
+                device=f"daemon:{target_id}" if kind == "daemon" else target_id,
+                first=True,
+                settle_s=0.3,
+            )
             if not tapped.get("ok"):
                 return tapped
+        if kind == "daemon":
+            return DAEMON_HUB.call(target_id, "type", {"text": text, "target": target, "submit": submit})
         escaped = text.replace(" ", "%s").replace("&", "\\&").replace("'", "\\'").replace('"', '\\"')
-        _adb("shell", "input", "text", escaped, device=serial)
+        _adb("shell", "input", "text", escaped, device=target_id)
         if submit:
-            _adb("shell", "input", "keyevent", "KEYCODE_ENTER", device=serial)
-        return {"ok": True, "device": serial, "typed_len": len(text), "submitted": submit}
+            _adb("shell", "input", "keyevent", "KEYCODE_ENTER", device=target_id)
+        return {"ok": True, "device": target_id, "typed_len": len(text), "submitted": submit}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
@@ -384,13 +485,19 @@ def android_type(text: str, target: str = "", submit: bool = False, device: str 
 def android_swipe(x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300, device: str = "") -> dict:
     """Swipe between two pixel coordinates."""
     try:
-        serial = _pick_device(device)
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            return DAEMON_HUB.call(
+                target_id,
+                "swipe",
+                {"x1": int(x1), "y1": int(y1), "x2": int(x2), "y2": int(y2), "duration_ms": int(duration_ms)},
+            )
         _adb(
             "shell", "input", "swipe",
             str(int(x1)), str(int(y1)), str(int(x2)), str(int(y2)), str(int(duration_ms)),
-            device=serial,
+            device=target_id,
         )
-        return {"ok": True, "device": serial, "from": [x1, y1], "to": [x2, y2]}
+        return {"ok": True, "device": target_id, "from": [x1, y1], "to": [x2, y2]}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
@@ -398,10 +505,20 @@ def android_swipe(x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300, de
 def android_scroll(direction: str = "down", device: str = "") -> dict:
     """Scroll the Android screen (`down`, `up`, `left`, `right`)."""
     try:
-        serial = _pick_device(device)
-        size_out = _adb("shell", "wm", "size", device=serial, check=False)
-        m = re.search(r"(\d+)x(\d+)", size_out)
-        w, h = (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            w, h = 1080, 2400
+            for item in DAEMON_HUB.list_devices():
+                if item.get("device_id") == target_id and "x" in str(item.get("screen", "")):
+                    sw, sh = str(item["screen"]).split("x", 1)
+                    w, h = int(sw), int(sh)
+                    break
+            dev_arg = f"daemon:{target_id}"
+        else:
+            size_out = _adb("shell", "wm", "size", device=target_id, check=False)
+            m = re.search(r"(\d+)x(\d+)", size_out)
+            w, h = (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
+            dev_arg = target_id
         d = direction.strip().lower()
         coords = {
             "down": (w // 2, int(h * 0.72), w // 2, int(h * 0.28)),
@@ -411,7 +528,7 @@ def android_scroll(direction: str = "down", device: str = "") -> dict:
         }.get(d)
         if not coords:
             return {"ok": False, "error": f"unknown scroll direction {direction!r}"}
-        return android_swipe(*coords, duration_ms=320, device=serial)
+        return android_swipe(*coords, duration_ms=320, device=dev_arg)
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
@@ -419,25 +536,29 @@ def android_scroll(direction: str = "down", device: str = "") -> dict:
 def android_key(key: str, device: str = "") -> dict:
     """Send a hardware/navigation key (`back`, `home`, `recents`, `enter`, `power`, etc.)."""
     try:
-        serial = _pick_device(device)
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            return DAEMON_HUB.call(target_id, "key", {"key": key.strip().lower()})
         raw = key.strip().lower()
         code = _KEYCODES.get(raw) or (key.upper() if key.upper().startswith("KEYCODE_") else f"KEYCODE_{key.upper()}")
-        _adb("shell", "input", "keyevent", code, device=serial)
-        return {"ok": True, "device": serial, "key": code}
+        _adb("shell", "input", "keyevent", code, device=target_id)
+        return {"ok": True, "device": target_id, "key": code}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
 
 def android_list_apps(query: str = "", device: str = "") -> dict:
-    """List installed third-party (or query-matched) packages on the phone."""
+    """List installed packages on the phone (Daemon or ADB)."""
     try:
-        serial = _pick_device(device)
-        out = _adb("shell", "pm", "list", "packages", "-3", device=serial)
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            return DAEMON_HUB.call(target_id, "list_apps", {"query": query})
+        out = _adb("shell", "pm", "list", "packages", "-3", device=target_id)
         pkgs = [ln.removeprefix("package:").strip() for ln in out.splitlines() if ln.strip()]
         q = query.strip().lower()
         if q:
             pkgs = [p for p in pkgs if q in p.lower()]
-        return {"ok": True, "device": serial, "packages": sorted(pkgs)[:80]}
+        return {"ok": True, "device": target_id, "packages": sorted(pkgs)[:80]}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
@@ -445,19 +566,21 @@ def android_list_apps(query: str = "", device: str = "") -> dict:
 def android_open_app(package_or_name: str, device: str = "") -> dict:
     """Launch an Android app by exact package ID or substring match."""
     try:
-        serial = _pick_device(device)
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            return DAEMON_HUB.call(target_id, "open_app", {"package_or_name": package_or_name.strip()})
         target = package_or_name.strip()
         if "." not in target:
-            all_out = _adb("shell", "pm", "list", "packages", device=serial)
+            all_out = _adb("shell", "pm", "list", "packages", device=target_id)
             pkgs = [ln.removeprefix("package:").strip() for ln in all_out.splitlines() if ln.strip()]
             low = target.lower()
             matches = [p for p in pkgs if low in p.lower()]
             if not matches:
-                return {"ok": False, "device": serial, "error": f"No package matched {target!r}"}
+                return {"ok": False, "device": target_id, "error": f"No package matched {target!r}"}
             target = sorted(matches, key=lambda p: (not p.endswith("." + low), len(p)))[0]
-        _adb("shell", "monkey", "-p", target, "-c", "android.intent.category.LAUNCHER", "1", device=serial)
+        _adb("shell", "monkey", "-p", target, "-c", "android.intent.category.LAUNCHER", "1", device=target_id)
         time.sleep(1.0)
-        return {"ok": True, "device": serial, "package": target}
+        return {"ok": True, "device": target_id, "package": target}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">Allows Orvima AI agents (with your approval and Sentinel gate) to read UI elements and tap/type/scroll without Developer Mode or ADB.</string>
+</resources>

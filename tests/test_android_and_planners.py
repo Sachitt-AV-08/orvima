@@ -157,3 +157,72 @@ def test_android_api_routes(monkeypatch) -> None:
     assert r_run.status_code == 200
     assert r_run.json()["api_key_len"] == len("AIzaHeaderSecret")
     assert r_run.json()["provider"] == "gemini"
+
+
+def test_no_dev_mode_daemon_websocket_rpc(monkeypatch) -> None:
+    import threading
+
+    monkeypatch.setenv("ORVIMA_API_TOKEN", "")
+    client = TestClient(create_app())
+
+    def _phone_loop(ws) -> None:
+        welcome = ws.receive_json()
+        assert welcome["daemon"] == "orvima-aod"
+        ws.send_json({"type": "register", "model": "Galaxy S24", "android_version": "15", "sdk": 35})
+        ack = ws.receive_json()
+        assert ack["type"] == "ack"
+        while True:
+            try:
+                req = ws.receive_json()
+            except Exception:
+                break
+            act = req.get("action")
+            if act == "snapshot":
+                ws.send_json({
+                    "id": req["id"],
+                    "result": {
+                        "ok": True,
+                        "window": "com.android.settings",
+                        "elements": [
+                            {
+                                "ref": "a1",
+                                "role": "Button",
+                                "label": "Battery",
+                                "flags": "CFE-",
+                                "bounds": [0, 100, 500, 200],
+                                "center": [250, 150],
+                            }
+                        ],
+                    },
+                })
+            elif act == "tap_xy":
+                ws.send_json({
+                    "id": req["id"],
+                    "result": {"ok": True, "x": req["params"]["x"], "y": req["params"]["y"]},
+                })
+
+    with client.websocket_connect("/ws/android/galaxy-s24") as ws:
+        t = threading.Thread(target=_phone_loop, args=(ws,), daemon=True)
+        t.start()
+        import time
+
+        for _ in range(20):
+            if client.get("/api/android/daemon/status").json()["count"] == 1:
+                break
+            time.sleep(0.05)
+
+        devs = android.android_devices()
+        assert devs["daemons_online"] == 1
+        assert devs["devices"][0]["transport"] == "accessibility_daemon"
+        assert devs["devices"][0]["developer_mode_required"] is False
+
+        snap = android.android_snapshot()
+        assert snap["ok"] is True
+        assert snap["transport"] == "accessibility_daemon"
+        assert snap["elements"][0]["label"] == "Battery"
+
+        tap = android.android_tap("a1", settle_s=0.0)
+        assert tap["ok"] is True
+        assert tap["x"] == 250 and tap["y"] == 150
+        ws.close()
+        t.join(timeout=2.0)
