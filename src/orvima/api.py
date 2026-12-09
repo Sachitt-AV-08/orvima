@@ -297,6 +297,15 @@ class SentinelEvalRequest(BaseModel):
     user_requested: bool = False
 
 
+class MediaGenerateRequest(BaseModel):
+    kind: str = Field(pattern="^(image|video|3d|cad|forma|voice)$")
+    prompt: str = Field(min_length=1)
+    forma_code: str = ""
+    worker_url: str = ""
+    caller_capabilities: dict | None = None
+    prefer: str = "auto"
+
+
 class SaveRecipeRequest(BaseModel):
     recipe: dict
 
@@ -844,12 +853,14 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
     @app.get("/api/brain")
     def brain_status() -> dict:
+        from .media import media_capabilities  # noqa: PLC0415
         from .planner import _bhaasm_available, _ollama_available  # noqa: PLC0415
 
         llm_ok = bool(os.environ.get("ORVIMA_LLM_BASE") and os.environ.get("ORVIMA_LLM_KEY"))
         ollama_url, ollama_model = _ollama_available()
         bhaasm_url, bhaasm_model = _bhaasm_available()
         bhaasm_ckpt = os.environ.get("ORVIMA_BHAASM_CHECKPOINT", "")
+        caps = media_capabilities()
         return {
             "ok": True,
             "mode": _default_session_mode(),
@@ -862,7 +873,28 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 "model": bhaasm_model or None,
                 "checkpoint": bool(bhaasm_ckpt),
             },
+            "capabilities": caps.get("host"),
+            "media_worker": caps.get("worker_url"),
         }
+
+    @app.get("/api/media/capabilities")
+    def get_media_capabilities(worker_url: str = "") -> dict:
+        from .media import media_capabilities  # noqa: PLC0415
+
+        return media_capabilities(worker_url=worker_url)
+
+    @app.post("/api/media/generate", dependencies=[Depends(_require_token)])
+    def generate_media_endpoint(body: MediaGenerateRequest) -> dict:
+        from .media import media_generate  # noqa: PLC0415
+
+        return media_generate(
+            body.kind,
+            body.prompt,
+            forma_code=body.forma_code,
+            worker_url=body.worker_url,
+            caller_capabilities=body.caller_capabilities,
+            prefer=body.prefer,
+        )
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

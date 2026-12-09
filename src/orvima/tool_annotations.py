@@ -173,6 +173,22 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "youtube_search": ToolBehaviour(True, False, True, True, "searches YouTube; read-only"),
     "music_search": ToolBehaviour(True, False, True, True, "searches for music; read-only"),
     "music_play": ToolBehaviour(False, True, False, True, "plays audio; opens system media player"),
+    "media_capabilities": ToolBehaviour(
+        True, False, True, False,
+        "inspects host/worker GPU and media capabilities; read-only",
+    ),
+    "media_generate_image": ToolBehaviour(
+        False, False, False, True,
+        "generates image on capable local GPU or worker; writes artifact",
+    ),
+    "media_generate_video": ToolBehaviour(
+        False, False, False, True,
+        "generates video on capable GPU or turntable host; writes artifact",
+    ),
+    "media_generate_3d": ToolBehaviour(
+        False, False, False, True,
+        "generates verified 3D CAD mesh via Forma; writes artifact",
+    ),
     # Vision tools (OCR + image + video recognition, all local, no network)
     "vision_ocr": ToolBehaviour(True, False, True, False, "reads text from an image on disk; writes no state"),
     "vision_ocr_region": ToolBehaviour(True, False, True, False, "OCR of one image region; read-only"),
