@@ -28,6 +28,7 @@ from . import (
     mail,
     media,
     prompts,
+    remote_desktop,
     router,
     tool_annotations,
     tools,
@@ -57,6 +58,7 @@ ALL_PACKS = frozenset(
         "compute",
         "vision",
         "android",
+        "remote",
     }
 )
 
@@ -344,6 +346,7 @@ def run(
         ("call_router", call_router.CALL_ROUTER_TOOLS, True),
         ("vision", vision.VISION_TOOLS_SIMPLE, True),
         ("android", android.ANDROID_TOOLS, True),
+        ("remote", remote_desktop.REMOTE_TOOLS, True),
     ]
     for mod_name, mod_tools, available in _module_groups:
         if mod_name not in selected:

@@ -19,8 +19,10 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -36,12 +38,20 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
     private val client = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val wsClient = OkHttpClient.Builder()
+        .pingInterval(20, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
     private val handler = Handler(Looper.getMainLooper())
     private var webSocket: WebSocket? = null
     private val running = AtomicBoolean(false)
+    private val brainStopRequested = AtomicBoolean(false)
+    private val lastRefs = HashMap<String, Pair<Int, Int>>()
 
     companion object {
         @Volatile
@@ -49,18 +59,21 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
         @Volatile
         var connectionState: String = "disconnected"
+
+        @Volatile
+        var lastBrainStatus: String = "idle"
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        startForegroundNotification()
+        startForegroundNotification("Ready for agent & remote AnyDesk control (no Developer Mode)")
         running.set(true)
         connectSocket()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Live snapshots are pulled on demand via RPC to avoid spamming battery/network
+        // Snapshots pulled on demand for zero-idle battery overhead
     }
 
     override fun onInterrupt() {
@@ -69,6 +82,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         running.set(false)
+        brainStopRequested.set(true)
         webSocket?.close(1000, "service stopped")
         instance = null
         connectionState = "stopped"
@@ -80,26 +94,220 @@ class OrvimaAccessibilityService : AccessibilityService() {
         connectSocket()
     }
 
-    private fun startForegroundNotification() {
+    fun stopOnDeviceBrain() {
+        brainStopRequested.set(true)
+        lastBrainStatus = "stopped by user"
+        updateNotification("Brain paused by user")
+    }
+
+    fun runGoalOnDevice(goal: String, brainUrl: String, brainKey: String, brainModel: String, maxSteps: Int = 8) {
+        brainStopRequested.set(false)
+        Thread {
+            try {
+                lastBrainStatus = "starting: $goal"
+                updateNotification("Brain running: ${goal.take(40)}")
+                val history = JSONArray()
+                for (step in 1..maxSteps) {
+                    if (brainStopRequested.get()) {
+                        lastBrainStatus = "stopped at step $step"
+                        return@Thread
+                    }
+                    val snap = captureSnapshot(false)
+                    if (!snap.optBoolean("ok", false)) {
+                        lastBrainStatus = "error: ${snap.optString("error")}"
+                        return@Thread
+                    }
+                    val elements = snap.optJSONArray("elements") ?: JSONArray()
+                    val compact = StringBuilder()
+                    for (i in 0 until minOf(elements.length(), 35)) {
+                        val el = elements.getJSONObject(i)
+                        val c = el.getJSONArray("center")
+                        val ref = el.getString("ref")
+                        lastRefs[ref] = Pair(c.getInt(0), c.getInt(1))
+                        compact.append("$ref [${el.optString("flags")}] ${el.optString("role")} '${el.optString("label")}' @(${c.getInt(0)},${c.getInt(1)})\n")
+                    }
+
+                    val prompt = buildString {
+                        append("Goal: $goal\n")
+                        append("Window: ${snap.optString("window")}\n")
+                        append("Screen Elements:\n$compact\n")
+                        if (history.length() > 0) append("Recent steps: $history\n")
+                        append("Return ONLY JSON: {\"tool\":\"tap|type|key|open_app|swipe\",\"args\":{...}} or {\"done\":true,\"summary\":\"...\"}.")
+                    }
+                    val b64Shot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && brainKey.isNotBlank()) {
+                        captureScreenshot().optString("screenshot_b64", "")
+                    } else ""
+
+                    val decision = callBrainLlm(brainUrl, brainKey, brainModel, prompt, b64Shot)
+                    if (decision.optBoolean("done", false)) {
+                        val summary = decision.optString("summary", "done")
+                        lastBrainStatus = "done ($step steps): $summary"
+                        updateNotification("Done: ${summary.take(50)}")
+                        return@Thread
+                    }
+
+                    val tool = decision.optString("tool", "")
+                    val args = decision.optJSONObject("args") ?: JSONObject()
+                    if (isRiskyAction(tool, args, compact.toString())) {
+                        lastBrainStatus = "HELD by on-device guard before $tool $args"
+                        updateNotification("Safety hold on $tool — review required")
+                        return@Thread
+                    }
+
+                    val execRes = executeOnDeviceTool(tool, args)
+                    history.put(JSONObject().put("step", step).put("tool", tool).put("ok", execRes.optBoolean("ok", false)))
+                    lastBrainStatus = "step $step/$maxSteps: $tool -> ok=${execRes.optBoolean("ok", false)}"
+                    updateNotification("Step $step: $tool")
+                    Thread.sleep(900)
+                }
+                lastBrainStatus = "finished max steps ($maxSteps)"
+                updateNotification("Finished $maxSteps steps")
+            } catch (e: Exception) {
+                lastBrainStatus = "brain error: ${e.message}"
+                updateNotification("Error: ${(e.message ?: "").take(45)}")
+            }
+        }.start()
+    }
+
+    private fun isRiskyAction(tool: String, args: JSONObject, screenText: String): Boolean {
+        val blob = "${tool.lowercase()} ${args.toString().lowercase()}"
+        val riskyWords = listOf("pay", "transfer", "send money", "delete account", "uninstall", "erase", "factory reset", "place order")
+        if (riskyWords.any { blob.contains(it) }) return true
+        val targetRef = args.optString("target", "")
+        if (targetRef.isNotBlank()) {
+            val line = screenText.lines().firstOrNull { it.startsWith("$targetRef ") }?.lowercase() ?: ""
+            if (riskyWords.any { line.contains(it) }) return true
+        }
+        return false
+    }
+
+    private fun executeOnDeviceTool(tool: String, args: JSONObject): JSONObject {
+        return when (tool) {
+            "tap", "android_tap" -> {
+                val target = args.optString("target", "")
+                val coords = lastRefs[target]
+                if (coords != null) {
+                    performTap(coords.first.toFloat(), coords.second.toFloat())
+                } else if (args.has("x") && args.has("y")) {
+                    performTap(args.getDouble("x").toFloat(), args.getDouble("y").toFloat())
+                } else {
+                    JSONObject().put("ok", false).put("error", "unknown target $target")
+                }
+            }
+            "tap_xy", "android_tap_xy" -> performTap(args.getDouble("x").toFloat(), args.getDouble("y").toFloat())
+            "type", "android_type" -> performType(args.optString("text", ""), args.optBoolean("submit", false))
+            "key", "android_key" -> performKey(args.optString("key", "back"))
+            "open_app", "android_open_app" -> openApp(args.optString("package_or_name", args.optString("app", "")))
+            "swipe", "android_swipe" -> performSwipe(
+                args.optDouble("x1", 540.0).toFloat(),
+                args.optDouble("y1", 1600.0).toFloat(),
+                args.optDouble("x2", 540.0).toFloat(),
+                args.optDouble("y2", 600.0).toFloat(),
+                args.optLong("duration_ms", 300L),
+            )
+            else -> JSONObject().put("ok", false).put("error", "unsupported tool $tool")
+        }
+    }
+
+    private fun callBrainLlm(brainUrl: String, apiKey: String, model: String, prompt: String, screenshotB64: String): JSONObject {
+        val sys = "You are Orvima's on-device Android Brain. Pick one JSON action from tools: tap(target='a1'), type(text, submit), key(key='back'|'home'), open_app(package_or_name), swipe(x1,y1,x2,y2), or return {\"done\":true,\"summary\":\"...\"}."
+        val jsonType = "application/json; charset=utf-8".toMediaType()
+        val key = apiKey.trim()
+
+        val rawReply = when {
+            key.startsWith("AIza") -> {
+                val m = model.ifBlank { "gemini-2.5-flash" }
+                val parts = JSONArray().put(JSONObject().put("text", "$sys\n\n$prompt"))
+                if (screenshotB64.isNotEmpty()) {
+                    parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", screenshotB64)))
+                }
+                val body = JSONObject()
+                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+                    .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json"))
+                val req = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
+                    .post(body.toString().toRequestBody(jsonType))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val root = JSONObject(resp.body?.string() ?: "{}")
+                    root.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+                }
+            }
+            key.startsWith("sk-ant-") -> {
+                val m = model.ifBlank { "claude-sonnet-4-20250514" }
+                val contentArr = JSONArray()
+                if (screenshotB64.isNotEmpty()) {
+                    contentArr.put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/png").put("data", screenshotB64)))
+                }
+                contentArr.put(JSONObject().put("type", "text").put("text", prompt))
+                val body = JSONObject()
+                    .put("model", m)
+                    .put("max_tokens", 512)
+                    .put("system", sys)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+                val req = Request.Builder()
+                    .url("https://api.anthropic.com/v1/messages")
+                    .addHeader("x-api-key", key)
+                    .addHeader("anthropic-version", "2023-06-01")
+                    .post(body.toString().toRequestBody(jsonType))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val root = JSONObject(resp.body?.string() ?: "{}")
+                    root.getJSONArray("content").getJSONObject(0).getString("text")
+                }
+            }
+            else -> {
+                val base = brainUrl.trim().trimEnd('/').ifEmpty { "http://192.168.31.32:8765/v1" }
+                val m = model.ifBlank { if (key.isBlank()) "bhaasm-v2" else "gpt-4o-mini" }
+                val msgs = JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", sys))
+                    .put(JSONObject().put("role", "user").put("content", prompt))
+                val body = JSONObject().put("model", m).put("temperature", 0).put("messages", msgs)
+                val reqBuilder = Request.Builder().url("$base/chat/completions").post(body.toString().toRequestBody(jsonType))
+                if (key.isNotEmpty()) reqBuilder.addHeader("Authorization", "Bearer $key")
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    val root = JSONObject(resp.body?.string() ?: "{}")
+                    root.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+                }
+            }
+        }
+
+        val clean = rawReply.trim().let {
+            val s = it.indexOf('{')
+            val e = it.lastIndexOf('}')
+            if (s >= 0 && e > s) it.substring(s, e + 1) else it
+        }
+        return JSONObject(clean)
+    }
+
+    private fun startForegroundNotification(text: String) {
         val channelId = "orvima_daemon"
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(channelId, "Orvima AOD Daemon", NotificationManager.IMPORTANCE_LOW)
             mgr.createNotificationChannel(ch)
         }
+        startForeground(4810, buildNotification(text))
+    }
+
+    private fun updateNotification(text: String) {
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        mgr.notify(4810, buildNotification(text))
+    }
+
+    private fun buildNotification(text: String): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, channelId)
+            Notification.Builder(this, "orvima_daemon")
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
-        val notif = builder
-            .setContentTitle("Orvima Phone Daemon Active")
-            .setContentText("Ready for agent control (no Developer Mode required)")
+        return builder
+            .setContentTitle("Orvima Phone Daemon")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .build()
-        startForeground(4810, notif)
     }
 
     private fun connectSocket() {
@@ -119,7 +327,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
         connectionState = "connecting..."
         val req = Request.Builder().url(url).build()
-        webSocket = client.newWebSocket(req, object : WebSocketListener() {
+        webSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 connectionState = "connected ($url)"
                 val dm: DisplayMetrics = resources.displayMetrics

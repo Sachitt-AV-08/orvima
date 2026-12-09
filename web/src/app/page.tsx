@@ -314,7 +314,7 @@ export default function Home() {
           <div className="mx-auto max-w-6xl px-5 pb-12">
             <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-4">
               {[
-                ["886", "automated tests passing"],
+                ["890", "automated tests passing"],
                 ["11 / 11", "agent-loop bench pass"],
                 ["5 / 5", "irreversible actions held"],
                 ["0 bytes", "leave 127.0.0.1"],

@@ -436,7 +436,7 @@ class LLMPlanner(Planner):
             result = row.get("result") or {}
             if (
                 result.get("ok")
-                and row.get("tool") in {"snapshot", "browse_snapshot", "android_snapshot"}
+                and row.get("tool") in {"snapshot", "browse_snapshot", "android_snapshot", "desktop_snapshot"}
                 and result.get("items") is not None
             ):
                 # Redacted before rendering, like every other page content that

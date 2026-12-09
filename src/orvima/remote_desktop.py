@@ -1,0 +1,670 @@
+"""Orvima Remote Desktop ("AnyDesk with its own brain"): live stream + input + AI control.
+
+Provides:
+1. Local desktop screen capture (JPEG/PNG via PIL.ImageGrab) and OS input injection
+   (mouse click/move/scroll, Unicode typing, and key/hotkey combos via Win32 SendInput
+   or xdotool fallback on Linux).
+2. `RemotePeerHub` (`REMOTE_HUB`): AnyDesk-style WebSocket relay where remote PCs or
+   Raspberry Pis (`orvima node`) connect outbound to `/ws/remote/{peer_id}` behind an
+   access PIN or per-user API key.
+3. `run_remote_brain_goal`: lets Orvima's Brain (Bhaasm, Gemini, Claude, or OpenAI) view
+   the live remote desktop screen + OCR text and drive mouse/keyboard behind SentinelGate.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import ctypes
+import io
+import os
+import platform
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+# Win32 SendInput structures (clean, dependency-free on Windows)
+_VK_MAP = {
+    "enter": 0x0D,
+    "return": 0x0D,
+    "tab": 0x09,
+    "escape": 0x1B,
+    "esc": 0x1B,
+    "backspace": 0x08,
+    "delete": 0x2E,
+    "space": 0x20,
+    "up": 0x26,
+    "down": 0x28,
+    "left": 0x25,
+    "right": 0x27,
+    "home": 0x24,
+    "end": 0x23,
+    "pgup": 0x21,
+    "pgdn": 0x22,
+    "ctrl": 0x11,
+    "control": 0x11,
+    "alt": 0x12,
+    "shift": 0x10,
+    "win": 0x5B,
+    "super": 0x5B,
+    "cmd": 0x5B,
+    **{f"f{i}": 0x6F + i for i in range(1, 13)},
+    **{chr(c): c for c in range(ord("A"), ord("Z") + 1)},
+    **{str(d): ord(str(d)) for d in range(10)},
+}
+
+_DESKTOP_BRAIN_PROMPT = (
+    "You are Orvima's autonomous desktop brain controlling a live computer screen (AnyDesk-style). "
+    "You see the current screen size, OCR/UI text, and optionally a screenshot image. "
+    "Return ONLY one JSON object: either "
+    '{"tool": "<name>", "args": {...}} or {"done": true, "summary": "..."}. '
+    "Tools operate on pixel coordinates in the current screen resolution shown. "
+    "Verify after each click/type with desktop_snapshot before finishing."
+)
+
+
+def desktop_screen_size() -> tuple[int, int]:
+    """Return physical primary desktop resolution (width, height)."""
+    if os.name == "nt":
+        try:
+            u32 = ctypes.windll.user32
+            try:
+                u32.SetProcessDPIAware()
+            except Exception:
+                pass
+            w = int(u32.GetSystemMetrics(0))
+            h = int(u32.GetSystemMetrics(1))
+            if w > 0 and h > 0:
+                return w, h
+        except Exception:
+            pass
+    try:
+        from PIL import ImageGrab
+
+        img = ImageGrab.grab()
+        return img.size
+    except Exception:
+        return (1920, 1080)
+
+
+def capture_desktop_frame(
+    *,
+    quality: int = 72,
+    max_width: int = 1280,
+    fmt: str = "jpeg",
+) -> dict[str, Any]:
+    """Capture desktop screen and return bytes + base64 + scaled/physical dimensions."""
+    try:
+        from PIL import ImageGrab
+
+        img = ImageGrab.grab(all_screens=False)
+        phys_w, phys_h = img.size
+        send_img = img
+        if max_width > 0 and phys_w > max_width:
+            ratio = max_width / float(phys_w)
+            new_h = max(1, int(round(phys_h * ratio)))
+            send_img = img.resize((max_width, new_h))
+        if fmt.lower() == "jpeg" and send_img.mode != "RGB":
+            send_img = send_img.convert("RGB")
+        buf = io.BytesIO()
+        if fmt.lower() == "png":
+            send_img.save(buf, format="PNG")
+            mime = "image/png"
+        else:
+            send_img.save(buf, format="JPEG", quality=max(20, min(95, quality)))
+            mime = "image/jpeg"
+        raw = buf.getvalue()
+        return {
+            "ok": True,
+            "mime": mime,
+            "width": phys_w,
+            "height": phys_h,
+            "stream_width": send_img.size[0],
+            "stream_height": send_img.size[1],
+            "bytes": raw,
+            "b64": base64.b64encode(raw).decode("ascii"),
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"desktop capture failed: {exc}"}
+
+
+def _win32_move_cursor(x: int, y: int) -> None:
+    ctypes.windll.user32.SetCursorPos(int(x), int(y))
+
+
+def _win32_click(x: int, y: int, *, button: str = "left", double: bool = False) -> None:
+    u32 = ctypes.windll.user32
+    _win32_move_cursor(x, y)
+    if button == "right":
+        down, up = 0x0008, 0x0010
+    elif button == "middle":
+        down, up = 0x0020, 0x0040
+    else:
+        down, up = 0x0002, 0x0004
+    repeats = 2 if double else 1
+    for _ in range(repeats):
+        u32.mouse_event(down, 0, 0, 0, 0)
+        u32.mouse_event(up, 0, 0, 0, 0)
+        if repeats > 1:
+            time.sleep(0.05)
+
+
+def _win32_scroll(delta: int, x: int | None = None, y: int | None = None) -> None:
+    u32 = ctypes.windll.user32
+    if x is not None and y is not None:
+        _win32_move_cursor(x, y)
+    # WHEEL_DELTA = 120 per detent; positive = up, negative = down
+    u32.mouse_event(0x0800, 0, 0, int(delta) * 120, 0)
+
+
+def _win32_type_text(text: str) -> None:
+    # Use SendInput KEYEVENTF_UNICODE for reliable arbitrary characters
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", ctypes.c_ushort),
+            ("wScan", ctypes.c_ushort),
+            ("dwFlags", ctypes.c_ulong),
+            ("time", ctypes.c_ulong),
+            ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+        ]
+
+    class _INPUT_UNION(ctypes.Union):
+        _fields_ = [("ki", _KEYBDINPUT)]
+
+    class _INPUT(ctypes.Structure):
+        _fields_ = [("type", ctypes.c_ulong), ("union", _INPUT_UNION)]
+
+    KEYEVENTF_KEYUP = 0x0002
+    KEYEVENTF_UNICODE = 0x0004
+    inputs = []
+    for ch in text:
+        code = ord(ch)
+        inputs.append(_INPUT(type=1, union=_INPUT_UNION(ki=_KEYBDINPUT(0, code, KEYEVENTF_UNICODE, 0, None))))
+        inputs.append(
+            _INPUT(type=1, union=_INPUT_UNION(ki=_KEYBDINPUT(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, None)))
+        )
+    if inputs:
+        arr = (_INPUT * len(inputs))(*inputs)
+        ctypes.windll.user32.SendInput(len(inputs), arr, ctypes.sizeof(_INPUT))
+
+
+def _win32_hotkey(keys: list[str]) -> None:
+    u32 = ctypes.windll.user32
+    vks = []
+    for k in keys:
+        norm = k.strip().lower()
+        vk = _VK_MAP.get(norm)
+        if vk is None and len(norm) == 1:
+            vk = ord(norm.upper())
+        if vk is None:
+            raise ValueError(f"Unsupported key {k!r}")
+        vks.append(vk)
+    for vk in vks:
+        u32.keybd_event(vk, 0, 0, 0)
+    for vk in reversed(vks):
+        u32.keybd_event(vk, 0, 2, 0)
+
+
+def execute_local_input(action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Execute one human or AI input event on the local desktop OS."""
+    p = params or {}
+    act = action.strip().lower()
+
+    if os.name == "nt":
+        try:
+            if act == "move":
+                x, y = int(p["x"]), int(p["y"])
+                _win32_move_cursor(x, y)
+                return {"ok": True, "action": "move", "x": x, "y": y}
+            if act in ("click", "dblclick", "rightclick"):
+                x, y = int(p["x"]), int(p["y"])
+                btn = "right" if act == "rightclick" else str(p.get("button", "left"))
+                dbl = (act == "dblclick") or bool(p.get("double", False))
+                _win32_click(x, y, button=btn, double=dbl)
+                return {"ok": True, "action": act, "x": x, "y": y, "button": btn, "double": dbl}
+            if act == "scroll":
+                delta = int(p.get("delta", -3))
+                x = int(p["x"]) if p.get("x") is not None else None
+                y = int(p["y"]) if p.get("y") is not None else None
+                _win32_scroll(delta, x=x, y=y)
+                return {"ok": True, "action": "scroll", "delta": delta}
+            if act == "type":
+                text = str(p.get("text", ""))
+                _win32_type_text(text)
+                if p.get("submit"):
+                    _win32_hotkey(["enter"])
+                return {"ok": True, "action": "type", "typed_len": len(text)}
+            if act in ("key", "hotkey"):
+                raw = p.get("keys") or p.get("key") or "enter"
+                keys = [str(k) for k in raw] if isinstance(raw, list) else str(raw).replace("+", " ").split()
+                _win32_hotkey(keys)
+                return {"ok": True, "action": "hotkey", "keys": keys}
+            return {"ok": False, "error": f"unknown desktop input action {action!r}"}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    # Linux / X11 fallback via xdotool
+    xdo = shutil.which("xdotool")
+    if not xdo:
+        return {"ok": False, "error": f"Desktop input on {platform.system()} requires xdotool."}
+    try:
+        if act == "move":
+            subprocess.run([xdo, "mousemove", str(int(p["x"])), str(int(p["y"]))], check=True)
+        elif act in ("click", "dblclick", "rightclick"):
+            btn = "3" if act == "rightclick" else "1"
+            cmd = [xdo, "mousemove", str(int(p["x"])), str(int(p["y"])), "click"]
+            if act == "dblclick" or p.get("double"):
+                cmd.extend(["--repeat", "2"])
+            cmd.append(btn)
+            subprocess.run(cmd, check=True)
+        elif act == "scroll":
+            delta = int(p.get("delta", -3))
+            btn = "4" if delta > 0 else "5"
+            subprocess.run([xdo, "click", "--repeat", str(abs(delta)), btn], check=True)
+        elif act == "type":
+            subprocess.run([xdo, "type", "--delay", "12", str(p.get("text", ""))], check=True)
+            if p.get("submit"):
+                subprocess.run([xdo, "key", "Return"], check=True)
+        elif act in ("key", "hotkey"):
+            raw = p.get("keys") or p.get("key") or "Return"
+            combo = "+".join(raw) if isinstance(raw, list) else str(raw)
+            subprocess.run([xdo, "key", combo], check=True)
+        else:
+            return {"ok": False, "error": f"unknown desktop input action {action!r}"}
+        return {"ok": True, "action": act}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@dataclass
+class RemotePeer:
+    peer_id: str
+    hostname: str = "remote-pc"
+    os_name: str = ""
+    arch: str = ""
+    width: int = 1920
+    height: int = 1080
+    connected_at: float = field(default_factory=time.time)
+    last_seen: float = field(default_factory=time.time)
+    ws: Any = None
+    loop: Any = None
+
+    def to_public(self) -> dict[str, Any]:
+        return {
+            "id": f"peer:{self.peer_id}",
+            "peer_id": self.peer_id,
+            "kind": "desktop",
+            "transport": "remote_relay",
+            "hostname": self.hostname,
+            "os": self.os_name,
+            "arch": self.arch,
+            "screen": f"{self.width}x{self.height}",
+            "connected_at": self.connected_at,
+            "last_seen": self.last_seen,
+        }
+
+
+class RemotePeerHub:
+    """AnyDesk-style WebSocket relay hub for remote Desktop PCs / Raspberry Pis."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._peers: dict[str, RemotePeer] = {}
+        self._pending: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
+
+    def register(self, peer_id: str, *, ws: Any, loop: Any, meta: dict[str, Any] | None = None) -> RemotePeer:
+        info = meta or {}
+        peer = RemotePeer(
+            peer_id=peer_id,
+            hostname=str(info.get("hostname") or peer_id),
+            os_name=str(info.get("os") or ""),
+            arch=str(info.get("arch") or ""),
+            width=int(info.get("width") or 1920),
+            height=int(info.get("height") or 1080),
+            ws=ws,
+            loop=loop,
+        )
+        with self._lock:
+            self._peers[peer_id] = peer
+        return peer
+
+    def update_meta(self, peer_id: str, meta: dict[str, Any]) -> None:
+        with self._lock:
+            peer = self._peers.get(peer_id)
+            if peer is None:
+                return
+            peer.last_seen = time.time()
+            for attr, key in (("hostname", "hostname"), ("os_name", "os"), ("arch", "arch")):
+                if meta.get(key):
+                    setattr(peer, attr, str(meta[key]))
+            if meta.get("width"):
+                peer.width = int(meta["width"])
+            if meta.get("height"):
+                peer.height = int(meta["height"])
+
+    def unregister(self, peer_id: str) -> None:
+        with self._lock:
+            self._peers.pop(peer_id, None)
+
+    def resolve_response(self, msg: dict[str, Any]) -> bool:
+        req_id = str(msg.get("id") or "")
+        if not req_id:
+            return False
+        with self._lock:
+            slot = self._pending.pop(req_id, None)
+        if slot is None:
+            return False
+        ev, box = slot
+        box.update(msg)
+        ev.set()
+        return True
+
+    def list_peers(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [p.to_public() for p in self._peers.values()]
+
+    def has_peer(self, peer_id: str) -> bool:
+        clean = peer_id.removeprefix("peer:")
+        with self._lock:
+            return clean in self._peers
+
+    def call(
+        self,
+        peer_id: str,
+        action: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float = 15.0,
+    ) -> dict[str, Any]:
+        clean = peer_id.removeprefix("peer:")
+        with self._lock:
+            peer = self._peers.get(clean)
+        if peer is None:
+            return {"ok": False, "error": f"Remote peer {peer_id!r} not connected"}
+        req_id = uuid.uuid4().hex[:12]
+        ev = threading.Event()
+        box: dict[str, Any] = {}
+        with self._lock:
+            self._pending[req_id] = (ev, box)
+        try:
+            fut = asyncio.run_coroutine_threadsafe(
+                peer.ws.send_json({"id": req_id, "action": action, "params": params or {}}),
+                peer.loop,
+            )
+            fut.result(timeout=3.0)
+        except Exception as exc:
+            with self._lock:
+                self._pending.pop(req_id, None)
+            return {"ok": False, "error": f"failed sending {action} to peer {clean}: {exc}"}
+        if not ev.wait(timeout=timeout):
+            with self._lock:
+                self._pending.pop(req_id, None)
+            return {"ok": False, "error": f"peer {clean} timed out on {action}"}
+        result = box.get("result")
+        if isinstance(result, dict):
+            return result
+        return box if "ok" in box else {"ok": False, "error": "malformed peer reply"}
+
+
+REMOTE_HUB = RemotePeerHub()
+
+
+def list_all_peers() -> list[dict[str, Any]]:
+    """Unified AnyDesk fleet: local desktop, remote desktop relays, and Android devices."""
+    from .android import android_devices
+
+    w, h = desktop_screen_size()
+    local_entry = {
+        "id": "local:desktop",
+        "peer_id": "local",
+        "kind": "desktop",
+        "transport": "local_host",
+        "hostname": socket.gethostname(),
+        "os": platform.system(),
+        "arch": platform.machine(),
+        "screen": f"{w}x{h}",
+    }
+    remote_desktops = REMOTE_HUB.list_peers()
+
+    phones: list[dict[str, Any]] = []
+    adev = android_devices()
+    for d in adev.get("devices") or []:
+        serial = str(d.get("serial") or "")
+        phones.append({
+            "id": serial,
+            "peer_id": serial,
+            "kind": "android",
+            "transport": d.get("transport", "adb"),
+            "hostname": d.get("model") or serial,
+            "os": f"Android {d.get('android_version', '')}".strip(),
+            "screen": d.get("screen", "1080x2400"),
+            "developer_mode_required": bool(d.get("developer_mode_required", True)),
+        })
+
+    return [local_entry, *remote_desktops, *phones]
+
+
+def peer_frame(peer_id: str = "local:desktop", *, quality: int = 72, max_width: int = 1280) -> dict[str, Any]:
+    """Grab one live frame from a local desktop, remote PC relay, or Android phone."""
+    from .android import android_screenshot
+
+    pid = (peer_id or "local:desktop").strip()
+    if pid in ("local", "local:desktop"):
+        return capture_desktop_frame(quality=quality, max_width=max_width, fmt="jpeg")
+    if pid.startswith("peer:") or REMOTE_HUB.has_peer(pid):
+        res = REMOTE_HUB.call(pid, "frame", {"quality": quality, "max_width": max_width})
+        if res.get("ok") and res.get("b64"):
+            res["bytes"] = base64.b64decode(res["b64"])
+        return res
+    # Otherwise Android daemon / ADB
+    sc = android_screenshot(device=pid, return_b64=False)
+    if sc.get("ok"):
+        return {
+            "ok": True,
+            "mime": "image/png",
+            "bytes": sc["png_bytes"],
+            "b64": base64.b64encode(sc["png_bytes"]).decode("ascii"),
+        }
+    return sc
+
+
+def peer_input(peer_id: str, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Dispatch a human or AI UI input event to local desktop, remote relay, or Android phone."""
+    from .android import android_key, android_scroll, android_swipe, android_tap_xy, android_type
+
+    pid = (peer_id or "local:desktop").strip()
+    p = params or {}
+    if pid in ("local", "local:desktop"):
+        return execute_local_input(action, p)
+    if pid.startswith("peer:") or REMOTE_HUB.has_peer(pid):
+        return REMOTE_HUB.call(pid, "input", {"action": action, "params": p})
+
+    # Android peer dispatch
+    act = action.strip().lower()
+    if act in ("click", "dblclick", "rightclick"):
+        return android_tap_xy(int(p["x"]), int(p["y"]), device=pid)
+    if act == "type":
+        return android_type(str(p.get("text", "")), submit=bool(p.get("submit", False)), device=pid)
+    if act in ("key", "hotkey"):
+        raw = p.get("keys") or p.get("key") or "back"
+        k = str(raw[0] if isinstance(raw, list) else raw)
+        return android_key(k, device=pid)
+    if act == "scroll":
+        delta = int(p.get("delta", -3))
+        return android_scroll("up" if delta > 0 else "down", device=pid)
+    if act == "swipe":
+        return android_swipe(int(p["x1"]), int(p["y1"]), int(p["x2"]), int(p["y2"]), device=pid)
+    return {"ok": False, "error": f"unsupported input action {action!r} for Android peer {pid!r}"}
+
+
+def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
+    """Capture desktop screenshot + OCR text (using vision module if available)."""
+    frame = peer_frame(peer_id, max_width=1280)
+    if not frame.get("ok"):
+        return frame
+    ocr_text = ""
+    try:
+        from PIL import Image
+
+        from . import vision
+
+        img = Image.open(io.BytesIO(frame["bytes"]))
+        if hasattr(vision, "_ocr_image"):
+            ocr_text = str(vision._ocr_image(img))[:1200]
+    except Exception:
+        pass
+    w = int(frame.get("width") or 1920)
+    h = int(frame.get("height") or 1080)
+    return {
+        "ok": True,
+        "device": peer_id,
+        "window": f"{w}x{h}",
+        "items": [f"screen {w}x{h}"],
+        "screen_text": ocr_text or f"Desktop frame {w}x{h} ready.",
+        "screenshot_b64": frame.get("b64", ""),
+    }
+
+
+def desktop_click(x: int, y: int, button: str = "left", double: bool = False, peer_id: str = "local:desktop") -> dict:
+    """Click pixel coordinates (x, y) on the connected desktop peer."""
+    action = "dblclick" if double else ("rightclick" if button == "right" else "click")
+    return peer_input(peer_id, action, {"x": x, "y": y, "button": button, "double": double})
+
+
+def desktop_type(text: str, submit: bool = False, peer_id: str = "local:desktop") -> dict:
+    """Type text on the connected desktop peer."""
+    return peer_input(peer_id, "type", {"text": text, "submit": submit})
+
+
+def desktop_hotkey(keys: list[str] | str, peer_id: str = "local:desktop") -> dict:
+    """Press a key or hotkey combination on the connected desktop peer."""
+    return peer_input(peer_id, "hotkey", {"keys": keys})
+
+
+def desktop_scroll(delta: int = -3, x: int | None = None, y: int | None = None, peer_id: str = "local:desktop") -> dict:
+    """Scroll on the connected desktop peer."""
+    return peer_input(peer_id, "scroll", {"delta": delta, "x": x, "y": y})
+
+
+REMOTE_TOOLS = (
+    desktop_snapshot,
+    desktop_click,
+    desktop_type,
+    desktop_hotkey,
+    desktop_scroll,
+)
+REMOTE_TOOL_NAMES = frozenset(fn.__name__ for fn in REMOTE_TOOLS)
+
+
+def run_remote_brain_goal(
+    peer_id: str,
+    goal: str,
+    *,
+    api_key: str = "",
+    provider: str = "auto",
+    model: str = "",
+    base_url: str = "",
+    max_steps: int = 10,
+    gate: Any = None,
+    planner: Any = None,
+) -> dict[str, Any]:
+    """Let Orvima's own Brain drive either an Android peer OR a Desktop PC behind SentinelGate."""
+    pid = (peer_id or "local:desktop").strip()
+    is_desktop = pid in ("local", "local:desktop") or pid.startswith("peer:") or REMOTE_HUB.has_peer(pid)
+    if not is_desktop:
+        from .android import run_android_goal
+
+        return run_android_goal(
+            goal,
+            device=pid,
+            api_key=api_key,
+            provider=provider,
+            model=model,
+            base_url=base_url,
+            include_vision=True,
+            max_steps=max_steps,
+            gate=gate,
+            planner=planner,
+        )
+
+    from .planner import make_planner
+
+    active_planner = planner or make_planner(
+        "real",
+        api_key=api_key,
+        provider=provider,
+        model=model,
+        base_url=base_url,
+        allowed_tools=REMOTE_TOOL_NAMES,
+        system_prompt=_DESKTOP_BRAIN_PROMPT,
+    )
+
+    history: list[dict[str, Any]] = []
+    steps_log: list[dict[str, Any]] = []
+    snap = desktop_snapshot(pid)
+    history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
+    if not snap.get("ok") and not planner:
+        return {"ok": False, "error": snap.get("error", "desktop snapshot failed"), "steps": steps_log}
+
+    fn_map = {fn.__name__: fn for fn in REMOTE_TOOLS}
+    for step in range(1, max_steps + 1):
+        img_b64 = snap.get("screenshot_b64") or None
+        try:
+            decision = active_planner.decide(goal, history, image_b64=img_b64)
+        except TypeError:
+            decision = active_planner.decide(goal, history)
+
+        if decision.get("done"):
+            return {
+                "ok": True,
+                "peer_id": pid,
+                "steps": step - 1,
+                "summary": decision.get("summary", "done"),
+                "history": steps_log,
+            }
+
+        tool_name = str(decision.get("tool", ""))
+        args = dict(decision.get("args") or {})
+        if gate is not None:
+            verdict = gate.check(tool_name, args, plan=goal, user_requested=True)
+            if not getattr(verdict, "allowed", True):
+                return {
+                    "ok": False,
+                    "blocked_by_sentinel": True,
+                    "peer_id": pid,
+                    "tool": tool_name,
+                    "args": args,
+                    "risk": str(getattr(verdict, "risk", "high")),
+                    "reason": str(getattr(verdict, "reason", "blocked by SentinelGate")),
+                    "steps": step - 1,
+                    "history": steps_log,
+                }
+
+        fn = fn_map.get(tool_name)
+        if fn is None:
+            return {
+                "ok": False,
+                "error": f"unknown desktop tool {tool_name!r}",
+                "steps": step - 1,
+                "history": steps_log,
+            }
+        args.setdefault("peer_id", pid)
+        res = fn(**args)
+        entry = {"step": step, "tool": tool_name, "args": args, "result": res}
+        steps_log.append(entry)
+        history.append({"kind": "tool", "tool": tool_name, "args": args, "result": res})
+        snap = desktop_snapshot(pid)
+        history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
+
+    return {
+        "ok": False,
+        "peer_id": pid,
+        "steps": max_steps,
+        "error": f"Did not complete within {max_steps} steps.",
+        "history": steps_log,
+    }

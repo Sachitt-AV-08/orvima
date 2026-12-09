@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
@@ -349,6 +350,21 @@ class AndroidRunRequest(BaseModel):
     base_url: str = ""
     include_vision: bool = False
     max_steps: int = Field(default=12, ge=1, le=30)
+
+
+class RemoteInputRequest(BaseModel):
+    action: str = Field(min_length=1)
+    params: dict = Field(default_factory=dict)
+
+
+class RemoteBrainRequest(BaseModel):
+    peer_id: str = "local:desktop"
+    goal: str = Field(min_length=1)
+    api_key: str = ""
+    provider: str = "auto"
+    model: str = ""
+    base_url: str = ""
+    max_steps: int = Field(default=10, ge=1, le=30)
 
 
 class SaveRecipeRequest(BaseModel):
@@ -1251,6 +1267,117 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             pass
         finally:
             HUB.unregister(device_id)
+
+    # ---------------------------------------- Remote Desk (AnyDesk + Brain) --
+    @app.get("/api/remote/peers")
+    def get_remote_peers() -> dict:
+        from .remote_desktop import list_all_peers  # noqa: PLC0415
+
+        peers = list_all_peers()
+        return {"ok": True, "count": len(peers), "peers": peers}
+
+    @app.get("/api/remote/frame/{peer_id:path}")
+    def get_remote_frame(peer_id: str, quality: int = 70, max_width: int = 1280) -> Response:
+        from .remote_desktop import peer_frame  # noqa: PLC0415
+
+        frame = peer_frame(peer_id, quality=quality, max_width=max_width)
+        if not frame.get("ok"):
+            raise HTTPException(status_code=503, detail=str(frame.get("error", "frame capture failed")))
+        return Response(
+            content=frame["bytes"],
+            media_type=str(frame.get("mime") or "image/jpeg"),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/remote/stream/{peer_id:path}")
+    def get_remote_stream(
+        peer_id: str,
+        fps: float = 2.0,
+        quality: int = 65,
+        max_width: int = 1080,
+    ) -> StreamingResponse:
+        from .remote_desktop import peer_frame  # noqa: PLC0415
+
+        delay = max(0.15, min(2.0, 1.0 / max(0.5, fps)))
+
+        def _gen():
+            for _ in range(120):
+                frame = peer_frame(peer_id, quality=quality, max_width=max_width)
+                if not frame.get("ok"):
+                    break
+                mime = str(frame.get("mime") or "image/jpeg")
+                raw = frame["bytes"]
+                yield (
+                    b"--frame\r\n"
+                    + f"Content-Type: {mime}\r\nContent-Length: {len(raw)}\r\n\r\n".encode("ascii")
+                    + raw
+                    + b"\r\n"
+                )
+                time.sleep(delay)
+
+        return StreamingResponse(_gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+    @app.post("/api/remote/input/{peer_id:path}", dependencies=[Depends(_require_token)])
+    def post_remote_input(peer_id: str, body: RemoteInputRequest) -> dict:
+        from .remote_desktop import peer_input  # noqa: PLC0415
+
+        return peer_input(peer_id, body.action, body.params)
+
+    @app.post("/api/remote/brain", dependencies=[Depends(_require_token)])
+    def post_remote_brain(request: Request, body: RemoteBrainRequest) -> dict:
+        from .remote_desktop import run_remote_brain_goal  # noqa: PLC0415
+
+        provider_key = body.api_key or request.headers.get("X-Provider-Key", "").strip()
+        try:
+            return run_remote_brain_goal(
+                body.peer_id,
+                body.goal,
+                api_key=provider_key,
+                provider=body.provider,
+                model=body.model,
+                base_url=body.base_url,
+                max_steps=body.max_steps,
+                gate=get_gate(),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.websocket("/ws/remote/{peer_id}")
+    async def remote_peer_ws(websocket: WebSocket, peer_id: str) -> None:
+        import asyncio  # noqa: PLC0415
+
+        from .remote_desktop import REMOTE_HUB  # noqa: PLC0415
+        from .users import verify_and_meter_api_key  # noqa: PLC0415
+
+        if configured_token():
+            tok = websocket.query_params.get("token") or websocket.headers.get(TOKEN_HEADER, "")
+            api_key = websocket.query_params.get("api_key") or websocket.headers.get("X-API-Key", "")
+            ok_tok = token_ok(tok)
+            ok_user = bool(api_key and verify_and_meter_api_key(api_key, increment=False))
+            if not (ok_tok or ok_user):
+                await websocket.close(code=4401)
+                return
+
+        await websocket.accept()
+        loop = asyncio.get_running_loop()
+        REMOTE_HUB.register(peer_id, ws=websocket, loop=loop)
+        try:
+            await websocket.send_json({"type": "welcome", "peer_id": peer_id})
+            while True:
+                msg = await websocket.receive_json()
+                if not isinstance(msg, dict):
+                    continue
+                mtype = str(msg.get("type") or "")
+                if mtype in ("hello", "register", "heartbeat"):
+                    REMOTE_HUB.update_meta(peer_id, msg)
+                    if mtype != "heartbeat":
+                        await websocket.send_json({"type": "ack", "peer_id": peer_id})
+                elif "id" in msg:
+                    REMOTE_HUB.resolve_response(msg)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            REMOTE_HUB.unregister(peer_id)
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

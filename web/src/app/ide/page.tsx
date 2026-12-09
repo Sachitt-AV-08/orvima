@@ -11,6 +11,7 @@ import {
   Download,
   KeyRound,
   Layers,
+  Monitor,
   Play,
   Plus,
   RefreshCw,
@@ -24,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 
-type ActivityId = "operator" | "android" | "studio" | "keys" | "sentinel" | "install";
+type ActivityId = "remote" | "operator" | "android" | "studio" | "keys" | "sentinel" | "install";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -83,6 +84,7 @@ const DEFAULT_BACKEND =
     : "http://127.0.0.1:8301";
 
 const ACTIVITY_ITEMS: { id: ActivityId; label: string; tabTitle: string }[] = [
+  { id: "remote", label: "Remote Desk", tabTitle: "remote.desk" },
   { id: "operator", label: "Operator", tabTitle: "operator.session" },
   { id: "android", label: "Android", tabTitle: "android.device" },
   { id: "studio", label: "Media & AI", tabTitle: "bhaasm.studio" },
@@ -158,6 +160,17 @@ export default function OrvimaWorkbenchPage() {
   const [androidBusy, setAndroidBusy] = useState(false);
   const [androidOutput, setAndroidOutput] = useState<Record<string, unknown> | null>(null);
   const [androidElements, setAndroidElements] = useState<{ ref: string; role: string; label: string; clickable: boolean }[]>([]);
+
+  // AnyDesk Remote Desk state
+  const [remotePeers, setRemotePeers] = useState<{ id: string; kind: string; hostname: string; transport: string; screen: string }[]>([]);
+  const [activePeer, setActivePeer] = useState("local:desktop");
+  const [remoteGoal, setRemoteGoal] = useState("Open Settings and read current screen");
+  const [remoteTypeText, setRemoteTypeText] = useState("");
+  const [remoteStreaming, setRemoteStreaming] = useState(false);
+  const [remoteFrameTick, setRemoteFrameTick] = useState(0);
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [remoteResult, setRemoteResult] = useState<Record<string, unknown> | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const [consoleLogs, setConsoleLogs] = useState<ConsoleEntry[]>([]);
   const paletteInputRef = useRef<HTMLInputElement | null>(null);
@@ -451,12 +464,79 @@ export default function OrvimaWorkbenchPage() {
   }
 
   function renderIcon(id: ActivityId) {
+    if (id === "remote") return <Monitor className="h-4 w-4" />;
     if (id === "operator") return <Terminal className="h-4 w-4" />;
     if (id === "android") return <Smartphone className="h-4 w-4" />;
     if (id === "studio") return <Sparkles className="h-4 w-4" />;
     if (id === "keys") return <KeyRound className="h-4 w-4" />;
     if (id === "sentinel") return <Shield className="h-4 w-4" />;
     return <Download className="h-4 w-4" />;
+  }
+
+  const refreshRemotePeers = useCallback(async () => {
+    const res = await callApi("/api/remote/peers");
+    if (res.ok && Array.isArray(res.data?.peers)) {
+      setRemotePeers(res.data.peers);
+      if (res.data.peers.length > 0 && !res.data.peers.some((p: { id: string }) => p.id === activePeer)) {
+        setActivePeer(res.data.peers[0].id);
+      }
+    }
+  }, [callApi, activePeer]);
+
+  useEffect(() => {
+    if (!remoteStreaming || activeView !== "remote") return undefined;
+    const id = setInterval(() => setRemoteFrameTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [remoteStreaming, activeView]);
+
+  const currentPeerObj = useMemo(
+    () => remotePeers.find((p) => p.id === activePeer) || null,
+    [remotePeers, activePeer]
+  );
+
+  function parsePeerScreen(): [number, number] {
+    const raw = String(currentPeerObj?.screen || "1920x1080");
+    const m = raw.match(/(\d+)x(\d+)/);
+    return m ? [Number(m[1]), Number(m[2])] : [1920, 1080];
+  }
+
+  function mapCanvasCoords(e: React.MouseEvent<HTMLImageElement>): [number, number] {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const [devW, devH] = parsePeerScreen();
+    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    return [Math.round(nx * devW), Math.round(ny * devH)];
+  }
+
+  async function sendRemoteInput(action: string, params: Record<string, unknown>) {
+    const res = await callApi(`/api/remote/input/${encodeURIComponent(activePeer)}`, {
+      method: "POST",
+      body: JSON.stringify({ action, params }),
+    });
+    setRemoteResult(res.data);
+    setTimeout(() => setRemoteFrameTick((t) => t + 1), 300);
+  }
+
+  async function runRemoteBrain() {
+    setRemoteBusy(true);
+    setRemoteResult(null);
+    try {
+      const res = await callApi("/api/remote/brain", {
+        method: "POST",
+        headers: androidApiKey.trim() ? { "X-Provider-Key": androidApiKey.trim() } : {},
+        body: JSON.stringify({
+          peer_id: activePeer,
+          goal: remoteGoal,
+          provider: androidProvider,
+          model: androidModel.trim(),
+          max_steps: 10,
+        }),
+      });
+      setRemoteResult(res.data);
+      setRemoteFrameTick((t) => t + 1);
+    } finally {
+      setRemoteBusy(false);
+    }
   }
 
   async function refreshAndroidDevices() {
@@ -539,6 +619,7 @@ export default function OrvimaWorkbenchPage() {
   const paletteCommands = useMemo(
     () =>
       [
+        { id: "view.remote", label: "Open Remote Desk (AnyDesk + Brain)", group: "View", run: () => openView("remote") },
         { id: "view.keys", label: "Open Users & Per-User API Keys", group: "View", run: () => openView("keys") },
         { id: "view.android", label: "Open Android Phone Control (ADB)", group: "View", run: () => openView("android") },
         { id: "view.studio", label: "Open Bhaasm & Media Studio", group: "View", run: () => openView("studio") },
@@ -776,6 +857,153 @@ export default function OrvimaWorkbenchPage() {
 
           {/* Scrollable Workspace Content */}
           <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
+            {activeView === "remote" && (
+              <div className="mx-auto max-w-5xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-lg font-semibold text-[#f2f4f8]">Remote desk (AnyDesk + Orvima Brain)</h1>
+                    <p className="text-xs text-[#8e97aa]">
+                      Click or drag on the live device screen to control manually, or give the goal bar to Orvima&apos;s Brain.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={activePeer}
+                      onChange={(e) => setActivePeer(e.target.value)}
+                      className="rounded-md border border-[#242938] bg-[#10131c] px-2.5 py-1.5 font-mono text-xs text-[#f2f4f8]"
+                    >
+                      {remotePeers.length === 0 && <option value="local:desktop">local:desktop</option>}
+                      {remotePeers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.id} ({p.kind} · {p.screen})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={refreshRemotePeers}
+                      className="rounded-md border border-[#242938] bg-[#161a26] px-2.5 py-1.5 text-xs text-[#d8deeb]"
+                    >
+                      Scan Fleet
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRemoteStreaming((s) => !s);
+                        setRemoteFrameTick((t) => t + 1);
+                      }}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+                        remoteStreaming ? "bg-[#3fb950] text-[#090a0f]" : "bg-[#f5a524] text-[#090a0f]"
+                      }`}
+                    >
+                      {remoteStreaming ? "Live Stream ON" : "Start Live View"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 rounded-xl border border-[#1d2231] bg-[#10131c] p-3 lg:grid-cols-[1fr_auto]">
+                  <input
+                    value={remoteGoal}
+                    onChange={(e) => setRemoteGoal(e.target.value)}
+                    placeholder="Ask Orvima's Brain to control this screen (uses host Bhaasm or Gemini/Claude key in Android tab)..."
+                    className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 text-xs text-[#f2f4f8]"
+                  />
+                  <button
+                    type="button"
+                    onClick={runRemoteBrain}
+                    disabled={remoteBusy}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#f5a524] px-4 py-2 text-xs font-semibold text-[#090a0f] disabled:opacity-60"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{remoteBusy ? "Brain Driving..." : "Let Brain Drive"}</span>
+                  </button>
+                </div>
+
+                <div className="overflow-hidden rounded-xl border border-[#1d2231] bg-[#06070b]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#181c29] bg-[#0d0f16] px-3 py-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(["back", "home", "recents", "enter"] as const).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => sendRemoteInput("key", { key: k })}
+                          className="rounded border border-[#242938] bg-[#141824] px-2 py-1 font-mono text-[#c8d0de] hover:border-[#f5a524]"
+                        >
+                          {k}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => sendRemoteInput("scroll", { delta: 4 })}
+                        className="rounded border border-[#242938] bg-[#141824] px-2 py-1 font-mono text-[#c8d0de]"
+                      >
+                        scroll up
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sendRemoteInput("scroll", { delta: -4 })}
+                        className="rounded border border-[#242938] bg-[#141824] px-2 py-1 font-mono text-[#c8d0de]"
+                      >
+                        scroll down
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        value={remoteTypeText}
+                        onChange={(e) => setRemoteTypeText(e.target.value)}
+                        placeholder="Type remotely..."
+                        className="w-40 rounded border border-[#242938] bg-[#090a0f] px-2 py-1 text-xs text-[#f2f4f8]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!remoteTypeText) return;
+                          sendRemoteInput("type", { text: remoteTypeText, submit: true });
+                          setRemoteTypeText("");
+                        }}
+                        className="rounded bg-[#1e2436] px-2.5 py-1 text-xs text-[#f2f4f8]"
+                      >
+                        Send
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex min-h-[320px] items-center justify-center p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`${normalizedBackend}/api/remote/frame/${encodeURIComponent(activePeer)}?t=${remoteFrameTick}`}
+                      alt={`Live viewport of ${activePeer}`}
+                      onMouseDown={(e) => {
+                        const [x, y] = mapCanvasCoords(e);
+                        dragStartRef.current = { x, y };
+                      }}
+                      onMouseUp={(e) => {
+                        const [x, y] = mapCanvasCoords(e);
+                        const start = dragStartRef.current;
+                        dragStartRef.current = null;
+                        if (start && (Math.abs(x - start.x) > 28 || Math.abs(y - start.y) > 28)) {
+                          sendRemoteInput("swipe", { x1: start.x, y1: start.y, x2: x, y2: y });
+                        } else {
+                          sendRemoteInput("click", { x, y });
+                        }
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        const [x, y] = mapCanvasCoords(e);
+                        sendRemoteInput("rightclick", { x, y });
+                      }}
+                      className="max-h-[62vh] w-auto cursor-crosshair rounded border border-[#1d2231] select-none"
+                    />
+                  </div>
+                </div>
+
+                {remoteResult && (
+                  <pre className="overflow-x-auto rounded-xl border border-[#1d2231] bg-[#0d1017] p-4 font-mono text-[11px] text-[#c8d0de]">
+                    {JSON.stringify(remoteResult, null, 2)}
+                  </pre>
+                )}
+              </div>
+            )}
+
             {activeView === "keys" && (
               <div className="mx-auto max-w-4xl space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">

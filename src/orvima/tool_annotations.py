@@ -231,6 +231,12 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "android_key": ToolBehaviour(False, True, False, False, "sends Android hardware keyevent; changes state"),
     "android_list_apps": ToolBehaviour(True, False, True, False, "lists installed Android packages; read-only"),
     "android_open_app": ToolBehaviour(False, False, True, False, "launches an installed Android app"),
+    # Remote Desktop (AnyDesk-style) tools
+    "desktop_snapshot": ToolBehaviour(True, False, True, False, "captures desktop screenshot and OCR text; read-only"),
+    "desktop_click": ToolBehaviour(False, True, False, False, "clicks desktop coordinates; changes OS state"),
+    "desktop_type": ToolBehaviour(False, True, False, False, "types text into focused desktop window; changes state"),
+    "desktop_hotkey": ToolBehaviour(False, True, False, False, "sends desktop hotkey combo; changes state"),
+    "desktop_scroll": ToolBehaviour(False, False, False, False, "scrolls active desktop window; changes viewport"),
 }
 
 

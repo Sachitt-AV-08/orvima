@@ -26,67 +26,109 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "Orvima Phone Daemon (No Developer Mode)"
+            text = "Orvima Phone Daemon (AnyDesk + Own Brain)"
             textSize = 20f
             setTextColor(Color.parseColor("#F2F4F8"))
         }
         val subtitle = TextView(this).apply {
-            text = "Accessibility-powered always-on daemon. Connects outbound to Orvima with zero USB debugging."
+            text = "Runs persistently via Accessibility (no Developer Mode). Supports remote AnyDesk control AND on-device AI."
             textSize = 13f
             setTextColor(Color.parseColor("#9AA3B4"))
-            setPadding(0, 12, 0, 28)
+            setPadding(0, 12, 0, 20)
         }
         val statusView = TextView(this).apply {
-            text = "Status: ${OrvimaAccessibilityService.connectionState}"
-            textSize = 13f
+            text = "WS: ${OrvimaAccessibilityService.connectionState}\nBrain: ${OrvimaAccessibilityService.lastBrainStatus}"
+            textSize = 12f
             setTextColor(Color.parseColor("#F5A524"))
-            setPadding(0, 0, 0, 24)
+            setPadding(0, 0, 0, 20)
         }
 
         val serverInput = EditText(this).apply {
-            hint = "ws://192.168.31.133:8301 or wss://your-orvima-host"
+            hint = "Remote AnyDesk WS: ws://192.168.31.133:8301"
             setText(prefs.getString("server_url", "ws://192.168.31.133:8301"))
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
         }
         val deviceInput = EditText(this).apply {
-            hint = "Device ID (e.g. my-pixel)"
+            hint = "Device ID (e.g. my-phone)"
             setText(prefs.getString("device_id", Build.MODEL.replace(" ", "_")))
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
         }
         val keyInput = EditText(this).apply {
-            hint = "Optional API key (orv_...)"
+            hint = "Orvima API key (orv_...) [optional]"
             setText(prefs.getString("api_key", ""))
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
         }
 
+        val brainUrlInput = EditText(this).apply {
+            hint = "Brain URL (default Pi Bhaasm: http://192.168.31.32:8765/v1)"
+            setText(prefs.getString("brain_url", "http://192.168.31.32:8765/v1"))
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+        }
+        val brainKeyInput = EditText(this).apply {
+            hint = "Brain Key (AIza... Gemini, sk-ant-... Claude, sk-... OpenAI, or blank for Pi)"
+            setText(prefs.getString("brain_key", ""))
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+        }
+        val brainGoalInput = EditText(this).apply {
+            hint = "Goal for phone's own brain (e.g. Open Settings and tap Battery)"
+            setText("Open Settings and read Battery")
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+        }
+
         val saveBtn = Button(this).apply {
-            text = "Save & Reconnect Daemon"
+            text = "Save & Reconnect AnyDesk Relay"
             setOnClickListener {
                 prefs.edit()
                     .putString("server_url", serverInput.text.toString().trim())
                     .putString("device_id", deviceInput.text.toString().trim())
                     .putString("api_key", keyInput.text.toString().trim())
+                    .putString("brain_url", brainUrlInput.text.toString().trim())
+                    .putString("brain_key", brainKeyInput.text.toString().trim())
                     .apply()
                 OrvimaAccessibilityService.instance?.reconnect()
-                statusView.text = "Status: ${OrvimaAccessibilityService.connectionState}"
+                statusView.text = "WS: ${OrvimaAccessibilityService.connectionState}\nBrain: ${OrvimaAccessibilityService.lastBrainStatus}"
+            }
+        }
+        val runBrainBtn = Button(this).apply {
+            text = "Run Goal On Phone (Own Brain)"
+            setOnClickListener {
+                val svc = OrvimaAccessibilityService.instance
+                if (svc == null) {
+                    statusView.text = "Enable Orvima Accessibility Service first."
+                } else {
+                    svc.runGoalOnDevice(
+                        brainGoalInput.text.toString(),
+                        brainUrlInput.text.toString(),
+                        brainKeyInput.text.toString(),
+                        "",
+                    )
+                    statusView.text = "WS: ${OrvimaAccessibilityService.connectionState}\nBrain: ${OrvimaAccessibilityService.lastBrainStatus}"
+                }
+            }
+        }
+        val stopBrainBtn = Button(this).apply {
+            text = "Stop On-Device Brain"
+            setOnClickListener {
+                OrvimaAccessibilityService.instance?.stopOnDeviceBrain()
+                statusView.text = "WS: ${OrvimaAccessibilityService.connectionState}\nBrain: ${OrvimaAccessibilityService.lastBrainStatus}"
             }
         }
         val a11yBtn = Button(this).apply {
             text = "1. Enable Orvima Accessibility Service"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val batteryBtn = Button(this).apply {
             text = "2. Keep Daemon Alive (Ignore Battery Optimization)"
             setOnClickListener {
-                val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                     data = Uri.parse("package:$packageName")
-                }
-                startActivity(i)
+                })
             }
         }
 
@@ -97,10 +139,14 @@ class MainActivity : Activity() {
         root.addView(deviceInput)
         root.addView(keyInput)
         root.addView(saveBtn)
+        root.addView(brainUrlInput)
+        root.addView(brainKeyInput)
+        root.addView(brainGoalInput)
+        root.addView(runBrainBtn)
+        root.addView(stopBrainBtn)
         root.addView(a11yBtn)
         root.addView(batteryBtn)
 
-        val scroll = ScrollView(this).apply { addView(root) }
-        setContentView(scroll)
+        setContentView(ScrollView(this).apply { addView(root) })
     }
 }
