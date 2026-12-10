@@ -677,6 +677,12 @@ export default function OrvimaWorkbenchPage() {
               placeholder="https://api.orvima.in or http://127.0.0.1:8301"
             />
           </div>
+          <Link
+            href="/chat"
+            className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#161a26] px-2.5 py-1 text-[11px] font-medium text-[#d8deeb] hover:border-[#f5a524]/45"
+          >
+            <span>Orvima Chat</span>
+          </Link>
           <button
             type="button"
             onClick={refreshBackend}

@@ -157,10 +157,17 @@ export default function Home() {
             <a href="#compare" className="transition-colors hover:text-fg">Comparison</a>
             <a href="#proof" className="transition-colors hover:text-fg">Proof</a>
             <a href="#hud" className="transition-colors hover:text-fg">Ambient HUD</a>
+            <Link href="/chat" className="transition-colors hover:text-fg">Orvima Chat</Link>
             <Link href="/ide" className="transition-colors hover:text-fg">Workbench IDE</Link>
             <Link href="/docs" className="transition-colors hover:text-fg">Docs</Link>
           </div>
           <div className="flex items-center gap-2">
+            <Link
+              href="/chat"
+              className="rounded-lg border border-line bg-bg-soft px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-line-bright"
+            >
+              Orvima Chat
+            </Link>
             <Link
               href="/ide"
               className="rounded-lg border border-line bg-bg-soft px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-line-bright"
