@@ -391,22 +391,17 @@ export default function OrvimaChatPage() {
           method: "POST",
           headers,
           body: JSON.stringify({
-            messages: [
-              {
-                role: "system",
-                content:
-                  "You are Orvima Chat. Give a concise 2-sentence engineering plan followed by clear implementation actions.",
-              },
-              { role: "user", content: prompt },
-            ],
+            prompt,
+            system:
+              "You are Orvima Chat. Give a concise engineering plan followed by concrete verification steps.",
             max_tokens: 320,
           }),
         });
         if (r.ok) {
           const data = await r.json().catch(() => ({}));
           const text =
-            data?.choices?.[0]?.message?.content ||
             data?.reply ||
+            data?.choices?.[0]?.message?.content ||
             data?.output ||
             "";
           if (text) {
@@ -414,6 +409,8 @@ export default function OrvimaChatPage() {
             usedLive = true;
             cmdOutput = `POST /api/v1/chat -> 200 OK · ${detectedProvider}`;
           }
+        } else if (r.status === 401) {
+          cmdOutput = "POST /api/v1/chat -> 401 (add orv_... key in Settings for live Bhaasm chat)";
         }
       } else if (providerKey.startsWith("AIza") && runMode !== "Dry Run") {
         // Direct client-side Gemini fallback when user pastes an AIza... key without local backend
@@ -504,7 +501,7 @@ export default function OrvimaChatPage() {
       {/* Outer Main Shell */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* 1. Far-Left Navigation Rail */}
-        <aside className="hidden w-[210px] shrink-0 flex-col justify-between border-r border-[#171b27] bg-[#0a0c12] p-3 lg:flex">
+        <aside className="hidden w-[188px] shrink-0 flex-col justify-between border-r border-[#171b27] bg-[#0a0c12] p-2.5 lg:flex">
           <div className="space-y-4">
             {/* Brand */}
             <Link href="/" className="flex items-center gap-2.5 px-1.5 pt-0.5">
@@ -608,7 +605,7 @@ export default function OrvimaChatPage() {
         </aside>
 
         {/* 2. Middle-Left Projects / Run Inspector Column */}
-        <aside className="hidden w-[235px] shrink-0 flex-col justify-between overflow-y-auto border-r border-[#171b27] bg-[#0b0d14] p-3.5 md:flex">
+        <aside className="hidden w-[212px] shrink-0 flex-col justify-between overflow-y-auto border-r border-[#171b27] bg-[#0b0d14] p-3 md:flex">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-semibold text-[#e6eaf2]">
@@ -749,31 +746,31 @@ export default function OrvimaChatPage() {
         {/* 3. Right Primary Workspace (Top Bar + Stage + Bottom Dock) */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#08090f]">
           {/* Workspace Header Bar */}
-          <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#171b27] bg-[#0a0c13] px-4 text-xs">
-            <div className="flex min-w-0 items-center gap-2.5 overflow-x-auto">
+          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#171b27] bg-[#0a0c13] px-4 text-xs">
+            <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
               <OrvimaOrbIcon size={16} />
-              <div className="flex items-center gap-1 font-medium text-[#e8ecf4]">
+              <div className="flex shrink-0 items-center gap-1 font-medium text-[#e8ecf4]">
                 <span>{activeThread.title}</span>
                 <ChevronRight className="h-3.5 w-3.5 text-[#667085]" />
               </div>
-              <div className="hidden items-center gap-1.5 rounded-md border border-[#1f2c33] bg-[#0e1b1c] px-2 py-0.5 text-[11px] sm:flex">
+              <div className="hidden shrink-0 items-center gap-1.5 rounded-md border border-[#1f2c33] bg-[#0e1b1c] px-2 py-0.5 text-[11px] sm:flex">
                 <span className="text-[#8a94a8]">Local</span>
                 <span className="font-medium text-[#4ec9a0]">Unlimited</span>
               </div>
-              <span className="hidden rounded-md border border-[#1f2536] bg-[#111521] px-2 py-0.5 font-mono text-[11px] text-[#98a2b6] md:inline">
+              <span className="hidden shrink-0 rounded-md border border-[#1f2536] bg-[#111521] px-2 py-0.5 font-mono text-[11px] text-[#98a2b6] md:inline">
                 Context usage {contextPct}%
               </span>
               <select
                 aria-label="Execution mode"
                 value={runMode}
                 onChange={(e) => setRunMode(e.target.value as "Run" | "Dry Run" | "Remote Peer")}
-                className="rounded-md border border-[#222839] bg-[#121622] px-2 py-0.5 text-[11px] text-[#e4e8f0] focus:outline-none"
+                className="shrink-0 rounded-md border border-[#222839] bg-[#121622] px-2 py-0.5 text-[11px] text-[#e4e8f0] focus:outline-none"
               >
                 <option value="Run">Run</option>
                 <option value="Dry Run">Dry Run</option>
                 <option value="Remote Peer">Remote Peer</option>
               </select>
-              <span className="hidden items-center gap-1 rounded border border-[#1d2231] bg-[#10131c] px-2 py-0.5 font-mono text-[10px] text-[#8a94a8] xl:inline-flex">
+              <span className="hidden items-center gap-1 rounded border border-[#1d2231] bg-[#10131c] px-2 py-0.5 font-mono text-[10px] text-[#8a94a8] 2xl:inline-flex">
                 <FileText className="h-3 w-3 text-[#f5a524]" />
                 <span>{activeThread.briefName}</span>
               </span>
@@ -878,14 +875,14 @@ export default function OrvimaChatPage() {
           )}
 
           {/* Center Thread + Right Floating Preview */}
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-4">
             <div
-              className={`mx-auto grid max-w-[1360px] gap-6 ${
-                showPreview ? "xl:grid-cols-[1.08fr_0.92fr]" : "max-w-4xl grid-cols-1"
+              className={`mx-auto grid max-w-[1360px] gap-4 ${
+                showPreview ? "xl:grid-cols-[minmax(0,1fr)_minmax(0,0.96fr)]" : "max-w-4xl grid-cols-1"
               }`}
             >
               {/* Conversation Stream */}
-              <div className="space-y-6">
+              <div className="min-w-0 space-y-6">
                 {activeThread.turns.length === 0 ? (
                   <div className="rounded-xl border border-[#1a1f2e] bg-[#0e111a] p-6 text-center">
                     <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full border border-[#f5a524]/40 bg-[#18140d]">
@@ -1002,7 +999,7 @@ export default function OrvimaChatPage() {
 
               {/* Floating Output Preview Window */}
               {showPreview && (
-                <div className="self-start xl:sticky xl:top-2">
+                <div className="min-w-0 self-start xl:sticky xl:top-2">
                   <PreviewWindow
                     visible={showPreview}
                     onClose={() => setShowPreview(false)}
@@ -1025,23 +1022,23 @@ export default function OrvimaChatPage() {
               {/* Left Rich Composer */}
               <div className="flex flex-col justify-between rounded-xl border border-[#202638] bg-[#10131c] p-2.5">
                 {/* Context Chips Row */}
-                <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[#2a2315] bg-[#1a150b] px-2 py-0.5 font-medium text-[#f5a524]">
+                <div className="mb-2 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap text-[11px]">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#2a2315] bg-[#1a150b] px-2 py-0.5 font-medium text-[#f5a524]">
                     <Sparkles className="h-3 w-3" />
                     <span>Create app</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-md border border-[#222839] bg-[#151926] px-2 py-0.5 font-mono text-[#c5cedf]">
-                    <FileText className="h-3 w-3 text-[#8a94a8]" />
-                    <span>{activeThread.briefName}</span>
+                  <span className="inline-flex min-w-0 items-center gap-1 rounded-md border border-[#222839] bg-[#151926] px-2 py-0.5 font-mono text-[#c5cedf]">
+                    <FileText className="h-3 w-3 shrink-0 text-[#8a94a8]" />
+                    <span className="truncate">{activeThread.briefName}</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-md border border-[#222839] bg-[#151926] px-2 py-0.5 font-mono text-[#9ca6ba]">
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#222839] bg-[#151926] px-2 py-0.5 font-mono text-[#9ca6ba]">
                     <Code2 className="h-3 w-3 text-[#4cc2ff]" />
                     <span>{runMode === "Remote Peer" ? remotePeer : "app:frontend"}</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowPreview((v) => !v)}
-                    className="ml-auto rounded border border-[#222839] bg-[#141824] px-2 py-0.5 text-[10px] text-[#98a2b6] hover:border-[#39425c]"
+                    className="ml-auto shrink-0 rounded border border-[#222839] bg-[#141824] px-2 py-0.5 text-[10px] text-[#98a2b6] hover:border-[#39425c]"
                   >
                     {showPreview ? "Hide Preview" : "Show Preview"}
                   </button>
@@ -1163,15 +1160,19 @@ export default function OrvimaChatPage() {
 
                   {activeThread.approval && (
                     <div className="space-y-1 text-[11px]">
-                      <div className="grid grid-cols-[62px_1fr] gap-2">
-                        <span className="font-medium text-[#e07c5c]">{activeThread.approval.title}</span>
-                        <span className="truncate font-mono text-[#9ca6ba]">
+                      <div className="flex items-center justify-between gap-2 pb-0.5">
+                        <span className="truncate font-medium text-[#e07c5c]">
+                          {activeThread.approval.title}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] text-[#9ca6ba]">
                           {activeThread.approval.target}
                         </span>
                       </div>
                       <div className="grid grid-cols-[62px_1fr] gap-2">
                         <span className="text-[#7c869b]">Target</span>
-                        <span className="truncate font-mono text-[#d6dce8]">{activeThread.approval.target}</span>
+                        <span className="truncate font-mono text-[#d6dce8]">
+                          {activeThread.approval.target}
+                        </span>
                       </div>
                       <div className="grid grid-cols-[62px_1fr] gap-2">
                         <span className="text-[#7c869b]">Risk</span>

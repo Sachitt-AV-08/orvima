@@ -73,24 +73,24 @@ export default function PreviewWindow({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <div className="flex rounded border border-[#202636] bg-[#090b10] p-0.5 text-[10px]">
+          <div className="flex shrink-0 rounded border border-[#202636] bg-[#090b10] p-0.5 text-[10px]">
             <button
               type="button"
               onClick={() => onModeChange("preview")}
-              className={`rounded px-2 py-0.5 ${
+              className={`whitespace-nowrap rounded px-1.5 py-0.5 ${
                 mode === "preview" ? "bg-[#1a2030] text-[#f2f4f8]" : "text-[#7d879c]"
               }`}
             >
-              App Preview
+              Preview
             </button>
             <button
               type="button"
               onClick={() => onModeChange("remote")}
-              className={`rounded px-2 py-0.5 ${
+              className={`whitespace-nowrap rounded px-1.5 py-0.5 ${
                 mode === "remote" ? "bg-[#1a2030] text-[#f2f4f8]" : "text-[#7d879c]"
               }`}
             >
-              Live Screen
+              Screen
             </button>
           </div>
           <button
@@ -126,9 +126,9 @@ export default function PreviewWindow({
           </div>
         </div>
       ) : (
-        <div className="grid min-h-[300px] grid-cols-[120px_1fr] bg-[#0b0d14]">
+        <div className="grid min-h-[290px] grid-cols-[100px_minmax(0,1fr)] bg-[#0b0d14]">
           {/* Nested App Mini Sidebar */}
-          <div className="flex flex-col justify-between border-r border-[#161a26] bg-[#0c0e16] p-2.5 text-[11px]">
+          <div className="flex min-w-0 flex-col justify-between border-r border-[#161a26] bg-[#0c0e16] p-2 text-[11px]">
             <div className="space-y-1">
               {[
                 { label: "Overview", icon: LayoutDashboard },
@@ -163,64 +163,64 @@ export default function PreviewWindow({
           </div>
 
           {/* Nested App Content Area */}
-          <div className="space-y-3 p-3.5">
+          <div className="min-w-0 space-y-2.5 p-3">
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-1.5 text-base font-semibold tracking-tight text-[#f2f4f8]">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold tracking-tight text-[#f2f4f8]">
                   <span>Welcome, Jane!</span>
                   <span className="rounded bg-[#1a2234] px-1.5 py-0.5 font-mono text-[10px] text-[#669df6]">
                     {nav}
                   </span>
                 </div>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-[#7f899d]">
-                  Live telemetry workspace compiled from {briefName} behind SentinelGate verification.
+                <p className="mt-0.5 truncate text-[11px] text-[#7f899d]">
+                  Compiled from {briefName} behind SentinelGate.
                 </p>
               </div>
-              <span className="rounded-md border border-[#26b899]/30 bg-[#102621] px-2 py-0.5 font-mono text-[10px] text-[#4ec9a0]">
+              <span className="shrink-0 whitespace-nowrap rounded-md border border-[#26b899]/30 bg-[#102621] px-1.5 py-0.5 font-mono text-[10px] text-[#4ec9a0]">
                 Verified DOM
               </span>
             </div>
 
             {/* Middle Split: Action Notice + Weekly Bar Chart */}
-            <div className="grid gap-2.5 lg:grid-cols-[1.05fr_1fr]">
-              <div className="flex flex-col justify-between rounded-lg border border-[#1b202e] bg-[#10131d] p-2.5">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#f5a524]/40 bg-[#1f1910]">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#f5a524]" />
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="flex min-w-0 flex-col justify-between rounded-lg border border-[#1b202e] bg-[#10131d] p-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#f5a524]/40 bg-[#1f1910]">
+                    <span className="h-2 w-2 rounded-full bg-[#f5a524]" />
                   </div>
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-medium text-[#e6eaf2]">
-                      Dashboard action verified
+                    <div className="truncate text-[11px] font-medium text-[#e6eaf2]">
+                      Dashboard verified
                     </div>
-                    <div className="truncate font-mono text-[10px] text-[#7c869b]">
-                      chain_problems=0 · gate=active
+                    <div className="truncate font-mono text-[9px] text-[#7c869b]">
+                      chain_problems=0
                     </div>
                   </div>
                 </div>
-                <div className="mt-3 flex items-center justify-between border-t border-[#181d2b] pt-2 text-[10px] text-[#8a94a8]">
-                  <span>Target: app/frontend</span>
-                  <span className="inline-flex items-center gap-0.5 text-[#f5a524]">
+                <div className="mt-2.5 flex items-center justify-between border-t border-[#181d2b] pt-1.5 text-[10px] text-[#8a94a8]">
+                  <span className="truncate">app/frontend</span>
+                  <span className="inline-flex shrink-0 items-center gap-0.5 text-[#f5a524]">
                     Inspect <ChevronRight className="h-3 w-3" />
                   </span>
                 </div>
               </div>
 
-              <div className="rounded-lg border border-[#1b202e] bg-[#10131d] p-2.5">
-                <div className="mb-2 flex items-center justify-between text-[10px] text-[#8a94a8]">
-                  <span>Customer throughput</span>
+              <div className="min-w-0 rounded-lg border border-[#1b202e] bg-[#10131d] p-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-[10px] text-[#8a94a8]">
+                  <span className="truncate">Throughput</span>
                   <span className="font-mono text-[#669df6]">+18.4%</span>
                 </div>
-                <div className="flex h-14 items-end gap-1.5">
+                <div className="flex h-12 items-end gap-1">
                   {WEEKLY_BARS.map((bar) => (
-                    <div key={bar.day} className="flex flex-1 flex-col items-center gap-1">
+                    <div key={bar.day} className="flex flex-1 flex-col items-center gap-0.5">
                       <div className="flex w-full items-end justify-center gap-0.5">
                         <div
-                          style={{ height: `${Math.round(bar.a * 0.44)}px` }}
-                          className="w-1.5 rounded-t bg-[#4cc2ff]"
+                          style={{ height: `${Math.round(bar.a * 0.36)}px` }}
+                          className="w-1 rounded-t bg-[#4cc2ff]"
                         />
                         <div
-                          style={{ height: `${Math.round(bar.b * 0.44)}px` }}
-                          className="w-1.5 rounded-t bg-[#f5a524]/85"
+                          style={{ height: `${Math.round(bar.b * 0.36)}px` }}
+                          className="w-1 rounded-t bg-[#f5a524]/85"
                         />
                       </div>
                       <span className="font-mono text-[8px] text-[#667085]">{bar.day[0]}</span>
@@ -231,35 +231,35 @@ export default function PreviewWindow({
             </div>
 
             {/* Bottom Two Cards: Conversion Metric & Browser Session Donut */}
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <div className="rounded-lg border border-[#1b202e] bg-[#10131d] p-2.5">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="min-w-0 rounded-lg border border-[#1b202e] bg-[#10131d] p-2.5">
                 <div className="flex items-center justify-between text-[10px] text-[#8a94a8]">
-                  <span className="inline-flex items-center gap-1">
-                    <FolderKanban className="h-3 w-3 text-[#4cc2ff]" />
-                    Account metrics
+                  <span className="inline-flex items-center gap-1 truncate">
+                    <FolderKanban className="h-3 w-3 shrink-0 text-[#4cc2ff]" />
+                    <span className="truncate">Metrics</span>
                   </span>
-                  <span className="rounded bg-[#112620] px-1.5 py-0.5 font-mono text-[9px] text-[#4ec9a0]">
+                  <span className="shrink-0 rounded bg-[#112620] px-1.5 py-0.5 font-mono text-[9px] text-[#4ec9a0]">
                     LIVE
                   </span>
                 </div>
-                <div className="mt-2 flex items-baseline gap-2">
-                  <span className="font-mono text-xl font-semibold text-[#f2f4f8]">4,152</span>
-                  <span className="text-[10px] text-[#7c869b]">active seats</span>
+                <div className="mt-1.5 flex items-baseline gap-1.5">
+                  <span className="font-mono text-lg font-semibold text-[#f2f4f8]">4,152</span>
+                  <span className="truncate text-[10px] text-[#7c869b]">active seats</span>
                 </div>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#1a1f2e]">
                   <div className="h-full w-[76%] rounded-full bg-gradient-to-r from-[#4cc2ff] to-[#4ec9a0]" />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-[#1b202e] bg-[#10131d] p-2.5">
-                <div className="space-y-1">
-                  <div className="text-[11px] font-medium text-[#e4e8f0]">Browser Session</div>
-                  <div className="text-[10px] text-[#7c869b]">Verified passes</div>
-                  <div className="font-mono text-[10px] text-[#f5a524]">100% gated</div>
+              <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-[#1b202e] bg-[#10131d] p-2.5">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="truncate text-[11px] font-medium text-[#e4e8f0]">Browser Session</div>
+                  <div className="truncate text-[10px] text-[#7c869b]">Verified passes</div>
+                  <div className="truncate font-mono text-[10px] text-[#f5a524]">100% gated</div>
                 </div>
-                <div className="relative flex h-12 w-12 items-center justify-center rounded-full border-4 border-[#1f2637]">
+                <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-4 border-[#1f2637]">
                   <span className="absolute inset-0 rounded-full border-4 border-t-[#f5a524] border-r-[#4cc2ff] border-b-[#4ec9a0] border-l-transparent" />
-                  <span className="font-mono text-xs font-semibold text-[#f2f4f8]">9.90</span>
+                  <span className="font-mono text-[11px] font-semibold text-[#f2f4f8]">9.90</span>
                 </div>
               </div>
             </div>
