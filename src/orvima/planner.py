@@ -72,13 +72,12 @@ def _ollama_available() -> tuple[str, str]:
     """Probe local Ollama. Returns (base_url, model) if available, else ("", "")."""
     import httpx
     try:
-        r = httpx.get("http://localhost:11434/api/tags", timeout=2.0)
+        r = httpx.get("http://127.0.0.1:11434/api/tags", timeout=2.0)
         if r.status_code == 200:
             tags = r.json().get("models", [])
-            model = "llama3.1:8b"
-            if tags:
-                model = tags[0].get("name", model)
-            return "http://localhost:11434/v1", model
+            names = [str(t.get("name", "")) for t in tags if t.get("name")]
+            model = next((n for n in names if "bhaasm" in n.lower()), names[0] if names else "bhaasm:v2.1")
+            return "http://127.0.0.1:11434/v1", model
     except Exception:
         pass
     return "", ""
@@ -146,6 +145,60 @@ def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = 
     if key.startswith("gsk_"):
         return "openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"
     return "openai", "https://api.openai.com/v1", "gpt-4o-mini"
+
+
+def resolve_chat_backend(
+    *,
+    provider: str = "auto",
+    api_key: str = "",
+    model: str = "",
+    base_url: str = "",
+) -> tuple[str, str, str, str]:
+    """Resolve `(protocol, base_url, api_key, model)` for interactive chat & streaming.
+
+    Priority in `auto` mode:
+    1. Explicit `api_key` (Gemini / Claude / OpenAI / OpenRouter / Groq)
+    2. Local GPU Ollama hosting `bhaasm` (fast sub-second local inference)
+    3. Configured `ORVIMA_BHAASM_URL` (e.g. Raspberry Pi Bhaasm on LAN)
+    4. Any other local Ollama model or `ORVIMA_LLM_KEY`
+    """
+    p = (provider or "auto").strip().lower()
+    key = (api_key or "").strip()
+    m = (model or "").strip()
+
+    if key:
+        proto, d_base, d_model = _detect_provider(key, provider=p, base_url=base_url)
+        return proto, (base_url.strip().rstrip("/") or d_base), key, (m or d_model)
+
+    if p in ("pi", "pi_bhaasm"):
+        b_url, b_model = _bhaasm_available()
+        if b_url:
+            return "openai", b_url, "", (m or b_model or "bhaasm-v2")
+
+    if p in ("ollama", "gpu", "local"):
+        o_url, o_model = _ollama_available()
+        if o_url:
+            return "openai", o_url, "", (m or o_model or "bhaasm:v2.1")
+
+    if p in ("auto", "bhaasm"):
+        o_url, o_model = _ollama_available()
+        if o_url and "bhaasm" in o_model.lower():
+            return "openai", o_url, "", (m or o_model)
+        b_url, b_model = _bhaasm_available()
+        if b_url:
+            return "openai", b_url, "", (m or b_model or "bhaasm-v2")
+        if o_url:
+            return "openai", o_url, "", (m or o_model)
+
+    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
+    if env_key:
+        env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
+        env_model = os.environ.get("ORVIMA_LLM_MODEL", "").strip()
+        env_prov = os.environ.get("ORVIMA_LLM_PROVIDER", "auto").strip()
+        proto, d_base, d_model = _detect_provider(env_key, provider=env_prov, base_url=env_base)
+        return proto, (env_base or d_base), env_key, (m or env_model or d_model)
+
+    return "", "", "", ""
 
 
 def make_planner(

@@ -226,3 +226,63 @@ def test_no_dev_mode_daemon_websocket_rpc(monkeypatch) -> None:
         assert tap["x"] == 250 and tap["y"] == 150
         ws.close()
         t.join(timeout=2.0)
+
+
+def test_chat_backend_resolution_and_api_chat(monkeypatch) -> None:
+    import json as _json
+
+    from orvima import planner
+
+    monkeypatch.setattr(planner, "_ollama_available", lambda: ("http://127.0.0.1:11434/v1", "bhaasm:v2.1"))
+    monkeypatch.setattr(planner, "_bhaasm_available", lambda: ("http://192.168.31.32:8765/v1", "bhaasm-v2"))
+
+    proto, base, _k, model = planner.resolve_chat_backend(provider="auto")
+    assert proto == "openai" and "11434" in base and model == "bhaasm:v2.1"
+
+    proto_pi, base_pi, _k2, model_pi = planner.resolve_chat_backend(provider="pi")
+    assert proto_pi == "openai" and "8765" in base_pi and model_pi == "bhaasm-v2"
+
+    proto_gem, base_gem, key_gem, model_gem = planner.resolve_chat_backend(api_key="AIzaTestKey")
+    assert proto_gem == "gemini" and "generativelanguage" in base_gem and key_gem == "AIzaTestKey"
+
+    import urllib.request
+
+    class _FakeResp:
+        def __init__(self, payload: bytes) -> None:
+            self._lines = payload.splitlines(keepends=True)
+
+        def read(self) -> bytes:
+            return b"".join(self._lines)
+
+        def __iter__(self):
+            return iter(self._lines)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    monkeypatch.setenv("ORVIMA_API_TOKEN", "")
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda req, timeout=120: _FakeResp(
+            _json.dumps({"choices": [{"message": {"content": "Hello from Bhaasm!"}}]}).encode()
+        )
+        if b'"stream": true' not in (req.data or b"")
+        else _FakeResp(
+            b'data: {"choices":[{"delta":{"content":"Hi "}}]}\n'
+            b'data: {"choices":[{"delta":{"content":"live!"}}]}\n'
+            b'data: [DONE]\n'
+        ),
+    )
+    client = TestClient(create_app())
+    r = client.post("/api/chat", json={"prompt": "Say hi"})
+    assert r.status_code == 200
+    assert r.json()["reply"] == "Hello from Bhaasm!"
+
+    r_stream = client.post("/api/chat/stream", json={"prompt": "Stream hi"})
+    assert r_stream.status_code == 200
+    assert "Hi " in r_stream.text and "live!" in r_stream.text
+

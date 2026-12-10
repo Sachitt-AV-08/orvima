@@ -324,11 +324,16 @@ class CreateKeyRequest(BaseModel):
 
 
 class ChatV1Request(BaseModel):
-    prompt: str = Field(min_length=1)
-    system: str = "You are Bhaasm running via Orvima. Be direct, accurate, and helpful."
+    prompt: str = ""
+    messages: list[dict[str, str]] = Field(default_factory=list)
+    system: str = (
+        "You are Bhaasm, Orvima's direct, unfiltered, capable AI assistant. Be clear, accurate, and practical."
+    )
+    provider: str = "auto"
     model: str = ""
-    max_tokens: int = Field(default=320, ge=16, le=2048)
-    temperature: float = Field(default=0.3, ge=0.0, le=1.5)
+    base_url: str = ""
+    max_tokens: int = Field(default=768, ge=16, le=4096)
+    temperature: float = Field(default=0.4, ge=0.0, le=1.5)
 
 
 class AndroidConnectRequest(BaseModel):
@@ -1075,11 +1080,192 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             raise HTTPException(status_code=404, detail="API key not found")
         return {"ok": True, "revoked": key_id}
 
-    @app.post("/api/v1/chat")
-    def chat_v1_endpoint(request: Request, body: ChatV1Request) -> dict:
+    @app.post("/api/chat", dependencies=[Depends(_require_token)])
+    def chat_local_endpoint(request: Request, body: ChatV1Request) -> dict:
+        return _execute_chat(request, body)
+
+    @app.post("/api/chat/stream", dependencies=[Depends(_require_token)])
+    def chat_stream_endpoint(request: Request, body: ChatV1Request) -> StreamingResponse:
+        return _stream_chat(request, body)
+
+    def _build_chat_messages(body: ChatV1Request) -> list[dict[str, str]]:
+        msgs: list[dict[str, str]] = []
+        if body.system:
+            msgs.append({"role": "system", "content": body.system})
+        for m in body.messages:
+            role = str(m.get("role") or "").strip()
+            content = str(m.get("content") or "").strip()
+            if role in ("user", "assistant") and content:
+                msgs.append({"role": role, "content": content})
+        clean_prompt = body.prompt.strip()
+        if clean_prompt and (not msgs or msgs[-1]["role"] != "user" or msgs[-1]["content"] != clean_prompt):
+            msgs.append({"role": "user", "content": clean_prompt})
+        if not any(m["role"] == "user" for m in msgs):
+            raise HTTPException(status_code=422, detail="prompt or messages required")
+        return msgs
+
+    def _execute_chat(request: Request, body: ChatV1Request) -> dict:
         import urllib.request  # noqa: PLC0415
 
-        from .planner import _bhaasm_available, _ollama_available  # noqa: PLC0415
+        from .planner import resolve_chat_backend  # noqa: PLC0415
+
+        provider_key = request.headers.get("X-Provider-Key", "").strip()
+        proto, base, key, model_name = resolve_chat_backend(
+            provider=body.provider,
+            api_key=provider_key,
+            model=body.model,
+            base_url=body.base_url,
+        )
+        if not base:
+            raise HTTPException(status_code=503, detail="No Bhaasm, Ollama, or provider key configured.")
+
+        msgs = _build_chat_messages(body)
+        t0 = time.monotonic()
+        try:
+            if proto == "gemini":
+                url = f"{base}/models/{model_name}:generateContent?key={key}"
+                parts = [{"text": m["content"]} for m in msgs if m["role"] != "system"]
+                sys_txt = "\n".join(m["content"] for m in msgs if m["role"] == "system")
+                payload_dict: dict[str, Any] = {
+                    "contents": [{"role": "user", "parts": parts}],
+                    "generationConfig": {"temperature": body.temperature, "maxOutputTokens": body.max_tokens},
+                }
+                if sys_txt:
+                    payload_dict["systemInstruction"] = {"parts": [{"text": sys_txt}]}
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload_dict).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
+                    data = json.loads(r.read().decode())
+                reply = str(data["candidates"][0]["content"]["parts"][0]["text"]).strip()
+            elif proto == "anthropic":
+                sys_txt = "\n".join(m["content"] for m in msgs if m["role"] == "system")
+                non_sys = [m for m in msgs if m["role"] != "system"]
+                req = urllib.request.Request(
+                    f"{base}/messages",
+                    data=json.dumps({
+                        "model": model_name,
+                        "max_tokens": body.max_tokens,
+                        "system": sys_txt,
+                        "messages": non_sys,
+                    }).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-api-key": key,
+                        "anthropic-version": "2023-06-01",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
+                    data = json.loads(r.read().decode())
+                reply = str(data["content"][0]["text"]).strip()
+            else:
+                headers = {"Content-Type": "application/json"}
+                if key:
+                    headers["Authorization"] = f"Bearer {key}"
+                payload = json.dumps({
+                    "model": model_name,
+                    "messages": msgs,
+                    "max_tokens": body.max_tokens,
+                    "temperature": body.temperature,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }).encode("utf-8")
+                req = urllib.request.Request(f"{base.rstrip('/')}/chat/completions", data=payload, headers=headers)
+                with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
+                    data = json.loads(r.read().decode())
+                reply = str(data["choices"][0]["message"]["content"]).strip()
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"backend chat failed: {exc}") from exc
+
+        return {
+            "ok": True,
+            "model": model_name,
+            "backend": base,
+            "latency_ms": round((time.monotonic() - t0) * 1000),
+            "reply": reply,
+        }
+
+    def _stream_chat(request: Request, body: ChatV1Request) -> StreamingResponse:
+        import urllib.request  # noqa: PLC0415
+
+        from .planner import resolve_chat_backend  # noqa: PLC0415
+
+        provider_key = request.headers.get("X-Provider-Key", "").strip()
+        proto, base, key, model_name = resolve_chat_backend(
+            provider=body.provider,
+            api_key=provider_key,
+            model=body.model,
+            base_url=body.base_url,
+        )
+        if not base:
+            raise HTTPException(status_code=503, detail="No Bhaasm, Ollama, or provider key configured.")
+        msgs = _build_chat_messages(body)
+
+        def _sse():
+            t0 = time.monotonic()
+            if proto != "openai":
+                res = _execute_chat(request, body)
+                done_payload = {
+                    "done": True,
+                    "model": model_name,
+                    "backend": base,
+                    "latency_ms": res["latency_ms"],
+                    "reply": res["reply"],
+                }
+                yield f"data: {json.dumps({'delta': res['reply'], 'model': model_name, 'backend': base})}\n\n"
+                yield f"data: {json.dumps(done_payload)}\n\n"
+                return
+
+            headers = {"Content-Type": "application/json"}
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+            payload = json.dumps({
+                "model": model_name,
+                "messages": msgs,
+                "max_tokens": body.max_tokens,
+                "temperature": body.temperature,
+                "stream": True,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            req = urllib.request.Request(f"{base.rstrip('/')}/chat/completions", data=payload, headers=headers)
+            full_parts: list[str] = []
+            try:
+                with urllib.request.urlopen(req, timeout=180) as r:  # noqa: S310
+                    for raw_line in r:
+                        line = raw_line.decode("utf-8", errors="ignore").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        chunk = line[5:].strip()
+                        if chunk == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(chunk)
+                            delta = obj.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                        except Exception:
+                            delta = ""
+                        if delta:
+                            full_parts.append(delta)
+                            yield f"data: {json.dumps({'delta': delta, 'model': model_name, 'backend': base})}\n\n"
+                done_payload = {
+                    "done": True,
+                    "model": model_name,
+                    "backend": base,
+                    "latency_ms": round((time.monotonic() - t0) * 1000),
+                    "reply": "".join(full_parts),
+                }
+                yield f"data: {json.dumps(done_payload)}\n\n"
+            except Exception as exc:
+                yield f"data: {json.dumps({'error': str(exc), 'done': True})}\n\n"
+
+        return StreamingResponse(
+            _sse(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/v1/chat")
+    def chat_v1_endpoint(request: Request, body: ChatV1Request) -> dict:
         from .users import QuotaExceededError, verify_and_meter_api_key  # noqa: PLC0415
 
         auth = request.headers.get("Authorization", "")
@@ -1093,41 +1279,10 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             raise HTTPException(status_code=401, detail="valid per-user X-API-Key (orv_...) required")
         user, key_usage = verified
 
-        bhaasm_url, bhaasm_model = _bhaasm_available()
-        ollama_url, ollama_model = _ollama_available()
-        endpoint = bhaasm_url or (f"{ollama_url.rstrip('/')}/v1" if ollama_url else "")
-        if not endpoint:
-            raise HTTPException(status_code=503, detail="No live Bhaasm or Ollama backend configured on host.")
-
-        payload = json.dumps({
-            "model": body.model or bhaasm_model or ollama_model or "bhaasm-v2",
-            "messages": [
-                {"role": "system", "content": body.system},
-                {"role": "user", "content": body.prompt},
-            ],
-            "max_tokens": body.max_tokens,
-            "temperature": body.temperature,
-            "chat_template_kwargs": {"enable_thinking": False},
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            f"{endpoint.rstrip('/')}/chat/completions",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
-                data = json.loads(r.read().decode())
-            reply = str(data["choices"][0]["message"]["content"]).strip()
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"backend chat failed: {exc}") from exc
-
-        return {
-            "ok": True,
-            "user": user.email,
-            "usage": key_usage,
-            "model": body.model or bhaasm_model or ollama_model,
-            "reply": reply,
-        }
+        out = _execute_chat(request, body)
+        out["user"] = user.email
+        out["usage"] = key_usage
+        return out
 
     @app.post("/api/v1/media")
     def media_v1_endpoint(request: Request, body: MediaGenerateRequest) -> dict:
