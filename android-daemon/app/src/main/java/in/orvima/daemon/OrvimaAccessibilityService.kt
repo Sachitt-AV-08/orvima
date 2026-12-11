@@ -433,8 +433,8 @@ class OrvimaAccessibilityService : AccessibilityService() {
         val key = apiKey.trim()
 
         val rawReply = when {
-            key.startsWith("AIza") -> {
-                val m = model.ifBlank { "gemini-2.5-flash" }
+            key.startsWith("AIza") || key.startsWith("AQ.") -> {
+                val m = model.ifBlank { "gemini-3-flash-preview" }
                 val parts = JSONArray().put(JSONObject().put("text", "$sys\n\n$prompt"))
                 if (screenshotB64.isNotEmpty()) {
                     parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", screenshotB64)))

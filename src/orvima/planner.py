@@ -127,7 +127,7 @@ def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = 
     base = (base_url or "").strip().rstrip("/")
 
     if p in ("gemini", "google"):
-        return "gemini", base or "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash"
+        return "gemini", base or "https://generativelanguage.googleapis.com/v1beta", "gemini-3-flash-preview"
     if p in ("anthropic", "claude"):
         return "anthropic", base or "https://api.anthropic.com/v1", "claude-sonnet-4-20250514"
     if p in ("openrouter",):
@@ -139,13 +139,13 @@ def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = 
 
     if base:
         if "generativelanguage.googleapis.com" in base:
-            return "gemini", base, "gemini-2.5-flash"
+            return "gemini", base, "gemini-3-flash-preview"
         if "api.anthropic.com" in base:
             return "anthropic", base, "claude-sonnet-4-20250514"
         return "openai", base, "gpt-4o-mini"
 
-    if key.startswith("AIza"):
-        return "gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash"
+    if key.startswith(("AIza", "AQ.")):
+        return "gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-3-flash-preview"
     if key.startswith("sk-ant-"):
         return "anthropic", "https://api.anthropic.com/v1", "claude-sonnet-4-20250514"
     if key.startswith("sk-or-v1-"):

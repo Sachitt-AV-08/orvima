@@ -233,11 +233,11 @@ class MainActivity : Activity() {
             prefs.getString("brain_url", "http://192.168.31.133:11434/v1") ?: "http://192.168.31.133:11434/v1",
         )
         val brainModelInput = styledInput(
-            "Model (blank = auto, or bhaasm:v2.1 / gemini-2.5-flash)",
+            "Model (blank = auto, or bhaasm:v2.1 / gemini-3-flash-preview)",
             prefs.getString("brain_model", "") ?: "",
         )
         val brainKeyInput = styledInput(
-            "API Key (AIza... Gemini, sk-ant-... Claude, sk-... or blank)",
+            "API Key (AIza.../AQ... Gemini, sk-ant-... Claude, sk-... or blank)",
             prefs.getString("brain_key", "") ?: "",
             password = true,
         )
@@ -265,7 +265,7 @@ class MainActivity : Activity() {
                     brainModelInput.setText("bhaasm-v2")
                 }.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 } }
                 val gemBtn = pillButton("Gemini", "#171C29", "#F5A524") {
-                    brainModelInput.setText("gemini-2.5-flash")
+                    brainModelInput.setText("gemini-3-flash-preview")
                 }.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
                 addView(pcBtn)
                 addView(piBtn)
