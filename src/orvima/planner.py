@@ -267,7 +267,7 @@ def make_planner(
         return LLMPlanner(
             base="https://generativelanguage.googleapis.com/v1beta",
             key=gemini_key,
-            model=env_model or os.environ.get("ORVIMA_GEMINI_MODEL", "gemini-2.5-flash"),
+            model=env_model or os.environ.get("ORVIMA_GEMINI_MODEL", "gemini-3.5-flash-lite"),
             provider="gemini",
             structured_json=True,
             allowed_tools=allowed_tools,
@@ -406,22 +406,44 @@ class LLMPlanner(Planner):
         return str(resp.json()["choices"][0]["message"]["content"])
 
     def _call_gemini(self, sys_text: str, user_text: str, image_b64: str | None) -> str:
+        import time
+
         import httpx
 
         parts: list[dict] = [{"text": user_text}]
         if image_b64:
             parts.append({"inline_data": {"mime_type": "image/png", "data": image_b64}})
-        url = f"{self._base}/models/{self._model}:generateContent"
         payload: dict = {
             "system_instruction": {"parts": [{"text": sys_text}]},
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
         }
-        resp = httpx.post(url, params={"key": self._key}, json=payload, timeout=120)
-        resp.raise_for_status()
-        candidates = resp.json().get("candidates") or []
-        content_parts = ((candidates[0] if candidates else {}).get("content") or {}).get("parts") or []
-        return "".join(str(p.get("text", "")) for p in content_parts)
+        candidates = list(dict.fromkeys([
+            self._model,
+            "gemini-3.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-flash-lite-latest",
+            "gemini-flash-latest",
+        ]))
+        last_exc: Exception | None = None
+        for m in candidates:
+            url = f"{self._base}/models/{m}:generateContent"
+            resp = httpx.post(url, params={"key": self._key}, json=payload, timeout=120)
+            status = getattr(resp, "status_code", 200)
+            if status in (404, 429, 500, 502, 503, 504):
+                try:
+                    resp.raise_for_status()
+                except Exception as exc:
+                    last_exc = exc
+                time.sleep(0.25)
+                continue
+            resp.raise_for_status()
+            reply_cands = resp.json().get("candidates") or []
+            content_parts = ((reply_cands[0] if reply_cands else {}).get("content") or {}).get("parts") or []
+            return "".join(str(p.get("text", "")) for p in content_parts)
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("Gemini request failed across all fallback models")
 
     def _call_anthropic(self, sys_text: str, user_text: str, image_b64: str | None) -> str:
         import httpx

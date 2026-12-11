@@ -233,7 +233,7 @@ class MainActivity : Activity() {
             prefs.getString("brain_url", "http://192.168.31.133:11434/v1") ?: "http://192.168.31.133:11434/v1",
         )
         val brainModelInput = styledInput(
-            "Model (blank = auto, or bhaasm:v2.1 / gemini-3-flash-preview)",
+            "Model (blank = auto, or bhaasm:v2.1 / gemini-3.5-flash-lite)",
             prefs.getString("brain_model", "") ?: "",
         )
         val brainKeyInput = styledInput(
@@ -242,8 +242,8 @@ class MainActivity : Activity() {
             password = true,
         )
         val brainGoalInput = styledInput(
-            "Tell the AI what to do on your phone...",
-            "Check recent notifications and summarize what needs attention",
+            "Enter AI goal (e.g. Open YouTube and play Rick Roll)...",
+            "",
         )
 
         val brainCard = sectionCard().apply {
@@ -287,15 +287,19 @@ class MainActivity : Activity() {
                 val q1 = pillButton("Notifs", "#151926", "#9AA4B8") {
                     brainGoalInput.setText("Read unread notifications and summarize them")
                 }.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 } }
-                val q2 = pillButton("Vol 30%", "#151926", "#9AA4B8") {
+                val q2 = pillButton("YouTube", "#151926", "#9AA4B8") {
+                    brainGoalInput.setText("Open YouTube and play Never Gonna Give You Up by Rick Astley")
+                }.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 } }
+                val q3 = pillButton("Vol 30%", "#151926", "#9AA4B8") {
                     brainGoalInput.setText("Set media volume to 30% and confirm")
                 }.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 } }
-                val q3 = pillButton("Battery", "#151926", "#9AA4B8") {
-                    brainGoalInput.setText("Open Battery settings and read battery health status")
-                }.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
+                val q4 = pillButton("Clear", "#1A1416", "#F0645C") {
+                    brainGoalInput.setText("")
+                }.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f) }
                 addView(q1)
                 addView(q2)
                 addView(q3)
+                addView(q4)
             }
             addView(quickRow)
 
@@ -308,11 +312,14 @@ class MainActivity : Activity() {
                         .putString("brain_key", brainKeyInput.text.toString().trim())
                         .apply()
                     val svc = OrvimaAccessibilityService.instance
+                    val goal = brainGoalInput.text.toString().trim().ifEmpty {
+                        "Read unread notifications and check device status"
+                    }
                     if (svc == null) {
                         statusDetailRef?.text = "Enable Orvima Accessibility Service below first."
                     } else {
                         svc.runGoalOnDevice(
-                            brainGoalInput.text.toString(),
+                            goal,
                             brainUrlInput.text.toString(),
                             brainKeyInput.text.toString(),
                             brainModelInput.text.toString(),

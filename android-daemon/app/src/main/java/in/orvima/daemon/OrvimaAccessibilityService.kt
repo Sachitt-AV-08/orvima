@@ -399,17 +399,32 @@ class OrvimaAccessibilityService : AccessibilityService() {
         val snap = captureSnapshot(false)
         val arr = snap.optJSONArray("elements") ?: return null
         val q = target.trim().lowercase()
+        var bestFallback: Pair<Int, Int>? = null
+        var bestClickable: Pair<Int, Int>? = null
         for (i in 0 until arr.length()) {
             val el = arr.getJSONObject(i)
             val ref = el.getString("ref")
             val c = el.getJSONArray("center")
             val pair = Pair(c.getInt(0), c.getInt(1))
             lastRefs[ref] = pair
-            if (ref.equals(target, ignoreCase = true) || el.optString("label", "").lowercase().contains(q)) {
+            if (ref.equals(target, ignoreCase = true)) {
                 return pair
             }
+            val labelLow = el.optString("label", "").lowercase()
+            if (labelLow == q) {
+                if (el.optBoolean("clickable", false) || el.optBoolean("editable", false)) {
+                    return pair
+                }
+                if (bestClickable == null) bestClickable = pair
+            } else if (labelLow.contains(q)) {
+                if ((el.optBoolean("clickable", false) || el.optBoolean("editable", false)) && bestClickable == null) {
+                    bestClickable = pair
+                } else if (bestFallback == null) {
+                    bestFallback = pair
+                }
+            }
         }
-        return null
+        return bestClickable ?: bestFallback
     }
 
     private fun resolveAndGesture(args: JSONObject, longPress: Boolean): JSONObject {
@@ -695,9 +710,14 @@ class OrvimaAccessibilityService : AccessibilityService() {
         val allRoots = mutableListOf<AccessibilityNodeInfo>()
         if (activeRoot != null) allRoots.add(activeRoot)
         try {
-            for (win in windows ?: emptyList()) {
-                val r = win.root
-                if (r != null && allRoots.none { it == r }) {
+            val nonSysWindows = (windows ?: emptyList()).sortedByDescending { if (it.isActive || it.isFocused) 1 else 0 }
+            for (win in nonSysWindows) {
+                val r = win.root ?: continue
+                val pkg = r.packageName?.toString() ?: ""
+                if (activeRoot != null && pkg == "com.android.systemui" && !win.isFocused && !win.isActive) {
+                    continue
+                }
+                if (allRoots.none { it == r }) {
                     allRoots.add(r)
                 }
             }
@@ -1018,10 +1038,14 @@ class OrvimaAccessibilityService : AccessibilityService() {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val infos = packageManager.queryIntentActivities(intent, 0)
         val match = infos.firstOrNull { it.activityInfo.packageName.equals(q, ignoreCase = true) }
-            ?: infos.firstOrNull {
-                val label = it.loadLabel(packageManager).toString()
-                it.activityInfo.packageName.contains(q, ignoreCase = true) || label.contains(q, ignoreCase = true)
-            }
+            ?: infos.firstOrNull { it.loadLabel(packageManager).toString().trim().equals(q, ignoreCase = true) }
+            ?: infos.firstOrNull { it.activityInfo.packageName.substringAfterLast('.').equals(q, ignoreCase = true) }
+            ?: infos
+                .filter {
+                    val label = it.loadLabel(packageManager).toString()
+                    it.activityInfo.packageName.contains(q, ignoreCase = true) || label.contains(q, ignoreCase = true)
+                }
+                .minByOrNull { it.loadLabel(packageManager).toString().length }
             ?: return JSONObject().put("ok", false).put("error", "no launchable app matched '$q'")
         val launch = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
             ?: return JSONObject().put("ok", false).put("error", "cannot build launch intent")

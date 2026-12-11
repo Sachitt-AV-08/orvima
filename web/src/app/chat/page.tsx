@@ -923,7 +923,7 @@ export default function OrvimaChatPage() {
                     // ignore
                   }
                 }}
-                placeholder="Optional AIza... / sk-ant-... / sk-..."
+                placeholder="Optional AIza.../AQ... / sk-ant-... / sk-..."
                 className="rounded-md border border-[#23293a] bg-[#08090f] px-2.5 py-1.5 font-mono text-[11px] text-[#f2f4f8]"
               />
               <input

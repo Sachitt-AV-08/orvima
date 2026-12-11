@@ -16,6 +16,9 @@ def test_provider_auto_detection_from_keys() -> None:
     assert "generativelanguage.googleapis.com" in base_gem
     assert "gemini" in model_gem
 
+    p_aq, base_aq, model_aq = planner._detect_provider("AQ.Ab8RN6FakeGeminiKey")
+    assert p_aq == "gemini" and "generativelanguage.googleapis.com" in base_aq and model_aq
+
     p_claude, base_claude, model_claude = planner._detect_provider("sk-ant-api03-FakeClaudeKey")
     assert p_claude == "anthropic"
     assert "api.anthropic.com" in base_claude
@@ -347,5 +350,43 @@ def test_full_device_android_tools_and_sentinel(monkeypatch) -> None:
         assert op["ok"] is True and op["panel"] == "wifi"
         ws.close()
         t.join(timeout=2.0)
+
+
+def test_resolve_target_prefers_exact_clickable_and_gemini_503_fallback(monkeypatch) -> None:
+    android._LAST_REFS["em-test"] = {
+        "a1": {"ref": "a1", "label": "Model hint (Gemini)", "resource_id": "ed", "clickable": False, "editable": True},
+        "a2": {"ref": "a2", "label": "Gemini", "resource_id": "btn", "clickable": True, "editable": False},
+    }
+    hit = android._resolve_target("em-test", "Gemini")
+    assert hit["ref"] == "a2"
+
+    seen_urls: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, body: dict) -> None:
+            self.status_code = status_code
+            self._body = body
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self) -> dict:
+            return self._body
+
+    def _fake_post(url: str, **_kwargs):
+        seen_urls.append(url)
+        if len(seen_urls) == 1:
+            return _FakeResp(503, {"error": {"code": 503}})
+        return _FakeResp(200, {"candidates": [{"content": {"parts": [{"text": '{"done":true,"summary":"ok"}'}]}}]})
+
+    import httpx
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    lp = planner.make_planner("real", api_key="AQ.TestKey", model="gemini-3-flash-preview")
+    out = lp.decide("Check status", [])
+    assert out["done"] is True
+    assert len(seen_urls) == 2
+
 
 

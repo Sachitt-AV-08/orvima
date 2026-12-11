@@ -414,6 +414,12 @@ def _resolve_target(serial: str, target: str, first: bool = False) -> dict[str, 
     if not hits:
         raise AdbError(f"No element matching {target!r} on {serial}")
     if len(hits) > 1 and not first:
+        exact = [h for h in hits if h["label"].strip().lower() == low or h["resource_id"].lower() == low]
+        if len(exact) == 1:
+            return exact[0]
+        clickable_hits = [h for h in hits if h.get("clickable") or h.get("editable")]
+        if len(clickable_hits) == 1:
+            return clickable_hits[0]
         names = ", ".join(f"{h['ref']}:{h['label'][:30]}" for h in hits[:5])
         raise AdbError(f"Ambiguous target {target!r} ({len(hits)} hits: {names}); pass ref id or first=True")
     return hits[0]

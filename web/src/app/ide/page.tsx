@@ -973,7 +973,7 @@ export default function OrvimaWorkbenchPage() {
                         setAndroidApiKey(e.target.value);
                         localStorage.setItem("orvima_ide_provider_key", e.target.value);
                       }}
-                      placeholder="Provider API key (AIza..., sk-ant-..., sk-...) or blank for Bhaasm"
+                      placeholder="Provider API key (AIza.../AQ..., sk-ant-..., sk-...) or blank for Bhaasm"
                       className="rounded-md border border-[#242938] bg-[#090a0f] px-2.5 py-1.5 font-mono text-xs text-[#f2f4f8]"
                     />
                     {androidApiKey && (
@@ -1351,7 +1351,7 @@ export default function OrvimaWorkbenchPage() {
                         setAndroidApiKey(e.target.value);
                         localStorage.setItem("orvima_ide_provider_key", e.target.value);
                       }}
-                      placeholder="Paste AIza... (Gemini), sk-ant-... (Claude), sk-... (OpenAI), or leave blank for host Bhaasm"
+                      placeholder="Paste AIza.../AQ... (Gemini), sk-ant-... (Claude), sk-... (OpenAI), or leave blank for host Bhaasm"
                       className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-1.5 font-mono text-xs text-[#f2f4f8]"
                     />
                     <label className="flex items-center gap-2 text-xs text-[#9aa3b4]">

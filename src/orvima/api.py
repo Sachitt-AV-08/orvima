@@ -1131,7 +1131,8 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         t0 = time.monotonic()
         try:
             if proto == "gemini":
-                url = f"{base}/models/{model_name}:generateContent?key={key}"
+                import urllib.error  # noqa: PLC0415
+
                 parts = [{"text": m["content"]} for m in msgs if m["role"] != "system"]
                 sys_txt = "\n".join(m["content"] for m in msgs if m["role"] == "system")
                 payload_dict: dict[str, Any] = {
@@ -1140,14 +1141,31 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 }
                 if sys_txt:
                     payload_dict["systemInstruction"] = {"parts": [{"text": sys_txt}]}
-                req = urllib.request.Request(
-                    url,
-                    data=json.dumps(payload_dict).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                )
-                with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
-                    data = json.loads(r.read().decode())
-                reply = str(data["candidates"][0]["content"]["parts"][0]["text"]).strip()
+                gem_cands = list(dict.fromkeys([
+                    model_name,
+                    "gemini-3.5-flash-lite",
+                    "gemini-3-flash-preview",
+                    "gemini-flash-lite-latest",
+                ]))
+                reply = ""
+                for gm in gem_cands:
+                    url = f"{base}/models/{gm}:generateContent?key={key}"
+                    req = urllib.request.Request(
+                        url,
+                        data=json.dumps(payload_dict).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    try:
+                        with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
+                            data = json.loads(r.read().decode())
+                        reply = str(data["candidates"][0]["content"]["parts"][0]["text"]).strip()
+                        model_name = gm
+                        break
+                    except urllib.error.HTTPError as he:
+                        if he.code in (404, 429, 500, 502, 503, 504) and gm != gem_cands[-1]:
+                            time.sleep(0.25)
+                            continue
+                        raise
             elif proto == "anthropic":
                 sys_txt = "\n".join(m["content"] for m in msgs if m["role"] == "system")
                 non_sys = [m for m in msgs if m["role"] != "system"]
@@ -1468,7 +1486,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         return Response(
             content=frame["bytes"],
             media_type=str(frame.get("mime") or "image/jpeg"),
-            headers={"Cache-Control": "no-store"},
+            headers={"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "cross-origin"},
         )
 
     @app.get("/api/remote/stream/{peer_id:path}")
