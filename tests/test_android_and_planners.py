@@ -353,6 +353,18 @@ def test_full_device_android_tools_and_sentinel(monkeypatch) -> None:
 
 
 def test_resolve_target_prefers_exact_clickable_and_gemini_503_fallback(monkeypatch) -> None:
+    monkeypatch.setattr(
+        android,
+        "android_snapshot",
+        lambda serial, tappable=False: {
+            "ok": True,
+            "device": serial,
+            "elements": [
+                {"ref": "a1", "label": "Model hint (Gemini)", "clickable": False, "editable": True},
+                {"ref": "a2", "label": "Gemini", "resource_id": "btn", "clickable": True, "editable": False},
+            ],
+        },
+    )
     android._LAST_REFS["em-test"] = {
         "a1": {"ref": "a1", "label": "Model hint (Gemini)", "resource_id": "ed", "clickable": False, "editable": True},
         "a2": {"ref": "a2", "label": "Gemini", "resource_id": "btn", "clickable": True, "editable": False},
