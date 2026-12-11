@@ -68,19 +68,27 @@ class DemoPlanner(Planner):
         return {"tool": plan[idx]["tool"], "args": plan[idx]["args"]}
 
 
-def _ollama_available() -> tuple[str, str]:
-    """Probe local Ollama. Returns (base_url, model) if available, else ("", "")."""
+def _ollama_models() -> list[str]:
+    """Return list of installed Ollama model tags on localhost:11434."""
     import httpx
+
     try:
         r = httpx.get("http://127.0.0.1:11434/api/tags", timeout=2.0)
         if r.status_code == 200:
             tags = r.json().get("models", [])
-            names = [str(t.get("name", "")) for t in tags if t.get("name")]
-            model = next((n for n in names if "bhaasm" in n.lower()), names[0] if names else "bhaasm:v2.1")
-            return "http://127.0.0.1:11434/v1", model
+            return [str(t.get("name", "")) for t in tags if t.get("name")]
     except Exception:
         pass
-    return "", ""
+    return []
+
+
+def _ollama_available() -> tuple[str, str]:
+    """Probe local Ollama. Returns (base_url, preferred_model) if available, else ("", "")."""
+    names = _ollama_models()
+    if not names:
+        return "", ""
+    model = next((n for n in names if "bhaasm" in n.lower()), names[0])
+    return "http://127.0.0.1:11434/v1", model
 
 
 def _bhaasm_available() -> tuple[str, str]:
@@ -182,13 +190,18 @@ def resolve_chat_backend(
 
     if p in ("auto", "bhaasm"):
         o_url, o_model = _ollama_available()
-        if o_url and "bhaasm" in o_model.lower():
+        if o_url and (m or "bhaasm" in o_model.lower()):
             return "openai", o_url, "", (m or o_model)
         b_url, b_model = _bhaasm_available()
         if b_url:
             return "openai", b_url, "", (m or b_model or "bhaasm-v2")
         if o_url:
             return "openai", o_url, "", (m or o_model)
+
+    if m:
+        o_url, _o_model = _ollama_available()
+        if o_url and m in _ollama_models():
+            return "openai", o_url, "", m
 
     env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
     if env_key:

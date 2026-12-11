@@ -237,6 +237,8 @@ export default function OrvimaChatPage() {
   const [mode, setMode] = useState<ChatMode>("chat");
   const [mediaKind, setMediaKind] = useState<MediaKind>("3d");
   const [provider, setProvider] = useState<ProviderChoice>("auto");
+  const [selectedModel, setSelectedModel] = useState("");
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [providerKey, setProviderKey] = useState("");
   const [orvimaApiKey, setOrvimaApiKey] = useState("");
   const [backendUrl, setBackendUrl] = useState(DEFAULT_BACKEND);
@@ -315,6 +317,8 @@ export default function OrvimaChatPage() {
       if (bRes && bRes.ok) {
         const bJson = await bRes.json().catch(() => ({}));
         const ollamaModel = bJson?.ollama?.model;
+        const modelsList = Array.isArray(bJson?.ollama_models) ? (bJson.ollama_models as string[]) : [];
+        if (modelsList.length > 0) setOllamaModels(modelsList);
         const bhaasmUrl = bJson?.bhaasm?.url;
         const bhaasmModel = bJson?.bhaasm?.model;
         const gpu = bJson?.capabilities?.gpu_name || "";
@@ -452,7 +456,12 @@ export default function OrvimaChatPage() {
     };
 
     const historyMsgs = activeThread.messages
-      .filter((m) => m.role === "user" || m.role === "assistant")
+      .filter(
+        (m) =>
+          (m.role === "user" || m.role === "assistant") &&
+          m.content.trim().length > 0 &&
+          !m.content.startsWith("(No tokens returned")
+      )
       .slice(-10)
       .map((m) => ({ role: m.role, content: m.content }));
 
@@ -524,6 +533,7 @@ export default function OrvimaChatPage() {
             peer_id: activePeer,
             goal: promptText,
             provider,
+            model: selectedModel,
             max_steps: 8,
           }),
         });
@@ -547,16 +557,18 @@ export default function OrvimaChatPage() {
       }
 
       // Default: Real streaming chat via POST /api/chat/stream
+      const payloadBody = {
+        prompt: promptText,
+        messages: historyMsgs,
+        provider,
+        model: selectedModel,
+        max_tokens: 900,
+      };
       const res = await fetch(`${normalizedBackend}/api/chat/stream`, {
         method: "POST",
         headers,
         signal: controller.signal,
-        body: JSON.stringify({
-          prompt: promptText,
-          messages: historyMsgs,
-          provider,
-          max_tokens: 900,
-        }),
+        body: JSON.stringify(payloadBody),
       });
 
       if (!res.ok || !res.body) {
@@ -574,23 +586,15 @@ export default function OrvimaChatPage() {
       let usedModel = "";
       let latencyMs: number | undefined;
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const parts = buf.split("\n\n");
-        buf = parts.pop() || "";
-
-        for (const chunk of parts) {
-          const line = chunk
-            .split("\n")
-            .find((l) => l.startsWith("data:"))
-            ?.slice(5)
-            .trim();
-          if (!line) continue;
+      const processSseBlock = (block: string) => {
+        for (const rawLine of block.split("\n")) {
+          const trimmed = rawLine.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr || jsonStr === "[DONE]") continue;
           let evt: Record<string, unknown>;
           try {
-            evt = JSON.parse(line);
+            evt = JSON.parse(jsonStr);
           } catch {
             continue;
           }
@@ -621,13 +625,56 @@ export default function OrvimaChatPage() {
             }));
           }
         }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (value) {
+          buf += decoder.decode(value, { stream: !done }).replace(/\r\n/g, "\n");
+          const parts = buf.split("\n\n");
+          buf = parts.pop() || "";
+          for (const chunk of parts) {
+            processSseBlock(chunk);
+          }
+        }
+        if (done) {
+          if (buf.trim()) processSseBlock(buf);
+          break;
+        }
+      }
+
+      if (!accum.trim()) {
+        // Non-stream JSON safety fallback if SSE stream closed without content tokens
+        const fbRes = await fetch(`${normalizedBackend}/api/chat`, {
+          method: "POST",
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify(payloadBody),
+        });
+        if (fbRes.ok) {
+          const fb = await fbRes.json().catch(() => ({}));
+          if (fb.reply) {
+            accum = String(fb.reply);
+            usedModel = String(fb.model || usedModel);
+            latencyMs = typeof fb.latency_ms === "number" ? fb.latency_ms : latencyMs;
+          }
+        }
       }
 
       if (!accum.trim()) {
         updateThread(threadId, (t) => ({
           ...t,
           messages: t.messages.map((m) =>
-            m.id === asstId ? { ...m, content: "(No tokens returned by model)", model: usedModel } : m
+            m.id === asstId
+              ? { ...m, content: "(Model returned empty text — try switching to qwen3.5-9b-uncensored or retrying)", model: usedModel, latencyMs }
+              : m
+          ),
+        }));
+      } else {
+        updateThread(threadId, (t) => ({
+          ...t,
+          messages: t.messages.map((m) =>
+            m.id === asstId ? { ...m, content: accum, model: usedModel || undefined, latencyMs } : m
           ),
         }));
       }
@@ -1066,7 +1113,11 @@ export default function OrvimaChatPage() {
                   <select
                     aria-label="Model provider"
                     value={provider}
-                    onChange={(e) => setProvider(e.target.value as ProviderChoice)}
+                    onChange={(e) => {
+                      const v = e.target.value as ProviderChoice;
+                      setProvider(v);
+                      if (v !== "ollama") setSelectedModel("");
+                    }}
                     className="rounded border border-[#202638] bg-[#0c0f17] px-2 py-1 text-[11px] text-[#9aa4b8]"
                   >
                     <option value="auto">Auto (Bhaasm)</option>
@@ -1077,6 +1128,22 @@ export default function OrvimaChatPage() {
                     <option value="claude">Claude</option>
                     <option value="openai">OpenAI / Groq</option>
                   </select>
+
+                  {ollamaModels.length > 0 && (provider === "auto" || provider === "ollama" || provider === "bhaasm") && (
+                    <select
+                      aria-label="Local model checkpoint"
+                      value={selectedModel}
+                      onChange={(e) => setSelectedModel(e.target.value)}
+                      className="rounded border border-[#202638] bg-[#0c0f17] px-2 py-1 font-mono text-[10px] text-[#cbd3e1]"
+                    >
+                      <option value="">Default ({ollamaModels.find((x) => x.includes("bhaasm")) || ollamaModels[0]})</option>
+                      {ollamaModels.map((om) => (
+                        <option key={om} value={om}>
+                          {om}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5">

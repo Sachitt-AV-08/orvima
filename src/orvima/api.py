@@ -950,10 +950,11 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     @app.get("/api/brain")
     def brain_status() -> dict:
         from .media import media_capabilities  # noqa: PLC0415
-        from .planner import _bhaasm_available, _ollama_available  # noqa: PLC0415
+        from .planner import _bhaasm_available, _ollama_available, _ollama_models  # noqa: PLC0415
 
         llm_ok = bool(os.environ.get("ORVIMA_LLM_BASE") and os.environ.get("ORVIMA_LLM_KEY"))
         ollama_url, ollama_model = _ollama_available()
+        ollama_models = _ollama_models()
         bhaasm_url, bhaasm_model = _bhaasm_available()
         bhaasm_ckpt = os.environ.get("ORVIMA_BHAASM_CHECKPOINT", "")
         caps = media_capabilities()
@@ -962,7 +963,8 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             "mode": _default_session_mode(),
             "tools_count": len(TOOL_NAMES),
             "llm": {"configured": llm_ok, "model": os.environ.get("ORVIMA_LLM_MODEL", "gpt-4o-mini")},
-            "ollama": {"url": ollama_url, "model": ollama_model} if ollama_url else None,
+            "ollama": {"url": ollama_url, "model": ollama_model, "models": ollama_models} if ollama_url else None,
+            "ollama_models": ollama_models,
             "bhaasm": {
                 "configured": bool(bhaasm_url or bhaasm_ckpt),
                 "url": bhaasm_url or None,
@@ -1095,7 +1097,12 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         for m in body.messages:
             role = str(m.get("role") or "").strip()
             content = str(m.get("content") or "").strip()
-            if role in ("user", "assistant") and content:
+            if (
+                role in ("user", "assistant")
+                and content
+                and not content.startswith("(No tokens returned")
+                and not content.startswith("Request failed:")
+            ):
                 msgs.append({"role": role, "content": content})
         clean_prompt = body.prompt.strip()
         if clean_prompt and (not msgs or msgs[-1]["role"] != "user" or msgs[-1]["content"] != clean_prompt):
@@ -1105,6 +1112,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         return msgs
 
     def _execute_chat(request: Request, body: ChatV1Request) -> dict:
+        import re  # noqa: PLC0415
         import urllib.request  # noqa: PLC0415
 
         from .planner import resolve_chat_backend  # noqa: PLC0415
@@ -1169,12 +1177,15 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                     "messages": msgs,
                     "max_tokens": body.max_tokens,
                     "temperature": body.temperature,
+                    "think": False,
                     "chat_template_kwargs": {"enable_thinking": False},
                 }).encode("utf-8")
                 req = urllib.request.Request(f"{base.rstrip('/')}/chat/completions", data=payload, headers=headers)
                 with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
                     data = json.loads(r.read().decode())
-                reply = str(data["choices"][0]["message"]["content"]).strip()
+                msg_obj = data["choices"][0]["message"]
+                raw_reply = msg_obj.get("content") or msg_obj.get("reasoning") or msg_obj.get("reasoning_content") or ""
+                reply = re.sub(r"<think>[\s\S]*?</think>", "", str(raw_reply)).strip() or str(raw_reply).strip()
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"backend chat failed: {exc}") from exc
 
@@ -1226,10 +1237,12 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 "max_tokens": body.max_tokens,
                 "temperature": body.temperature,
                 "stream": True,
+                "think": False,
                 "chat_template_kwargs": {"enable_thinking": False},
             }).encode("utf-8")
             req = urllib.request.Request(f"{base.rstrip('/')}/chat/completions", data=payload, headers=headers)
             full_parts: list[str] = []
+            reasoning_parts: list[str] = []
             try:
                 with urllib.request.urlopen(req, timeout=180) as r:  # noqa: S310
                     for raw_line in r:
@@ -1241,18 +1254,32 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                             break
                         try:
                             obj = json.loads(chunk)
-                            delta = obj.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                            delta_obj = obj.get("choices", [{}])[0].get("delta", {}) or {}
+                            delta = str(delta_obj.get("content") or "")
+                            r_delta = str(delta_obj.get("reasoning") or delta_obj.get("reasoning_content") or "")
                         except Exception:
                             delta = ""
+                            r_delta = ""
+                        if r_delta:
+                            reasoning_parts.append(r_delta)
                         if delta:
                             full_parts.append(delta)
                             yield f"data: {json.dumps({'delta': delta, 'model': model_name, 'backend': base})}\n\n"
+                reply_text = "".join(full_parts)
+                if not reply_text.strip() and reasoning_parts:
+                    reply_text = "".join(reasoning_parts).strip()
+                    yield f"data: {json.dumps({'delta': reply_text, 'model': model_name, 'backend': base})}\n\n"
+                if not reply_text.strip():
+                    fb = _execute_chat(request, body)
+                    reply_text = str(fb.get("reply") or "")
+                    if reply_text.strip():
+                        yield f"data: {json.dumps({'delta': reply_text, 'model': model_name, 'backend': base})}\n\n"
                 done_payload = {
                     "done": True,
                     "model": model_name,
                     "backend": base,
                     "latency_ms": round((time.monotonic() - t0) * 1000),
-                    "reply": "".join(full_parts),
+                    "reply": reply_text,
                 }
                 yield f"data: {json.dumps(done_payload)}\n\n"
             except Exception as exc:
