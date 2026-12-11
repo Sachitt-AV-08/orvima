@@ -7,19 +7,29 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.Display
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import okhttp3.MediaType.Companion.toMediaType
@@ -34,16 +44,23 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+data class PendingGateDecision(
+    val tool: String,
+    val argsSummary: String,
+    val reason: String,
+)
 
 class OrvimaAccessibilityService : AccessibilityService() {
 
     private val client = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
     private val wsClient = OkHttpClient.Builder()
@@ -56,12 +73,21 @@ class OrvimaAccessibilityService : AccessibilityService() {
     private val running = AtomicBoolean(false)
     private val reconnectQueued = AtomicBoolean(false)
     private val brainStopRequested = AtomicBoolean(false)
+    private val brainRunning = AtomicBoolean(false)
     private val lastRefs = ConcurrentHashMap<String, Pair<Int, Int>>()
     private val screenshotLock = Any()
+
     @Volatile
     private var cachedScreenshotB64: String = ""
+
     @Volatile
     private var cachedScreenshotAt: Long = 0L
+
+    @Volatile
+    private var gateLatch: CountDownLatch? = null
+
+    @Volatile
+    private var gateApproved: Boolean = false
 
     private val stopBrainReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -82,6 +108,18 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
         @Volatile
         var lastBrainStatus: String = "idle"
+
+        @Volatile
+        var pendingGate: PendingGateDecision? = null
+
+        val brainLogs = CopyOnWriteArrayList<String>()
+
+        fun appendLog(line: String) {
+            brainLogs.add(line)
+            while (brainLogs.size > 40) {
+                brainLogs.removeAt(0)
+            }
+        }
     }
 
     override fun onServiceConnected() {
@@ -94,7 +132,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
             @Suppress("DEPRECATION")
             registerReceiver(stopBrainReceiver, filter)
         }
-        updateNotification("Ready for remote AnyDesk & Brain control (no Developer Mode)")
+        updateNotification("Ready for full AI & AnyDesk control (no Developer Mode)")
         running.set(true)
         connectSocket()
     }
@@ -110,6 +148,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         running.set(false)
         brainStopRequested.set(true)
+        gateLatch?.countDown()
         handler.removeCallbacksAndMessages(null)
         try {
             unregisterReceiver(stopBrainReceiver)
@@ -128,30 +167,58 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
     fun stopOnDeviceBrain() {
         brainStopRequested.set(true)
+        gateApproved = false
+        gateLatch?.countDown()
+        pendingGate = null
         lastBrainStatus = "stopped by user"
+        appendLog("Brain stopped by user.")
         updateNotification("Brain paused by user")
     }
 
-    fun runGoalOnDevice(goal: String, brainUrl: String, brainKey: String, brainModel: String, maxSteps: Int = 8) {
+    fun resolvePendingGate(approved: Boolean) {
+        gateApproved = approved
+        pendingGate = null
+        gateLatch?.countDown()
+    }
+
+    fun runGoalOnDevice(
+        goal: String,
+        brainUrl: String,
+        brainKey: String,
+        brainModel: String,
+        maxSteps: Int = 14,
+    ) {
+        if (brainRunning.get()) {
+            appendLog("A Brain task is already running — tap Stop first.")
+            return
+        }
         brainStopRequested.set(false)
+        brainRunning.set(true)
+        pendingGate = null
+        brainLogs.clear()
+        appendLog("Goal: $goal")
+
         Thread {
             try {
-                lastBrainStatus = "starting: $goal"
-                updateNotification("Brain running: ${goal.take(40)}")
+                lastBrainStatus = "running: $goal"
+                updateNotification("AI running: ${goal.take(40)}")
                 val history = JSONArray()
+
                 for (step in 1..maxSteps) {
                     if (brainStopRequested.get()) {
                         lastBrainStatus = "stopped at step $step"
                         return@Thread
                     }
                     val snap = captureSnapshot(false)
+                    val devState = getDeviceStatus()
                     if (!snap.optBoolean("ok", false)) {
-                        lastBrainStatus = "error: ${snap.optString("error")}"
-                        return@Thread
+                        val err = snap.optString("error", "no window")
+                        appendLog("Step $step: waiting on window ($err)")
+                        Thread.sleep(700)
                     }
                     val elements = snap.optJSONArray("elements") ?: JSONArray()
                     val compact = StringBuilder()
-                    for (i in 0 until minOf(elements.length(), 35)) {
+                    for (i in 0 until minOf(elements.length(), 48)) {
                         val el = elements.getJSONObject(i)
                         val c = el.getJSONArray("center")
                         val ref = el.getString("ref")
@@ -161,11 +228,32 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
                     val prompt = buildString {
                         append("Goal: $goal\n")
-                        append("Window: ${snap.optString("window")}\n")
-                        append("Screen Elements:\n$compact\n")
+                        append("Device State: battery=${devState.optInt("battery_pct")}% wifi=${devState.optBoolean("wifi")} fg=${devState.optString("foreground_app")} media_vol=${devState.optInt("media_volume_pct")}%\n")
+                        append("Screen Elements (ref [CFEIS] role 'label' @(x,y)):\n$compact\n")
                         if (history.length() > 0) append("Recent steps: $history\n")
-                        append("Return ONLY JSON: {\"tool\":\"tap|type|key|open_app|swipe\",\"args\":{...}} or {\"done\":true,\"summary\":\"...\"}.")
+                        append(
+                            "Pick ONE JSON tool call:\n" +
+                                "- {\"tool\":\"tap\",\"args\":{\"target\":\"a1\"}}\n" +
+                                "- {\"tool\":\"long_press\",\"args\":{\"target\":\"a1\"}}\n" +
+                                "- {\"tool\":\"type\",\"args\":{\"target\":\"a2\",\"text\":\"...\",\"submit\":true}}\n" +
+                                "- {\"tool\":\"scroll\",\"args\":{\"direction\":\"down|up|left|right\"}}\n" +
+                                "- {\"tool\":\"swipe\",\"args\":{\"x1\":540,\"y1\":1600,\"x2\":540,\"y2\":500}}\n" +
+                                "- {\"tool\":\"key\",\"args\":{\"key\":\"back|home|recents|notifications|quick_settings|media_play_pause|volume_up|volume_down\"}}\n" +
+                                "- {\"tool\":\"open_app\",\"args\":{\"package_or_name\":\"Settings\"}}\n" +
+                                "- {\"tool\":\"list_apps\",\"args\":{\"query\":\"\"}}\n" +
+                                "- {\"tool\":\"open_settings\",\"args\":{\"panel\":\"wifi|bluetooth|display|sound|battery|apps|accessibility|main\"}}\n" +
+                                "- {\"tool\":\"open_url\",\"args\":{\"url\":\"https://...\"}}\n" +
+                                "- {\"tool\":\"set_volume\",\"args\":{\"stream\":\"media|ring|alarm\",\"percent\":50}}\n" +
+                                "- {\"tool\":\"get_notifications\",\"args\":{}}\n" +
+                                "- {\"tool\":\"get_clipboard\",\"args\":{}}\n" +
+                                "- {\"tool\":\"set_clipboard\",\"args\":{\"text\":\"...\"}}\n" +
+                                "- {\"tool\":\"wait\",\"args\":{\"ms\":1000}}\n" +
+                                "Or when finished:\n" +
+                                "- {\"done\":true,\"summary\":\"concise result for user\"}\n" +
+                                "Return ONLY valid JSON."
+                        )
                     }
+
                     val b64Shot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && brainKey.isNotBlank()) {
                         captureScreenshot().optString("screenshot_b64", "")
                     } else ""
@@ -174,71 +262,113 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     if (decision.optBoolean("done", false)) {
                         val summary = decision.optString("summary", "done")
                         lastBrainStatus = "done ($step steps): $summary"
+                        appendLog("Done: $summary")
                         updateNotification("Done: ${summary.take(50)}")
                         return@Thread
                     }
 
                     val tool = decision.optString("tool", "")
                     val args = decision.optJSONObject("args") ?: JSONObject()
-                    if (isRiskyAction(tool, args, compact.toString())) {
-                        lastBrainStatus = "HELD by on-device guard before $tool $args"
-                        updateNotification("Safety hold on $tool — review required")
-                        return@Thread
+                    appendLog("Step $step -> $tool $args")
+
+                    val riskReason = riskyReasonForAction(tool, args, compact.toString())
+                    if (riskReason != null) {
+                        lastBrainStatus = "SentinelGate HOLD: $tool — tap Approve in app"
+                        appendLog("HELD by SentinelGate ($riskReason) — awaiting your decision...")
+                        updateNotification("Approval needed: $tool ($riskReason)")
+                        val latch = CountDownLatch(1)
+                        gateApproved = false
+                        gateLatch = latch
+                        pendingGate = PendingGateDecision(tool, args.toString(), riskReason)
+                        val answered = latch.await(90, TimeUnit.SECONDS)
+                        pendingGate = null
+                        if (!answered || !gateApproved || brainStopRequested.get()) {
+                            lastBrainStatus = "Denied or timed out on $tool"
+                            appendLog("Action denied or timed out.")
+                            updateNotification("Held action cancelled")
+                            return@Thread
+                        }
+                        appendLog("Approved by user — executing $tool")
                     }
 
                     val execRes = executeOnDeviceTool(tool, args)
-                    history.put(JSONObject().put("step", step).put("tool", tool).put("ok", execRes.optBoolean("ok", false)))
-                    lastBrainStatus = "step $step/$maxSteps: $tool -> ok=${execRes.optBoolean("ok", false)}"
+                    val ok = execRes.optBoolean("ok", false)
+                    val note = execRes.optString("error", execRes.optString("package", execRes.optString("summary", "")))
+                    history.put(
+                        JSONObject()
+                            .put("step", step)
+                            .put("tool", tool)
+                            .put("ok", ok)
+                            .apply {
+                                if (tool in listOf("get_notifications", "get_clipboard", "list_apps", "device_status")) {
+                                    put("data", execRes.toString().take(600))
+                                } else if (note.isNotEmpty()) {
+                                    put("note", note.take(120))
+                                }
+                            }
+                    )
+                    lastBrainStatus = "step $step/$maxSteps: $tool -> ok=$ok"
+                    appendLog("  <- ok=$ok ${if (note.isNotEmpty()) "($note)" else ""}")
                     updateNotification("Step $step: $tool")
-                    Thread.sleep(900)
+                    Thread.sleep(750)
                 }
                 lastBrainStatus = "finished max steps ($maxSteps)"
+                appendLog("Reached step cap ($maxSteps).")
                 updateNotification("Finished $maxSteps steps")
             } catch (e: Exception) {
                 lastBrainStatus = "brain error: ${e.message}"
+                appendLog("Error: ${e.message}")
                 updateNotification("Error: ${(e.message ?: "").take(45)}")
+            } finally {
+                pendingGate = null
+                brainRunning.set(false)
             }
         }.start()
     }
 
-    private fun isRiskyAction(tool: String, args: JSONObject, screenText: String): Boolean {
+    private fun riskyReasonForAction(tool: String, args: JSONObject, screenText: String): String? {
         val blob = "${tool.lowercase()} ${args.toString().lowercase()}"
-        val riskyWords = listOf("pay", "transfer", "send money", "delete account", "uninstall", "erase", "factory reset", "place order")
-        if (riskyWords.any { blob.contains(it) }) return true
+        val criticalWords = listOf(
+            "pay", "transfer", "send money", "upi", "checkout", "place order",
+            "delete account", "uninstall", "erase", "factory reset", "confirm purchase",
+        )
+        for (w in criticalWords) {
+            if (blob.contains(w)) return "sensitive action matches '$w'"
+        }
         val targetRef = args.optString("target", "")
         if (targetRef.isNotBlank()) {
             val line = screenText.lines().firstOrNull { it.startsWith("$targetRef ") }?.lowercase() ?: ""
-            if (riskyWords.any { line.contains(it) }) return true
+            for (w in criticalWords) {
+                if (line.contains(w)) return "target '$targetRef' matches '$w'"
+            }
         }
-        return false
+        if (tool in listOf("open_url", "android_open_url")) {
+            val url = args.optString("url", "").lowercase()
+            if (url.startsWith("tel:") || url.startsWith("sms:")) {
+                return "outbound call/SMS intent ($url)"
+            }
+        }
+        return null
     }
 
     private fun executeOnDeviceTool(tool: String, args: JSONObject): JSONObject {
         return when (tool) {
-            "tap", "android_tap" -> {
-                val target = args.optString("target", "")
-                val coords = lastRefs[target]
-                if (coords != null) {
-                    performTap(coords.first.toFloat(), coords.second.toFloat())
-                } else if (args.has("x") && args.has("y")) {
-                    performTap(args.getDouble("x").toFloat(), args.getDouble("y").toFloat())
-                } else {
-                    JSONObject().put("ok", false).put("error", "unknown target $target")
-                }
-            }
+            "tap", "android_tap" -> resolveAndGesture(args, longPress = false)
+            "long_press", "android_long_press" -> resolveAndGesture(args, longPress = true)
             "tap_xy", "android_tap_xy" -> performTap(args.getDouble("x").toFloat(), args.getDouble("y").toFloat())
             "type", "android_type" -> {
                 val target = args.optString("target", "")
                 if (target.isNotBlank()) {
-                    lastRefs[target]?.let {
+                    resolveTargetCoords(target)?.let {
                         performTap(it.first.toFloat(), it.second.toFloat())
                         Thread.sleep(250)
                     }
                 }
                 performType(args.optString("text", ""), args.optBoolean("submit", false))
             }
+            "clear_text", "android_clear_text" -> performType("", submit = false)
             "key", "android_key" -> performKey(args.optString("key", "back"))
-            "open_app", "android_open_app" -> openApp(args.optString("package_or_name", args.optString("app", "")))
+            "scroll", "android_scroll" -> performScrollDirection(args.optString("direction", "down"))
             "swipe", "android_swipe" -> performSwipe(
                 args.optDouble("x1", 540.0).toFloat(),
                 args.optDouble("y1", 1600.0).toFloat(),
@@ -246,12 +376,59 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 args.optDouble("y2", 600.0).toFloat(),
                 args.optLong("duration_ms", 300L),
             )
+            "open_app", "android_open_app" -> openApp(args.optString("package_or_name", args.optString("app", "")))
+            "list_apps", "android_list_apps" -> listLaunchableApps(args.optString("query", ""))
+            "open_settings", "android_open_settings" -> openSettingsPanel(args.optString("panel", "main"))
+            "open_url", "android_open_url" -> openUrl(args.optString("url", ""))
+            "set_volume", "android_volume" -> setVolumeLevel(args.optString("stream", "media"), args.optInt("percent", 50))
+            "get_notifications", "android_notifications" -> OrvimaNotificationService.snapshotJson()
+            "get_clipboard", "android_get_clipboard" -> getClipboardText()
+            "set_clipboard", "android_set_clipboard" -> setClipboardText(args.optString("text", ""))
+            "device_status", "android_device_status" -> getDeviceStatus()
+            "wait" -> {
+                val ms = args.optLong("ms", 1000L).coerceIn(100L, 5000L)
+                Thread.sleep(ms)
+                JSONObject().put("ok", true).put("waited_ms", ms)
+            }
             else -> JSONObject().put("ok", false).put("error", "unsupported tool $tool")
         }
     }
 
+    private fun resolveTargetCoords(target: String): Pair<Int, Int>? {
+        lastRefs[target]?.let { return it }
+        val snap = captureSnapshot(false)
+        val arr = snap.optJSONArray("elements") ?: return null
+        val q = target.trim().lowercase()
+        for (i in 0 until arr.length()) {
+            val el = arr.getJSONObject(i)
+            val ref = el.getString("ref")
+            val c = el.getJSONArray("center")
+            val pair = Pair(c.getInt(0), c.getInt(1))
+            lastRefs[ref] = pair
+            if (ref.equals(target, ignoreCase = true) || el.optString("label", "").lowercase().contains(q)) {
+                return pair
+            }
+        }
+        return null
+    }
+
+    private fun resolveAndGesture(args: JSONObject, longPress: Boolean): JSONObject {
+        val target = args.optString("target", "")
+        val coords = if (target.isNotBlank()) resolveTargetCoords(target) else null
+        return if (coords != null) {
+            if (longPress) performLongPress(coords.first.toFloat(), coords.second.toFloat())
+            else performTap(coords.first.toFloat(), coords.second.toFloat())
+        } else if (args.has("x") && args.has("y")) {
+            val x = args.getDouble("x").toFloat()
+            val y = args.getDouble("y").toFloat()
+            if (longPress) performLongPress(x, y) else performTap(x, y)
+        } else {
+            JSONObject().put("ok", false).put("error", "unknown target '$target'")
+        }
+    }
+
     private fun callBrainLlm(brainUrl: String, apiKey: String, model: String, prompt: String, screenshotB64: String): JSONObject {
-        val sys = "You are Orvima's on-device Android Brain. Pick one JSON action from tools: tap(target='a1'), type(text, submit), key(key='back'|'home'), open_app(package_or_name), swipe(x1,y1,x2,y2), or return {\"done\":true,\"summary\":\"...\"}."
+        val sys = "You are Orvima's on-device Android OS controller. Pick ONE JSON tool action from the list provided or {\"done\":true,\"summary\":\"...\"}."
         val jsonType = "application/json; charset=utf-8".toMediaType()
         val key = apiKey.trim()
 
@@ -302,12 +479,24 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 }
             }
             else -> {
-                val base = brainUrl.trim().trimEnd('/').ifEmpty { "http://192.168.31.32:8765/v1" }
-                val m = model.ifBlank { if (key.isBlank()) "bhaasm-v2" else "gpt-4o-mini" }
+                val base = brainUrl.trim().trimEnd('/').ifEmpty { "http://192.168.31.133:11434/v1" }
+                val m = model.ifBlank {
+                    when {
+                        key.startsWith("gsk_") -> "llama-3.3-70b-versatile"
+                        key.startsWith("sk-or-v1-") -> "anthropic/claude-sonnet-4"
+                        key.isBlank() && base.contains("11434") -> "bhaasm:v2.1"
+                        key.isBlank() -> "bhaasm-v2"
+                        else -> "gpt-4o-mini"
+                    }
+                }
                 val msgs = JSONArray()
                     .put(JSONObject().put("role", "system").put("content", sys))
                     .put(JSONObject().put("role", "user").put("content", prompt))
-                val body = JSONObject().put("model", m).put("temperature", 0).put("messages", msgs)
+                val body = JSONObject()
+                    .put("model", m)
+                    .put("temperature", 0)
+                    .put("think", false)
+                    .put("messages", msgs)
                 val reqBuilder = Request.Builder().url("$base/chat/completions").post(body.toString().toRequestBody(jsonType))
                 if (key.isNotEmpty()) reqBuilder.addHeader("Authorization", "Bearer $key")
                 client.newCall(reqBuilder.build()).execute().use { resp ->
@@ -337,7 +526,6 @@ class OrvimaAccessibilityService : AccessibilityService() {
             }
             mgr.notify(4810, buildNotification(text))
         } catch (_: Exception) {
-            // Do not crash AccessibilityService if notifications are denied on Android 13+
         }
     }
 
@@ -385,7 +573,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
         val req = Request.Builder().url(url).build()
         webSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                connectionState = "connected ($url)"
+                connectionState = "connected ($deviceId)"
                 val dm: DisplayMetrics = resources.displayMetrics
                 val hello = JSONObject()
                     .put("type", "register")
@@ -415,7 +603,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                connectionState = "retrying: ${t.message ?: "error"}"
+                connectionState = "retrying (${t.javaClass.simpleName})"
                 scheduleReconnect()
             }
 
@@ -438,6 +626,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
             when (action) {
                 "snapshot" -> captureSnapshot(params.optBoolean("tappable", false))
                 "tap_xy" -> performTap(params.getDouble("x").toFloat(), params.getDouble("y").toFloat())
+                "long_press" -> performLongPress(params.getDouble("x").toFloat(), params.getDouble("y").toFloat())
                 "swipe" -> performSwipe(
                     params.getDouble("x1").toFloat(),
                     params.getDouble("y1").toFloat(),
@@ -445,10 +634,32 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     params.getDouble("y2").toFloat(),
                     params.optLong("duration_ms", 300L),
                 )
-                "type" -> performType(params.optString("text", ""), params.optBoolean("submit", false))
+                "scroll" -> performScrollDirection(params.optString("direction", "down"))
+                "type" -> {
+                    val target = params.optString("target", "")
+                    if (target.isNotBlank()) {
+                        resolveTargetCoords(target)?.let {
+                            performTap(it.first.toFloat(), it.second.toFloat())
+                            Thread.sleep(250)
+                        }
+                    }
+                    performType(params.optString("text", ""), params.optBoolean("submit", false))
+                }
                 "key" -> performKey(params.optString("key", "back"))
                 "list_apps" -> listLaunchableApps(params.optString("query", ""))
                 "open_app" -> openApp(params.optString("package_or_name", ""))
+                "open_settings" -> openSettingsPanel(params.optString("panel", "main"))
+                "open_url" -> openUrl(params.optString("url", ""))
+                "set_volume" -> setVolumeLevel(params.optString("stream", "media"), params.optInt("percent", 50))
+                "get_notifications" -> OrvimaNotificationService.snapshotJson()
+                "dismiss_notification" -> {
+                    val key = params.optString("key", "")
+                    OrvimaNotificationService.instance?.cancelNotification(key)
+                    JSONObject().put("ok", true).put("key", key)
+                }
+                "get_clipboard" -> getClipboardText()
+                "set_clipboard" -> setClipboardText(params.optString("text", ""))
+                "device_status" -> getDeviceStatus()
                 "screenshot" -> captureScreenshot()
                 else -> JSONObject().put("ok", false).put("error", "unknown daemon action: $action")
             }
@@ -458,19 +669,34 @@ class OrvimaAccessibilityService : AccessibilityService() {
     }
 
     private fun captureSnapshot(tappableOnly: Boolean): JSONObject {
-        val root = rootInActiveWindow
-            ?: return JSONObject().put("ok", false).put("error", "no active window")
+        val activeRoot = rootInActiveWindow
+        val allRoots = mutableListOf<AccessibilityNodeInfo>()
+        if (activeRoot != null) allRoots.add(activeRoot)
+        try {
+            for (win in windows ?: emptyList()) {
+                val r = win.root
+                if (r != null && allRoots.none { it == r }) {
+                    allRoots.add(r)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (allRoots.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "no active window")
+        }
+
         val arr = JSONArray()
         var counter = 0
 
         fun walk(node: AccessibilityNodeInfo?) {
-            if (node == null) return
+            if (node == null || counter >= 80) return
             val rect = Rect()
             node.getBoundsInScreen(rect)
             val clickable = node.isClickable
             val editable = node.isEditable
             val focusable = node.isFocusable
             val enabled = node.isEnabled
+            val scrollable = node.isScrollable
             val text = (node.text?.toString() ?: "").trim()
             val desc = (node.contentDescription?.toString() ?: "").trim()
             val label = (if (text.isNotEmpty()) text else desc).replace("\n", " / ")
@@ -484,6 +710,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     append(if (focusable) 'F' else '-')
                     append(if (enabled) 'E' else 'x')
                     append(if (editable) 'I' else '-')
+                    append(if (scrollable) 'S' else '-')
                 }
                 val item = JSONObject()
                     .put("ref", "a$counter")
@@ -502,10 +729,12 @@ class OrvimaAccessibilityService : AccessibilityService() {
             }
         }
 
-        walk(root)
+        for (r in allRoots) {
+            walk(r)
+        }
         return JSONObject()
             .put("ok", true)
-            .put("window", root.packageName?.toString() ?: "")
+            .put("window", activeRoot?.packageName?.toString() ?: allRoots.firstOrNull()?.packageName?.toString() ?: "")
             .put("elements", arr)
     }
 
@@ -516,6 +745,13 @@ class OrvimaAccessibilityService : AccessibilityService() {
         return JSONObject().put("ok", ok).put("x", x.toInt()).put("y", y.toInt())
     }
 
+    private fun performLongPress(x: Float, y: Float): JSONObject {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 680L)
+        val ok = dispatchBlockingGesture(GestureDescription.Builder().addStroke(stroke).build())
+        return JSONObject().put("ok", ok).put("long_press", true).put("x", x.toInt()).put("y", y.toInt())
+    }
+
     private fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): JSONObject {
         val path = Path().apply {
             moveTo(x1, y1)
@@ -524,6 +760,18 @@ class OrvimaAccessibilityService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(50L, 2000L))
         val ok = dispatchBlockingGesture(GestureDescription.Builder().addStroke(stroke).build())
         return JSONObject().put("ok", ok)
+    }
+
+    private fun performScrollDirection(direction: String): JSONObject {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        return when (direction.lowercase()) {
+            "up" -> performSwipe(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.72f, 320L)
+            "left" -> performSwipe(w * 0.8f, h * 0.5f, w * 0.2f, h * 0.5f, 300L)
+            "right" -> performSwipe(w * 0.2f, h * 0.5f, w * 0.8f, h * 0.5f, 300L)
+            else -> performSwipe(w * 0.5f, h * 0.72f, w * 0.5f, h * 0.28f, 320L)
+        }
     }
 
     private fun dispatchBlockingGesture(gesture: GestureDescription): Boolean {
@@ -548,18 +796,27 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
     private fun performType(text: String, submit: Boolean): JSONObject {
         val root = rootInActiveWindow ?: return JSONObject().put("ok", false).put("error", "no active window")
-        fun findEditable(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        fun findEditable(n: AccessibilityNodeInfo?, preferFocused: Boolean): AccessibilityNodeInfo? {
             if (n == null) return null
-            if (n.isEditable && (n.isFocused || n.isEnabled)) return n
+            if (n.isEditable && n.isEnabled && (!preferFocused || n.isFocused)) return n
             for (i in 0 until n.childCount) {
-                val hit = findEditable(n.getChild(i))
+                val hit = findEditable(n.getChild(i), preferFocused)
                 if (hit != null) return hit
             }
             return null
         }
-        val target = findEditable(root) ?: return JSONObject().put("ok", false).put("error", "no editable field found")
+        val target = findEditable(root, preferFocused = true)
+            ?: findEditable(root, preferFocused = false)
+            ?: return JSONObject().put("ok", false).put("error", "no editable field found")
+
+        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!ok && text.isNotEmpty()) {
+            // Clipboard paste fallback for WebViews, Compose, or custom editors
+            setClipboardText(text)
+            ok = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }
         if (ok && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         }
@@ -567,15 +824,154 @@ class OrvimaAccessibilityService : AccessibilityService() {
     }
 
     private fun performKey(key: String): JSONObject {
-        val action = when (key.lowercase()) {
+        val k = key.lowercase().trim()
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        when (k) {
+            "volume_up" -> {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                return JSONObject().put("ok", true).put("key", k)
+            }
+            "volume_down" -> {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                return JSONObject().put("ok", true).put("key", k)
+            }
+            "volume_mute", "mute" -> {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+                return JSONObject().put("ok", true).put("key", k)
+            }
+            "media_play_pause", "play_pause" -> {
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+                return JSONObject().put("ok", true).put("key", k)
+            }
+            "media_next", "next_track" -> {
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT))
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_NEXT))
+                return JSONObject().put("ok", true).put("key", k)
+            }
+            "media_prev", "previous_track" -> {
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                return JSONObject().put("ok", true).put("key", k)
+            }
+        }
+        val action = when (k) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+            "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
+            "split_screen" -> GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
+            "screenshot" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_TAKE_SCREENSHOT else GLOBAL_ACTION_BACK
             "power", "lock" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN else GLOBAL_ACTION_POWER_DIALOG
             else -> GLOBAL_ACTION_BACK
         }
-        return JSONObject().put("ok", performGlobalAction(action)).put("key", key)
+        return JSONObject().put("ok", performGlobalAction(action)).put("key", k)
+    }
+
+    private fun setVolumeLevel(stream: String, percent: Int): JSONObject {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val s = when (stream.lowercase().trim()) {
+            "ring" -> AudioManager.STREAM_RING
+            "alarm" -> AudioManager.STREAM_ALARM
+            "call", "voice" -> AudioManager.STREAM_VOICE_CALL
+            else -> AudioManager.STREAM_MUSIC
+        }
+        val max = audio.getStreamMaxVolume(s).coerceAtLeast(1)
+        val clampedPct = percent.coerceIn(0, 100)
+        val target = ((clampedPct / 100.0) * max).toInt().coerceIn(0, max)
+        audio.setStreamVolume(s, target, AudioManager.FLAG_SHOW_UI)
+        return JSONObject()
+            .put("ok", true)
+            .put("stream", stream)
+            .put("volume", target)
+            .put("max", max)
+            .put("percent", clampedPct)
+    }
+
+    private fun getClipboardText(): JSONObject {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        return try {
+            val txt = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
+            JSONObject().put("ok", true).put("text", txt)
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "clipboard unavailable")
+        }
+    }
+
+    private fun setClipboardText(text: String): JSONObject {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val latch = CountDownLatch(1)
+        var ok = false
+        handler.post {
+            try {
+                cm.setPrimaryClip(ClipData.newPlainText("orvima", text))
+                ok = true
+            } catch (_: Exception) {
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return JSONObject().put("ok", ok).put("len", text.length)
+    }
+
+    private fun openSettingsPanel(panel: String): JSONObject {
+        val act = when (panel.lowercase().trim()) {
+            "wifi", "internet" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else Settings.ACTION_WIFI_SETTINGS
+            "volume" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_VOLUME else Settings.ACTION_SOUND_SETTINGS
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "display" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound" -> Settings.ACTION_SOUND_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "apps" -> Settings.ACTION_APPLICATION_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "notifications" -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        val intent = Intent(act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+        Thread.sleep(900)
+        return JSONObject().put("ok", true).put("panel", panel)
+    }
+
+    private fun openUrl(rawUrl: String): JSONObject {
+        val u = rawUrl.trim()
+        if (u.isEmpty()) return JSONObject().put("ok", false).put("error", "empty url")
+        val normalized = if ("://" in u || u.startsWith("tel:") || u.startsWith("mailto:") || u.startsWith("sms:")) u else "https://$u"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+        Thread.sleep(900)
+        return JSONObject().put("ok", true).put("url", normalized)
+    }
+
+    fun getDeviceStatus(): JSONObject {
+        val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val charging = bm.isCharging
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val mediaMax = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val mediaVolPct = ((audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / mediaMax) * 100f).toInt()
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val dm = resources.displayMetrics
+        return JSONObject()
+            .put("ok", true)
+            .put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
+            .put("android_version", Build.VERSION.RELEASE ?: "")
+            .put("battery_pct", pct)
+            .put("charging", charging)
+            .put("wifi", wifi)
+            .put("screen_on", pm.isInteractive)
+            .put("media_volume_pct", mediaVolPct)
+            .put("screen", "${dm.widthPixels}x${dm.heightPixels}")
+            .put("foreground_app", rootInActiveWindow?.packageName?.toString() ?: "")
+            .put("accessibility_active", true)
+            .put("notifications_active", OrvimaNotificationService.instance != null)
+            .put("ws_state", connectionState)
     }
 
     private fun listLaunchableApps(query: String): JSONObject {
@@ -583,10 +979,16 @@ class OrvimaAccessibilityService : AccessibilityService() {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val infos = packageManager.queryIntentActivities(intent, 0)
         val pkgs = JSONArray()
-        infos.map { it.activityInfo.packageName }.distinct().sorted().forEach { pkg ->
-            if (q.isEmpty() || pkg.lowercase().contains(q)) pkgs.put(pkg)
+        val labels = JSONArray()
+        infos.distinctBy { it.activityInfo.packageName }.sortedBy { it.activityInfo.packageName }.forEach { info ->
+            val pkg = info.activityInfo.packageName
+            val lbl = info.loadLabel(packageManager).toString()
+            if (q.isEmpty() || pkg.lowercase().contains(q) || lbl.lowercase().contains(q)) {
+                pkgs.put(pkg)
+                labels.put(JSONObject().put("package", pkg).put("label", lbl))
+            }
         }
-        return JSONObject().put("ok", true).put("packages", pkgs)
+        return JSONObject().put("ok", true).put("packages", pkgs).put("apps", labels)
     }
 
     private fun openApp(packageOrName: String): JSONObject {
@@ -611,8 +1013,6 @@ class OrvimaAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return JSONObject().put("ok", false).put("error", "screenshot requires Android 11+ (API 30)")
         }
-        // Android 11+ enforces ~1s cooldown between takeScreenshot() calls (error code 3).
-        // Serving the cached PNG within 900ms keeps live AnyDesk polling smooth without hitting cooldown.
         synchronized(screenshotLock) {
             val now = System.currentTimeMillis()
             if (cachedScreenshotB64.isNotEmpty() && now - cachedScreenshotAt < 900L) {

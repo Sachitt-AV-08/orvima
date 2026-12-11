@@ -224,6 +224,7 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "android_snapshot": ToolBehaviour(True, False, True, False, "reads Android accessibility tree; read-only"),
     "android_screenshot": ToolBehaviour(True, False, True, False, "captures Android screen PNG; read-only"),
     "android_tap": ToolBehaviour(False, True, False, False, "taps an Android UI element; changes phone state"),
+    "android_long_press": ToolBehaviour(False, True, False, False, "long-presses an Android UI element; changes state"),
     "android_tap_xy": ToolBehaviour(False, True, False, False, "taps Android screen coordinates; changes phone state"),
     "android_type": ToolBehaviour(False, True, False, False, "types text on Android phone; changes phone state"),
     "android_swipe": ToolBehaviour(False, False, False, False, "swipes Android touchscreen; changes scroll/screen"),
@@ -231,6 +232,14 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "android_key": ToolBehaviour(False, True, False, False, "sends Android hardware keyevent; changes state"),
     "android_list_apps": ToolBehaviour(True, False, True, False, "lists installed Android packages; read-only"),
     "android_open_app": ToolBehaviour(False, False, True, False, "launches an installed Android app"),
+    "android_device_status": ToolBehaviour(
+        True, False, True, False, "reads Android battery, volume, and foreground app; read-only"
+    ),
+    "android_notifications": ToolBehaviour(True, False, True, False, "reads active Android notifications; read-only"),
+    "android_volume": ToolBehaviour(False, False, True, False, "sets Android system audio volume"),
+    "android_clipboard": ToolBehaviour(False, False, True, False, "reads or writes Android clipboard"),
+    "android_open_settings": ToolBehaviour(False, False, True, False, "opens an Android system Settings panel"),
+    "android_open_url": ToolBehaviour(False, True, False, True, "opens a URL or deep link intent on Android"),
     # Remote Desktop (AnyDesk-style) tools
     "desktop_snapshot": ToolBehaviour(True, False, True, False, "captures desktop screenshot and OCR text; read-only"),
     "desktop_click": ToolBehaviour(False, True, False, False, "clicks desktop coordinates; changes OS state"),

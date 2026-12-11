@@ -286,3 +286,66 @@ def test_chat_backend_resolution_and_api_chat(monkeypatch) -> None:
     assert r_stream.status_code == 200
     assert "Hi " in r_stream.text and "live!" in r_stream.text
 
+
+def test_full_device_android_tools_and_sentinel(monkeypatch) -> None:
+    import threading
+    import time
+
+    from orvima.sentinel_gate import make_gate
+
+    gate = make_gate()
+    assert gate.check("android_device_status", {}).allowed is True
+    assert gate.check("android_notifications", {}).allowed is True
+    assert gate.check("android_volume", {"stream": "media", "percent": 40}).allowed is True
+    assert gate.check("android_open_settings", {"panel": "wifi"}).allowed is True
+    assert gate.check("android_long_press", {"target": "Settings"}).allowed is True
+    assert gate.check("android_long_press", {"target": "Delete Account"}).allowed is False
+
+    monkeypatch.setenv("ORVIMA_API_TOKEN", "")
+    client = TestClient(create_app())
+
+    def _phone_loop(ws) -> None:
+        ws.receive_json()
+        ws.send_json({"type": "register", "model": "Pixel 9", "android_version": "15", "sdk": 35})
+        ws.receive_json()
+        while True:
+            try:
+                req = ws.receive_json()
+            except Exception:
+                break
+            act = req.get("action")
+            if act == "device_status":
+                ws.send_json({"id": req["id"], "result": {"ok": True, "battery_pct": 88, "wifi": True}})
+            elif act == "get_notifications":
+                ws.send_json({
+                    "id": req["id"],
+                    "result": {"ok": True, "count": 1, "notifications": [{"title": "OTP", "text": "1234"}]},
+                })
+            elif act == "set_volume":
+                ws.send_json({"id": req["id"], "result": {"ok": True, "percent": req["params"]["percent"]}})
+            elif act == "open_settings":
+                ws.send_json({"id": req["id"], "result": {"ok": True, "panel": req["params"]["panel"]}})
+
+    with client.websocket_connect("/ws/android/pixel9-full") as ws:
+        t = threading.Thread(target=_phone_loop, args=(ws,), daemon=True)
+        t.start()
+        for _ in range(20):
+            if client.get("/api/android/daemon/status").json()["count"] >= 1:
+                break
+            time.sleep(0.05)
+
+        st = android.android_device_status(device="daemon:pixel9-full")
+        assert st["ok"] is True and st["battery_pct"] == 88
+
+        nt = android.android_notifications(device="daemon:pixel9-full")
+        assert nt["ok"] is True and nt["count"] == 1
+
+        vol = android.android_volume("media", 35, device="daemon:pixel9-full")
+        assert vol["ok"] is True and vol["percent"] == 35
+
+        op = android.android_open_settings("wifi", device="daemon:pixel9-full")
+        assert op["ok"] is True and op["panel"] == "wifi"
+        ws.close()
+        t.join(timeout=2.0)
+
+

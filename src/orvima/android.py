@@ -40,14 +40,14 @@ _KEYCODES = {
 }
 
 _ANDROID_SYSTEM_PROMPT = (
-    "You are the step-planner for Orvima controlling a real Android phone over ADB. "
-    "Given the user's goal, the recent action history, and the current accessibility tree "
-    "(and optional screenshot), return ONLY one JSON object: either "
+    "You are the step-planner for Orvima controlling a real Android phone (via Accessibility Daemon or ADB). "
+    "Given the user's goal, action history, and current accessibility tree (plus optional screenshot), "
+    "return ONLY one JSON object: either "
     '{"tool": "<name>", "args": {...}} for the next action, or '
     '{"done": true, "summary": "..."} once the goal is complete or safely impossible. '
-    "Rules: start with android_snapshot if no screen tree is visible yet; prefer tapping "
-    "refs like 'a4' from the latest android_snapshot; use android_open_app to launch an app "
-    "by package/name; wait/re-snapshot after tapping before verifying."
+    "Tools: android_snapshot, android_tap, android_long_press, android_type, android_scroll, android_swipe, "
+    "android_key, android_open_app, android_list_apps, android_device_status, android_notifications, "
+    "android_volume, android_clipboard, android_open_settings, android_open_url."
 )
 
 
@@ -585,12 +585,113 @@ def android_open_app(package_or_name: str, device: str = "") -> dict:
         return {"ok": False, "device": device, "error": str(exc)}
 
 
+def android_long_press(target: str, device: str = "", first: bool = False, settle_s: float = 0.6) -> dict:
+    """Long-press an Android UI element by ref (`a4`) or label substring."""
+    try:
+        kind, target_id = _resolve_backend(device)
+        ref_key = f"daemon:{target_id}" if kind == "daemon" else target_id
+        node = _resolve_target(ref_key, target, first=first)
+        x, y = node["center"]
+        if kind == "daemon":
+            res = DAEMON_HUB.call(target_id, "long_press", {"x": x, "y": y})
+            if not res.get("ok"):
+                return res
+        else:
+            _adb("shell", "input", "swipe", str(x), str(y), str(x), str(y), "650", device=target_id)
+        if settle_s > 0:
+            time.sleep(settle_s)
+        return {"ok": True, "device": ref_key, "ref": node["ref"], "label": node["label"], "x": x, "y": y}
+    except Exception as exc:
+        return {"ok": False, "device": device, "error": str(exc)}
+
+
+def android_device_status(device: str = "") -> dict:
+    """Read battery, Wi-Fi, screen power, media volume, and foreground app on Android."""
+    try:
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            return DAEMON_HUB.call(target_id, "device_status", {})
+        bat = _adb("shell", "dumpsys", "battery", device=target_id, check=False)
+        lvl_m = re.search(r"level:\s*(\d+)", bat)
+        return {
+            "ok": True,
+            "device": target_id,
+            "battery_pct": int(lvl_m.group(1)) if lvl_m else -1,
+            "transport": "adb",
+        }
+    except Exception as exc:
+        return {"ok": False, "device": device, "error": str(exc)}
+
+
+def android_notifications(device: str = "") -> dict:
+    """Read active phone notifications via the Android Notification Reader service."""
+    try:
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            return DAEMON_HUB.call(target_id, "get_notifications", {})
+        out = _adb("shell", "dumpsys", "notification", "--noredact", device=target_id, check=False)
+        return {"ok": True, "device": target_id, "raw_snippet": out[:1200]}
+    except Exception as exc:
+        return {"ok": False, "device": device, "error": str(exc)}
+
+
+def android_volume(stream: str = "media", percent: int = 50, device: str = "") -> dict:
+    """Set Android audio volume (`media`, `ring`, `alarm`, `call`) to 0-100%."""
+    try:
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            return DAEMON_HUB.call(target_id, "set_volume", {"stream": stream, "percent": int(percent)})
+        idx = int(max(0, min(15, round((int(percent) / 100.0) * 15))))
+        _adb("shell", "cmd", "media_session", "volume", "--set", str(idx), device=target_id, check=False)
+        return {"ok": True, "device": target_id, "stream": stream, "percent": int(percent)}
+    except Exception as exc:
+        return {"ok": False, "device": device, "error": str(exc)}
+
+
+def android_clipboard(text: str = "", device: str = "") -> dict:
+    """Read Android clipboard when `text` is empty, or write `text` to clipboard."""
+    try:
+        kind, target_id = _resolve_backend(device)
+        if kind != "daemon":
+            return {"ok": False, "device": target_id, "error": "clipboard requires Accessibility Daemon"}
+        if text:
+            return DAEMON_HUB.call(target_id, "set_clipboard", {"text": text})
+        return DAEMON_HUB.call(target_id, "get_clipboard", {})
+    except Exception as exc:
+        return {"ok": False, "device": device, "error": str(exc)}
+
+
+def android_open_settings(panel: str = "main", device: str = "") -> dict:
+    """Open an Android Settings panel (`wifi`, `bluetooth`, `display`, `sound`, `battery`, `apps`)."""
+    try:
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            return DAEMON_HUB.call(target_id, "open_settings", {"panel": panel})
+        _adb("shell", "am", "start", "-a", "android.settings.SETTINGS", device=target_id)
+        return {"ok": True, "device": target_id, "panel": panel}
+    except Exception as exc:
+        return {"ok": False, "device": device, "error": str(exc)}
+
+
+def android_open_url(url: str, device: str = "") -> dict:
+    """Open a web URL or deep link on the Android device."""
+    try:
+        kind, target_id = _resolve_backend(device)
+        if kind == "daemon":
+            return DAEMON_HUB.call(target_id, "open_url", {"url": url})
+        _adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, device=target_id)
+        return {"ok": True, "device": target_id, "url": url}
+    except Exception as exc:
+        return {"ok": False, "device": device, "error": str(exc)}
+
+
 ANDROID_TOOLS = (
     android_devices,
     android_connect,
     android_snapshot,
     android_screenshot,
     android_tap,
+    android_long_press,
     android_tap_xy,
     android_type,
     android_swipe,
@@ -598,6 +699,12 @@ ANDROID_TOOLS = (
     android_key,
     android_list_apps,
     android_open_app,
+    android_device_status,
+    android_notifications,
+    android_volume,
+    android_clipboard,
+    android_open_settings,
+    android_open_url,
 )
 
 ANDROID_TOOL_NAMES = frozenset(fn.__name__ for fn in ANDROID_TOOLS)

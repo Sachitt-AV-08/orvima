@@ -121,13 +121,20 @@ _FIRST_PARTY_POLICY_MAP: dict[str, str] = {
     "android_devices": "browse_list_tabs",
     "android_list_apps": "browse_list_tabs",
     "android_snapshot": "browse_snapshot",
+    "android_device_status": "browse_snapshot",
+    "android_notifications": "browse_snapshot",
     "android_screenshot": "browse_screenshot",
     "android_scroll": "browse_scroll",
     "android_swipe": "browse_scroll",
     "android_open_app": "browse_navigate",
+    "android_open_settings": "browse_navigate",
+    "android_open_url": "browse_navigate",
     "android_tap": "browse_click",
+    "android_long_press": "browse_click",
     "android_tap_xy": "browse_click",
     "android_type": "browse_type",
+    "android_clipboard": "browse_type",
+    "android_volume": "browse_select",
     "android_key": "browse_press",
     "desktop_peers": "browse_list_tabs",
     "desktop_snapshot": "browse_snapshot",
@@ -147,7 +154,7 @@ def _map_tool_for_policy(tool: str, args: Mapping[str, Any] | None) -> tuple[str
         return tool, raw_args
 
     normalized = dict(raw_args)
-    if tool in ("android_tap", "desktop_click") and not normalized.get("selector"):
+    if tool in ("android_tap", "android_long_press", "desktop_click") and not normalized.get("selector"):
         label = (
             normalized.get("target_label")
             or normalized.get("target")
@@ -155,13 +162,19 @@ def _map_tool_for_policy(tool: str, args: Mapping[str, Any] | None) -> tuple[str
         )
         if label:
             normalized["selector"] = str(label)
-    elif tool in ("android_type", "desktop_type") and not normalized.get("selector"):
+    elif tool in ("android_type", "android_clipboard", "desktop_type") and not normalized.get("selector"):
         label = normalized.get("target_label") or normalized.get("target") or "input"
         normalized["selector"] = str(label)
-    elif tool == "android_open_app":
-        app = str(normalized.get("package_or_name") or normalized.get("app") or "").strip()
+    elif tool in ("android_open_app", "android_open_settings", "android_open_url"):
+        app = str(
+            normalized.get("url")
+            or normalized.get("panel")
+            or normalized.get("package_or_name")
+            or normalized.get("app")
+            or ""
+        ).strip()
         if app:
-            normalized.setdefault("url", f"app://{app}")
+            normalized.setdefault("url", app if "://" in app else f"app://{app}")
             normalized.setdefault("selector", app)
     elif tool in ("android_key", "desktop_hotkey"):
         keys = normalized.get("keys") or normalized.get("key") or ""
