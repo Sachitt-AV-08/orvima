@@ -434,7 +434,14 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
         val rawReply = when {
             key.startsWith("AIza") || key.startsWith("AQ.") -> {
-                val m = model.ifBlank { "gemini-3-flash-preview" }
+                val primary = model.ifBlank { "gemini-3.5-flash-lite" }
+                val candidates = listOf(
+                    primary,
+                    "gemini-3.5-flash-lite",
+                    "gemini-3-flash-preview",
+                    "gemini-flash-lite-latest",
+                    "gemini-flash-latest",
+                ).distinct()
                 val parts = JSONArray().put(JSONObject().put("text", "$sys\n\n$prompt"))
                 if (screenshotB64.isNotEmpty()) {
                     parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", screenshotB64)))
@@ -442,16 +449,29 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 val body = JSONObject()
                     .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
                     .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json"))
-                val req = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
-                    .post(body.toString().toRequestBody(jsonType))
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    val raw = resp.body?.string() ?: "{}"
-                    if (!resp.isSuccessful) throw RuntimeException("Gemini HTTP ${resp.code}: ${raw.take(180)}")
-                    val root = JSONObject(raw)
-                    root.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+                var lastErr = "Gemini request failed"
+                var successText: String? = null
+                for (m in candidates) {
+                    val req = Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
+                        .post(body.toString().toRequestBody(jsonType))
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string() ?: "{}"
+                        if (resp.isSuccessful) {
+                            val root = JSONObject(raw)
+                            successText = root.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+                            return@use
+                        }
+                        lastErr = "Gemini HTTP ${resp.code} ($m): ${raw.take(180)}"
+                        if (resp.code !in listOf(404, 429, 500, 502, 503, 504)) {
+                            throw RuntimeException(lastErr)
+                        }
+                    }
+                    if (successText != null) break
+                    Thread.sleep(400)
                 }
+                successText ?: throw RuntimeException(lastErr)
             }
             key.startsWith("sk-ant-") -> {
                 val m = model.ifBlank { "claude-sonnet-4-20250514" }
@@ -557,7 +577,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
         reconnectQueued.set(false)
         webSocket?.cancel()
         val prefs = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
-        val rawServer = prefs.getString("server_url", "ws://192.168.31.133:8301")!!.trim().trimEnd('/')
+        val isEmu = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") || Build.MODEL.contains("sdk_gphone")
+        val defaultWs = if (isEmu) "ws://10.0.2.2:8301" else "ws://192.168.31.133:8301"
+        val rawServer = prefs.getString("server_url", defaultWs)!!.trim().trimEnd('/')
         val wsBase = when {
             rawServer.startsWith("https://") -> "wss://" + rawServer.removePrefix("https://")
             rawServer.startsWith("http://") -> "ws://" + rawServer.removePrefix("http://")

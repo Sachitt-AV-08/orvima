@@ -265,7 +265,7 @@ class MainActivity : Activity() {
                     brainModelInput.setText("bhaasm-v2")
                 }.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 } }
                 val gemBtn = pillButton("Gemini", "#171C29", "#F5A524") {
-                    brainModelInput.setText("gemini-3-flash-preview")
+                    brainModelInput.setText("gemini-3.5-flash-lite")
                 }.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
                 addView(pcBtn)
                 addView(piBtn)
@@ -389,9 +389,11 @@ class MainActivity : Activity() {
         }
 
         // 5. Remote AnyDesk Relay Card
+        val isEmu = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") || Build.MODEL.contains("sdk_gphone")
+        val defaultWs = if (isEmu) "ws://10.0.2.2:8301" else "ws://192.168.31.133:8301"
         val serverInput = styledInput(
-            "Orvima Server WS (ws://192.168.31.133:8301)",
-            prefs.getString("server_url", "ws://192.168.31.133:8301") ?: "ws://192.168.31.133:8301",
+            "Orvima Server WS ($defaultWs)",
+            prefs.getString("server_url", defaultWs) ?: defaultWs,
         )
         val deviceInput = styledInput(
             "Device ID (e.g. my-phone)",
