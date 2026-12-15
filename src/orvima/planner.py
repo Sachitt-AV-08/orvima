@@ -189,12 +189,12 @@ def resolve_chat_backend(
             return "openai", o_url, "", (m or o_model or "bhaasm:v2.1")
 
     if p in ("auto", "bhaasm"):
-        o_url, o_model = _ollama_available()
-        if o_url and (m or "bhaasm" in o_model.lower()):
-            return "openai", o_url, "", (m or o_model)
         b_url, b_model = _bhaasm_available()
         if b_url:
             return "openai", b_url, "", (m or b_model or "bhaasm-v2")
+        o_url, o_model = _ollama_available()
+        if o_url and (m or "bhaasm" in o_model.lower()):
+            return "openai", o_url, "", (m or o_model)
         if o_url:
             return "openai", o_url, "", (m or o_model)
 
