@@ -241,3 +241,26 @@ def test_v1_chat_media_api_key_and_remote_stream(monkeypatch) -> None:
         assert sresp.status_code == 200
         raw_stream = b"".join(sresp.iter_bytes())
     assert b"--frame\r\nContent-Type: image/jpeg" in raw_stream
+
+
+def test_public_guard_rate_limit_and_token_cap(monkeypatch):
+    import types
+
+    import pytest
+    from fastapi import HTTPException
+    from orvima import api
+
+    api._PUBLIC_RATE_BUCKETS.clear()
+    monkeypatch.setenv("ORVIMA_PUBLIC_RATE_LIMIT", "2")
+    monkeypatch.setenv("ORVIMA_PUBLIC_RATE_WINDOW_S", "60")
+
+    def _req(headers):
+        return types.SimpleNamespace(headers=headers)
+
+    assert api._enforce_public_guard(_req({}), 1024) == 1024
+    assert api._enforce_public_guard(_req({"CF-Connecting-IP": "1.2.3.4", "X-Provider-Key": "k"}), 1024) == 1024
+    assert api._enforce_public_guard(_req({"CF-Connecting-IP": "1.2.3.4"}), 1024) == 512
+    assert api._enforce_public_guard(_req({"CF-Connecting-IP": "1.2.3.4"}), 256) == 256
+    with pytest.raises(HTTPException) as exc:
+        api._enforce_public_guard(_req({"CF-Connecting-IP": "1.2.3.4"}), 256)
+    assert exc.value.status_code == 429

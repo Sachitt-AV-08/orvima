@@ -452,6 +452,39 @@ def _gate_health(active: Any | None) -> dict:
     }
 
 
+_PUBLIC_RATE_BUCKETS: dict[str, list[float]] = {}
+
+
+def _enforce_public_guard(request: Request, max_tokens: int) -> int:
+    """Rate-limit and cap token budget for unauthenticated tunneled public traffic."""
+    forwarded_ip = (
+        request.headers.get("CF-Connecting-IP", "").strip()
+        or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    )
+    has_auth = bool(
+        request.headers.get("X-API-Key", "").strip()
+        or request.headers.get(TOKEN_HEADER, "").strip()
+        or request.headers.get("Authorization", "").strip()
+        or request.headers.get("X-Provider-Key", "").strip()
+    )
+    if not forwarded_ip or has_auth:
+        return max_tokens
+
+    limit = max(1, int(os.environ.get("ORVIMA_PUBLIC_RATE_LIMIT", "20")))
+    window_s = max(10, int(os.environ.get("ORVIMA_PUBLIC_RATE_WINDOW_S", "600")))
+    now = time.monotonic()
+    hits = [t for t in _PUBLIC_RATE_BUCKETS.get(forwarded_ip, []) if now - t < window_s]
+    if len(hits) >= limit:
+        _PUBLIC_RATE_BUCKETS[forwarded_ip] = hits
+        raise HTTPException(
+            status_code=429,
+            detail="Public Pi rate limit reached. Add your own key in Settings & Keys or try again shortly.",
+        )
+    hits.append(now)
+    _PUBLIC_RATE_BUCKETS[forwarded_ip] = hits
+    return min(max_tokens, 512)
+
+
 def _require_token(request: Request) -> None:
     """FastAPI dependency guarding the endpoints that act.
 
@@ -1127,6 +1160,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         if not base:
             raise HTTPException(status_code=503, detail="No Bhaasm, Ollama, or provider key configured.")
 
+        effective_max_tokens = _enforce_public_guard(request, body.max_tokens)
         msgs = _build_chat_messages(body)
         t0 = time.monotonic()
         try:
@@ -1173,7 +1207,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                     f"{base}/messages",
                     data=json.dumps({
                         "model": model_name,
-                        "max_tokens": body.max_tokens,
+                        "max_tokens": effective_max_tokens,
                         "system": sys_txt,
                         "messages": non_sys,
                     }).encode("utf-8"),
@@ -1193,7 +1227,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 payload = json.dumps({
                     "model": model_name,
                     "messages": msgs,
-                    "max_tokens": body.max_tokens,
+                    "max_tokens": effective_max_tokens,
                     "temperature": body.temperature,
                     "think": False,
                     "chat_template_kwargs": {"enable_thinking": False},
@@ -1229,6 +1263,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         )
         if not base:
             raise HTTPException(status_code=503, detail="No Bhaasm, Ollama, or provider key configured.")
+        effective_max_tokens = _enforce_public_guard(request, body.max_tokens)
         msgs = _build_chat_messages(body)
 
         def _sse():
@@ -1252,7 +1287,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             payload = json.dumps({
                 "model": model_name,
                 "messages": msgs,
-                "max_tokens": body.max_tokens,
+                "max_tokens": effective_max_tokens,
                 "temperature": body.temperature,
                 "stream": True,
                 "think": False,
