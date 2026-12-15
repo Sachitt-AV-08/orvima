@@ -77,9 +77,20 @@ export default function PreviewWindow({
     let createdUrl: string | null = null;
     const controller = new AbortController();
 
-    fetch(`${base}/api/remote/frame/${encodeURIComponent(activePeer)}?t=${frameTick}`, {
-      signal: controller.signal,
-    })
+    const path = `/api/remote/frame/${encodeURIComponent(activePeer)}?t=${frameTick}`;
+    const fetchFrame = async () => {
+      try {
+        const localRes = await fetch(`http://127.0.0.1:8301${path}`, { signal: controller.signal });
+        if (localRes.ok && (localRes.headers.get("content-type") || "").startsWith("image/")) {
+          return localRes;
+        }
+      } catch {
+        // fall through to configured backend
+      }
+      return fetch(`${base}${path}`, { signal: controller.signal });
+    };
+
+    fetchFrame()
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const ct = res.headers.get("content-type") || "";
