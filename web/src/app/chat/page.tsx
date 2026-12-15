@@ -68,42 +68,42 @@ const COMPOSER_PRESETS: ComposerPreset[] = [
   {
     id: "chat",
     label: "Chat",
-    tag: "local brain",
-    desc: "Stream code & answers · 0B telemetry",
+    tag: "Private",
+    desc: "Fast answers, writing & code",
     dot: "#3b82f6",
     mode: "chat",
   },
   {
     id: "agent",
-    label: "Device / Chrome",
-    tag: "@pixel / @pc",
-    desc: "Control Chrome, Desktop, or Android APK",
+    label: "Device",
+    tag: "Chrome / Phone",
+    desc: "Control your browser, PC, or Android safely",
     dot: "#4ec9a0",
     mode: "agent",
   },
   {
     id: "3d",
-    label: "3D CAD · Forma",
-    tag: "rtx 5070",
-    desc: "Parametric CAD & GPU STL/renders",
+    label: "3D Model",
+    tag: "3D",
+    desc: "Generate 3D models & renders",
     dot: "#3b82f6",
     mode: "media",
     mediaKind: "3d",
   },
   {
     id: "image",
-    label: "Image Gen",
-    tag: "diffusion",
-    desc: "Local CUDA / GPU image synthesis",
+    label: "Image",
+    tag: "Visual",
+    desc: "Create images on your device",
     dot: "#3b82f6",
     mode: "media",
     mediaKind: "image",
   },
   {
     id: "video",
-    label: "Video / Voice",
-    tag: "gpu media",
-    desc: "Short clip or Edge TTS audio generation",
+    label: "Video & Voice",
+    tag: "Media",
+    desc: "Render short video clips or audio",
     dot: "#4ec9a0",
     mode: "media",
     mediaKind: "video",
@@ -960,20 +960,20 @@ export default function OrvimaChatPage() {
 
         {/* Bottom Nav + Kinetic Telemetry Sparkline Card */}
         <div className="space-y-2.5 border-t border-[#171b27] pt-3 text-xs">
-          <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+          <div className="grid grid-cols-2 gap-1.5 text-xs font-medium">
             <Link
               href="/"
               className="flex items-center gap-1.5 rounded-xl border border-[#1a1f2d] bg-[#0e111a] px-2.5 py-1.5 text-[#98a2b6] hover:text-[#f2f4f8]"
             >
               <Home className="h-3 w-3" />
-              <span>home</span>
+              <span>Home</span>
             </Link>
             <Link
               href="/ide"
               className="flex items-center gap-1.5 rounded-xl border border-[#1a1f2d] bg-[#0e111a] px-2.5 py-1.5 text-[#98a2b6] hover:text-[#f2f4f8]"
             >
               <Layers className="h-3 w-3" />
-              <span>ide</span>
+              <span>Studio</span>
             </Link>
           </div>
 
@@ -983,18 +983,18 @@ export default function OrvimaChatPage() {
               setSettingsOpen((v) => !v);
               setMobileRailOpen(false);
             }}
-            className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left font-mono text-[11px] text-[#98a2b6] hover:bg-[#121622] hover:text-[#f2f4f8]"
+            className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[#98a2b6] hover:bg-[#121622] hover:text-[#f2f4f8]"
           >
             <span className="inline-flex items-center gap-2">
               <Settings className="h-3.5 w-3.5" />
-              <span>keys &amp; url</span>
+              <span>Settings &amp; Keys</span>
             </span>
           </button>
 
           <div className="space-y-2 rounded-2xl border border-[#1b2030] bg-[#0d1018] p-3">
-            <div className="flex items-center justify-between font-mono text-[11px]">
+            <div className="flex items-center justify-between text-xs">
               <span className="truncate font-medium text-[#dce2ee]">
-                {online === null ? "connecting" : online ? "bhaasm ready" : "offline"}
+                {online === null ? "Connecting..." : online ? "Orvima ready" : "Offline"}
               </span>
               <span className={`inline-flex items-center gap-1.5 ${activeEngineTone}`}>
                 <span className={`h-1.5 w-1.5 rounded-full ${activeEngineDot}`} />
@@ -1500,18 +1500,18 @@ export default function OrvimaChatPage() {
                           setSelectedModel("");
                         }
                       }}
-                      className="max-w-[165px] truncate rounded-full border border-white/10 bg-[#080a10]/50 px-2.5 py-1.5 font-mono text-[11px] text-[#9aa4b8] backdrop-blur-md hover:text-[#eef2f7] focus:outline-none"
+                      className="max-w-[165px] truncate rounded-full border border-white/10 bg-[#080a10]/50 px-3 py-1.5 text-xs font-medium text-[#9aa4b8] backdrop-blur-md hover:text-[#eef2f7] focus:outline-none"
                     >
-                      <option value="auto">auto · bhaasm gpu</option>
+                      <option value="auto">Auto · Fastest</option>
                       {ollamaModels.map((om) => (
                         <option key={om} value={`ollama:${om}`}>
                           {om}
                         </option>
                       ))}
-                      <option value="pi">pi 4b · bhaasm</option>
-                      <option value="gemini">gemini 3 flash</option>
-                      <option value="claude">claude sonnet</option>
-                      <option value="openai">openai / groq</option>
+                      <option value="pi">Bhaasm · Raspberry Pi</option>
+                      <option value="gemini">Gemini 3 Flash</option>
+                      <option value="claude">Claude Sonnet</option>
+                      <option value="openai">OpenAI / Groq</option>
                     </select>
                   </div>
 
@@ -1551,9 +1551,9 @@ export default function OrvimaChatPage() {
                         type="button"
                         onClick={() => sendPrompt()}
                         disabled={!input.trim()}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#3b82f6] px-4 py-1.5 font-mono text-[11px] font-semibold text-[#f8fafc] transition-opacity hover:opacity-90 disabled:opacity-45"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#3b82f6] px-4 py-1.5 text-xs font-semibold text-[#f8fafc] transition-opacity hover:opacity-90 disabled:opacity-45"
                       >
-                        <span>run</span>
+                        <span>Send</span>
                         <ArrowUp className="h-3.5 w-3.5" />
                       </button>
                     )}
@@ -1562,12 +1562,12 @@ export default function OrvimaChatPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between px-2 font-mono text-[10px] text-[#5c667a]">
+            <div className="flex items-center justify-between px-2 text-[11px] text-[#5c667a]">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="h-3 w-3 text-[#4ec9a0]" />
-                <span>sentinel: {gateStatus} · loopback only · 0B exfil</span>
+                <span>Safety guard {gateStatus} · Private on your devices</span>
               </span>
-              <span className="hidden sm:inline">enter to send · shift+enter newline</span>
+              <span className="hidden sm:inline">Enter to send · Shift+Enter for new line</span>
             </div>
           </div>
         </div>

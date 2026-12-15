@@ -22,18 +22,18 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://orvima.in"),
-  title: "Orvima — Fail-Closed Browser Runtime & MCP Firewall",
+  title: "Orvima — Your AI for Chrome, Desktop & Android",
   description:
-    "Give Claude, Cursor, and Copilot eyes and hands on your real Chrome — behind a fail-closed Sentinel gate, Wispr-style ambient HUD, hash-chained traces, and deterministic Errands.",
+    "An AI assistant that uses your browser, computer, and Android phone—pausing to ask you before clicking Buy, Send, or Delete.",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: "/icon.svg",
     apple: "/icon.svg",
   },
   openGraph: {
-    title: "Orvima — Fail-Closed Browser Runtime & MCP Firewall",
+    title: "Orvima — Your AI for Chrome, Desktop & Android",
     description:
-      "Local-first browser automation MCP, universal MCP safety proxy, live viewport + phone approval queue, and tamper-evident flight recorder.",
+      "Automate tasks across Chrome, Desktop, and Android privately—with built-in approval holds before any important action.",
     url: "https://orvima.in",
     images: ["/og.png"],
   },
