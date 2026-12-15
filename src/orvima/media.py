@@ -323,7 +323,7 @@ def media_generate(
             "prompt": prompt,
             "forma_code": forma_code or None,
             "caller_capabilities": caller_capabilities or caps.get("host"),
-            "bhaasm_url": None if ollama_url else (os.environ.get("ORVIMA_BHAASM_URL") or None),
+            "bhaasm_url": ollama_url or os.environ.get("ORVIMA_BHAASM_URL") or None,
         }).encode("utf-8")
         req = urllib.request.Request(
             f"{str(target_worker).rstrip('/')}/generate",
