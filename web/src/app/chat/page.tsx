@@ -699,18 +699,29 @@ export default function OrvimaChatPage() {
       if (targetMode === "agent") {
         setDrawerTab("screen");
         setDrawerOpen(true);
-        const res = await fetch(`${normalizedBackend}/api/remote/brain`, {
-          method: "POST",
-          headers,
-          signal: controller.signal,
-          body: JSON.stringify({
-            peer_id: activePeer,
-            goal: promptText,
-            provider,
-            model: selectedModel,
-            max_steps: 8,
-          }),
+        const bodyJson = JSON.stringify({
+          peer_id: activePeer,
+          goal: promptText,
+          provider,
+          model: selectedModel,
+          max_steps: 8,
         });
+        let res: Response;
+        try {
+          res = await fetch("http://127.0.0.1:8301/api/remote/brain", {
+            method: "POST",
+            headers,
+            signal: controller.signal,
+            body: bodyJson,
+          });
+        } catch {
+          res = await fetch(`${normalizedBackend}/api/remote/brain`, {
+            method: "POST",
+            headers,
+            signal: controller.signal,
+            body: bodyJson,
+          });
+        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.detail || data.error || `HTTP ${res.status}`);
