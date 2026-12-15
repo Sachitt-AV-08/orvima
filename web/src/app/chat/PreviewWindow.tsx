@@ -235,11 +235,12 @@ export default function PreviewWindow({
                   )}
                 </div>
 
-                {artifact.kind === "html" && artifact.html && (
+                {artifact.kind === "html" && (artifact.html || artifact.url) && (
                   <iframe
                     title={artifact.title}
                     sandbox="allow-scripts"
-                    srcDoc={artifact.html}
+                    srcDoc={artifact.html || undefined}
+                    src={artifact.html ? undefined : artifact.url}
                     className="min-h-[380px] w-full flex-1 rounded-xl border border-[#22283a] bg-white"
                   />
                 )}

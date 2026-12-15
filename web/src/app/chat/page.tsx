@@ -1462,6 +1462,7 @@ export default function OrvimaChatPage() {
                   audioUrl,
                   artifactUrl,
                   artifactHtmlUrl,
+                  artifactHtml,
                   artifactTitle,
                   sttMs,
                   llmMs,
@@ -1504,12 +1505,13 @@ export default function OrvimaChatPage() {
                       },
                     ],
                   }));
-                  if (artifactHtmlUrl || artifactUrl) {
+                  if (artifactHtml || artifactHtmlUrl || artifactUrl) {
                     setArtifact({
                       id: `doc-${Date.now()}`,
                       kind: "html",
                       title: artifactTitle || "Orvima Flow Diagram & PDF",
-                      url: artifactHtmlUrl || artifactUrl || undefined,
+                      html: artifactHtml || undefined,
+                      url: artifactUrl || artifactHtmlUrl || undefined,
                     });
                     setDrawerTab("artifact");
                     setDrawerOpen(true);

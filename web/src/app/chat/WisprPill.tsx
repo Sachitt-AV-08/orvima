@@ -16,6 +16,7 @@ interface WisprPillProps {
     audioUrl?: string | null;
     artifactUrl?: string | null;
     artifactHtmlUrl?: string | null;
+    artifactHtml?: string | null;
     artifactTitle?: string | null;
     sttMs?: number;
     llmMs?: number;
@@ -151,6 +152,7 @@ export function WisprPill({
             audioUrl: fullAudioUrl,
             artifactUrl: fullArtifactUrl,
             artifactHtmlUrl: fullArtifactHtmlUrl,
+            artifactHtml: (data?.artifact_html as string | null | undefined) || null,
             artifactTitle: (data?.artifact_title as string | null | undefined) || null,
             sttMs: data?.stt_ms,
             llmMs: data?.llm_ms,
