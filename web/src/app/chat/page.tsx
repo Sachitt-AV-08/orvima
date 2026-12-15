@@ -55,7 +55,7 @@ interface ChatThread {
   updatedAt: number;
 }
 
-const PI_TUNNEL_BACKEND = "https://b6c4c52331e4aa.app.lhr.life";
+const PI_TUNNEL_BACKEND = "https://fd275e09da077f.app.lhr.life";
 
 const DEFAULT_BACKEND =
   typeof process !== "undefined" && process.env.NEXT_PUBLIC_ORVIMA_API_URL
@@ -402,13 +402,13 @@ export default function OrvimaChatPage() {
       const savedBackend = localStorage.getItem("orvima_ide_backend");
       const savedKey = localStorage.getItem("orvima_ide_provider_key");
       const savedOrv = localStorage.getItem("orvima_ide_api_key");
-      if (savedBackend) {
-        setBackendUrl(savedBackend);
-      } else if (
+      const isRemoteHost =
         typeof window !== "undefined" &&
         window.location.hostname !== "127.0.0.1" &&
-        window.location.hostname !== "localhost"
-      ) {
+        window.location.hostname !== "localhost";
+      if (savedBackend && !(isRemoteHost && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(savedBackend))) {
+        setBackendUrl(savedBackend);
+      } else if (isRemoteHost) {
         setBackendUrl(PI_TUNNEL_BACKEND);
       }
       if (savedKey) setProviderKey(savedKey);
@@ -1150,9 +1150,9 @@ export default function OrvimaChatPage() {
           </div>
         )}
 
-        {/* Messages Stream (68ch Calm Reading Width) */}
+        {/* Messages Stream */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-44 pt-6 sm:px-8">
-          <div className="mx-auto max-w-[68ch] space-y-6">
+          <div className="mx-auto w-full max-w-4xl space-y-6">
             {activeThread.messages.length === 0 ? (
               <div className="space-y-5 pt-4">
                 {/* Hardware Constellation Card with Official Orvima Icon */}
@@ -1279,17 +1279,17 @@ export default function OrvimaChatPage() {
               </div>
             ) : (
               activeThread.messages.map((m) => (
-                <div key={m.id}>
+                <div key={m.id} className="flex w-full flex-col">
                   {m.role === "user" ? (
-                    <div className="ml-auto max-w-[82%] rounded-2xl border border-[#3b82f6]/35 bg-[#10192d] px-4 py-2.5 text-sm leading-relaxed text-[#f4f6fa]">
+                    <div className="ml-auto max-w-[75%] rounded-2xl border border-[#3b82f6]/30 bg-transparent px-4 py-2.5 text-sm leading-relaxed text-[#f4f6fa]">
                       {m.content}
                     </div>
                   ) : m.role === "error" ? (
-                    <div className="rounded-2xl border border-[#263354] bg-[#101526] p-4 text-xs text-[#93c5fd]">
+                    <div className="mr-auto max-w-[78%] rounded-2xl border border-[#263354]/60 bg-transparent p-4 text-xs text-[#93c5fd]">
                       <MessageBody content={m.content} onPreviewHtml={openHtmlArtifact} />
                     </div>
                   ) : (
-                    <article className="group space-y-3">
+                    <article className="group mr-auto w-full max-w-[78%] space-y-3 rounded-2xl border border-white/10 bg-transparent p-4">
                       {/* Quiet Header + Inline Collapsible Meta Pill */}
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-2 font-mono text-[#cbd3e1]">
@@ -1299,7 +1299,7 @@ export default function OrvimaChatPage() {
                         <button
                           type="button"
                           onClick={() => setExpandedPills((p) => ({ ...p, [m.id]: !p[m.id] }))}
-                          className="inline-flex items-center gap-2 rounded-full border border-[#1e2433] bg-[#0c0f17] px-3 py-1 font-mono text-[11px] text-[#8a94a8] hover:border-[#3b82f6]/40 hover:text-[#eef2f7]"
+                          className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-transparent px-3 py-1 font-mono text-[11px] text-[#8a94a8] hover:border-[#3b82f6]/40 hover:text-[#eef2f7]"
                         >
                           <span className="h-1.5 w-1.5 rounded-full bg-[#4ec9a0]" />
                           <span>
@@ -1314,8 +1314,8 @@ export default function OrvimaChatPage() {
                       </div>
 
                       {expandedPills[m.id] && (
-                        <div className="rounded-xl border border-[#1b2131] bg-[#0c0f17] p-3 font-mono text-[11px] text-[#8a94a8]">
-                          <div>loopback: {normalizedBackend} · zero telemetry · sent {m.ts}</div>
+                        <div className="rounded-xl border border-white/10 bg-transparent p-3 font-mono text-[11px] text-[#8a94a8]">
+                          <div>backend: {normalizedBackend} · zero telemetry · sent {m.ts}</div>
                         </div>
                       )}
 
