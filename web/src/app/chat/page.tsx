@@ -55,7 +55,7 @@ interface ChatThread {
   updatedAt: number;
 }
 
-const PI_TUNNEL_BACKEND = "https://2834754695669c51-152-59-32-136.serveousercontent.com";
+const PI_TUNNEL_BACKEND = "https://api.orvima.in";
 
 const DEFAULT_BACKEND =
   typeof process !== "undefined" && process.env.NEXT_PUBLIC_ORVIMA_API_URL
