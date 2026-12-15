@@ -55,6 +55,8 @@ interface ChatThread {
   updatedAt: number;
 }
 
+const PI_TUNNEL_BACKEND = "https://b6c4c52331e4aa.app.lhr.life";
+
 const DEFAULT_BACKEND =
   typeof process !== "undefined" && process.env.NEXT_PUBLIC_ORVIMA_API_URL
     ? process.env.NEXT_PUBLIC_ORVIMA_API_URL
@@ -380,7 +382,7 @@ export default function OrvimaChatPage() {
   const holdStartRef = useRef<number>(0);
 
   const normalizedBackend = useMemo(
-    () => backendUrl.trim().replace(/\/+$/, "") || "http://127.0.0.1:8301",
+    () => backendUrl.trim().replace(/\/+$/, "") || DEFAULT_BACKEND,
     [backendUrl]
   );
 
@@ -400,7 +402,15 @@ export default function OrvimaChatPage() {
       const savedBackend = localStorage.getItem("orvima_ide_backend");
       const savedKey = localStorage.getItem("orvima_ide_provider_key");
       const savedOrv = localStorage.getItem("orvima_ide_api_key");
-      if (savedBackend) setBackendUrl(savedBackend);
+      if (savedBackend) {
+        setBackendUrl(savedBackend);
+      } else if (
+        typeof window !== "undefined" &&
+        window.location.hostname !== "127.0.0.1" &&
+        window.location.hostname !== "localhost"
+      ) {
+        setBackendUrl(PI_TUNNEL_BACKEND);
+      }
       if (savedKey) setProviderKey(savedKey);
       if (savedOrv) setOrvimaApiKey(savedOrv);
 
@@ -628,12 +638,23 @@ export default function OrvimaChatPage() {
       if (providerKey.trim()) headers["X-Provider-Key"] = providerKey.trim();
 
       if (targetMode === "media") {
-        const res = await fetch(`${normalizedBackend}/api/media/generate`, {
-          method: "POST",
-          headers,
-          signal: controller.signal,
-          body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto" }),
-        });
+        // Route image/video/3D/voice to the user's local device GPU/worker first, falling back to normalizedBackend.
+        let res: Response;
+        try {
+          res = await fetch("http://127.0.0.1:8301/api/media/generate", {
+            method: "POST",
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto" }),
+          });
+        } catch {
+          res = await fetch(`${normalizedBackend}/api/media/generate`, {
+            method: "POST",
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto" }),
+          });
+        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.ok === false) {
           throw new Error(data.detail || data.error || `HTTP ${res.status}`);
