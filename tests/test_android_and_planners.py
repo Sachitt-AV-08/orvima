@@ -401,4 +401,95 @@ def test_resolve_target_prefers_exact_clickable_and_gemini_503_fallback(monkeypa
     assert len(seen_urls) == 2
 
 
+def test_planner_resolve_chat_backend_variants(monkeypatch) -> None:
+    monkeypatch.delenv("ORVIMA_BHAASM_URL", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(planner, "_ollama_models", lambda: ["bhaasm:v2.1"])
+    monkeypatch.setattr(planner, "_ollama_available", lambda: ("http://127.0.0.1:11434/v1", "bhaasm:v2.1"))
+    monkeypatch.setattr(planner, "_bhaasm_available", lambda: ("", ""))
+
+    proto, base, key, model = planner.resolve_chat_backend(provider="gemini", api_key="AQ.abc")
+    assert proto == "gemini"
+    assert key == "AQ.abc"
+    assert "generativelanguage" in base
+    assert model
+
+    proto2, base2, key2, model2 = planner.resolve_chat_backend(provider="ollama")
+    assert proto2 == "openai"
+    assert "11434" in base2
+    assert key2 == ""
+    assert model2 == "bhaasm:v2.1"
+
+
+def test_android_daemon_tools_and_call_dispatch(monkeypatch) -> None:
+    monkeypatch.setattr(android, "_resolve_backend", lambda device="": ("daemon", "daemon:pixel"))
+    monkeypatch.setattr(
+        android,
+        "_resolve_target",
+        lambda serial, target, first=False: {"ref": "a1", "label": "YouTube", "center": (540, 960)},
+    )
+    calls: list[tuple[str, str, dict]] = []
+
+    def _fake_daemon_call(did: str, action: str, params: dict | None = None) -> dict:
+        calls.append((did, action, params or {}))
+        return {"ok": True, "action": action, "device": did, "params": params or {}}
+
+    monkeypatch.setattr(android.DAEMON_HUB, "call", _fake_daemon_call)
+
+    lp_res = android.android_long_press("YouTube", settle_s=0.0)
+    assert lp_res["ok"] is True
+    assert lp_res["label"] == "YouTube"
+    assert android.android_swipe(10, 20, 30, 40)["action"] == "swipe"
+    assert android.android_scroll("up")["action"] == "swipe"
+    assert android.android_key("back")["action"] == "key"
+    assert android.android_list_apps("you")["action"] == "list_apps"
+    assert android.android_open_app("YouTube")["action"] == "open_app"
+    assert android.android_device_status()["action"] == "device_status"
+    assert android.android_notifications()["action"] == "get_notifications"
+    assert android.android_volume("media", 30)["action"] == "set_volume"
+    assert android.android_clipboard("copied")["action"] == "set_clipboard"
+    assert android.android_clipboard("")["action"] == "get_clipboard"
+    assert android.android_open_settings("wifi")["action"] == "open_settings"
+    assert android.android_open_url("https://youtube.com")["action"] == "open_url"
+    assert android.call_android_tool("android_volume", {"percent": 40}, device="daemon:pixel")["ok"] is True
+    assert android.call_android_tool("unknown_android_fn", {})["ok"] is False
+    assert len(calls) >= 14
+
+
+def test_planner_ollama_models_and_providers(monkeypatch) -> None:
+    import types
+
+    import httpx
+
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda *_a, **_kw: types.SimpleNamespace(
+            status_code=200,
+            json=lambda: {"models": [{"name": "bhaasm:v2.1"}, {"name": "qwen3:1.7b"}]},
+        ),
+    )
+    models = planner._ollama_models()
+    assert models == ["bhaasm:v2.1", "qwen3:1.7b"]
+
+    monkeypatch.setattr(planner, "_ollama_available", lambda: ("", ""))
+    monkeypatch.setattr(planner, "_bhaasm_available", lambda: ("", ""))
+
+    p_ant, b_ant, k_ant, m_ant = planner.resolve_chat_backend(
+        provider="anthropic", api_key="sk-ant-1"
+    )
+    assert p_ant == "anthropic"
+    assert "anthropic" in b_ant
+    assert k_ant == "sk-ant-1"
+    assert m_ant
+
+    p_oai, b_oai, k_oai, m_oai = planner.resolve_chat_backend(
+        provider="openai", api_key="sk-test-1"
+    )
+    assert p_oai == "openai"
+    assert "openai" in b_oai
+    assert k_oai == "sk-test-1"
+    assert m_oai
+
+
 

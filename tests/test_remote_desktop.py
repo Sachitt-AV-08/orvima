@@ -155,3 +155,207 @@ def test_remote_node_ws_url_and_cli_parsing() -> None:
         == "ws://192.168.31.133:8301/ws/remote/pi4"
     )
 
+
+def test_remote_desktop_capture_input_hub_node_and_brain_loop(monkeypatch) -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+    import types
+
+    import PIL.ImageGrab as image_grab
+    from PIL import Image
+
+    sample_img = Image.new("RGBA", (1600, 900), color=(20, 30, 40, 255))
+    monkeypatch.setattr(image_grab, "grab", lambda all_screens=False: sample_img)
+    jpg = remote_desktop.capture_desktop_frame(quality=80, max_width=800, fmt="jpeg")
+    assert jpg["ok"] is True
+    assert jpg["mime"] == "image/jpeg"
+    assert jpg["stream_width"] == 800
+    assert jpg["stream_height"] == 450
+
+    png = remote_desktop.capture_desktop_frame(max_width=0, fmt="png")
+    assert png["ok"] is True
+    assert png["mime"] == "image/png"
+
+    snap = remote_desktop.desktop_snapshot("local:desktop")
+    assert snap["ok"] is True
+    assert snap["window"] == "1600x900"
+
+    if os.name == "nt":
+        recorded: list[tuple[str, object]] = []
+        monkeypatch.setattr(
+            remote_desktop,
+            "_win32_move_cursor",
+            lambda x, y: recorded.append(("move", (x, y))),
+        )
+        monkeypatch.setattr(
+            remote_desktop,
+            "_win32_click",
+            lambda x, y, button="left", double=False: recorded.append(("click", (x, y, button, double))),
+        )
+        monkeypatch.setattr(
+            remote_desktop,
+            "_win32_scroll",
+            lambda d, x=None, y=None: recorded.append(("scroll", d)),
+        )
+        monkeypatch.setattr(
+            remote_desktop,
+            "_win32_type_text",
+            lambda t: recorded.append(("type", t)),
+        )
+        monkeypatch.setattr(
+            remote_desktop,
+            "_win32_hotkey",
+            lambda keys: recorded.append(("hotkey", keys)),
+        )
+        assert remote_desktop.desktop_click(10, 20, double=True)["ok"] is True
+        assert remote_desktop.desktop_click(15, 25, button="right")["ok"] is True
+        assert remote_desktop.desktop_type("abc", submit=True)["ok"] is True
+        assert remote_desktop.desktop_hotkey("ctrl+c")["ok"] is True
+        assert remote_desktop.desktop_scroll(-4, x=5, y=6)["ok"] is True
+        assert remote_desktop.execute_local_input("move", {"x": 1, "y": 2})["ok"] is True
+        assert remote_desktop.execute_local_input("bogus", {})["ok"] is False
+        assert any(k == "hotkey" for k, _ in recorded)
+    else:
+        monkeypatch.setattr(remote_desktop.shutil, "which", lambda _name: "/usr/bin/xdotool")
+        monkeypatch.setattr(subprocess, "run", lambda *a, **kw: None)
+        assert remote_desktop.desktop_click(10, 20)["ok"] is True
+        assert remote_desktop.desktop_type("abc", submit=True)["ok"] is True
+        assert remote_desktop.desktop_hotkey(["ctrl", "c"])["ok"] is True
+        assert remote_desktop.desktop_scroll(2)["ok"] is True
+
+    hub = remote_desktop.RemotePeerHub()
+
+    class _FakeWS:
+        async def send_json(self, payload: dict) -> None:
+            return None
+
+    class _DoneFut:
+        def result(self, timeout=3.0):
+            return None
+
+    monkeypatch.setattr(
+        remote_desktop.asyncio,
+        "run_coroutine_threadsafe",
+        lambda coro, loop: (coro.close(), _DoneFut())[1],
+    )
+    hub.register("pi4", ws=_FakeWS(), loop=object(), meta={"hostname": "pi4", "width": 800, "height": 600})
+    hub.update_meta(
+        "pi4",
+        {"hostname": "pi4-lab", "os": "Linux", "arch": "aarch64", "width": 1280, "height": 720},
+    )
+    peers = hub.list_peers()
+    assert peers[0]["hostname"] == "pi4-lab"
+    assert peers[0]["screen"] == "1280x720"
+    assert hub.resolve_response({"result": {"ok": True}}) is False
+    timeout_call = hub.call("pi4", "frame", timeout=0.01)
+    assert timeout_call["ok"] is False
+    assert "timed out" in timeout_call["error"]
+    hub.unregister("pi4")
+    assert hub.has_peer("pi4") is False
+
+    import orvima.android as android_mod
+
+    monkeypatch.setattr(
+        android_mod,
+        "android_devices",
+        lambda: {"ok": True, "devices": [{"serial": "emu-1", "model": "Pixel"}]},
+    )
+    monkeypatch.setattr(
+        android_mod,
+        "android_screenshot",
+        lambda device="", return_b64=False: {"ok": True, "png_bytes": b"\x89PNG\r\n"},
+    )
+    monkeypatch.setattr(android_mod, "android_tap_xy", lambda x, y, device="": {"ok": True})
+    monkeypatch.setattr(android_mod, "android_type", lambda text, submit=False, device="": {"ok": True})
+    monkeypatch.setattr(android_mod, "android_key", lambda k, device="": {"ok": True})
+    monkeypatch.setattr(android_mod, "android_scroll", lambda d, device="": {"ok": True, "dir": d})
+    monkeypatch.setattr(android_mod, "android_swipe", lambda x1, y1, x2, y2, device="": {"ok": True})
+
+    assert any(p["id"] == "emu-1" for p in remote_desktop.list_all_peers())
+    assert remote_desktop.peer_frame("emu-1")["mime"] == "image/png"
+    assert remote_desktop.peer_input("emu-1", "click", {"x": 5, "y": 6})["ok"] is True
+    assert remote_desktop.peer_input("emu-1", "type", {"text": "yo", "submit": True})["ok"] is True
+    assert remote_desktop.peer_input("emu-1", "key", {"key": "home"})["ok"] is True
+    assert remote_desktop.peer_input("emu-1", "scroll", {"delta": -2})["dir"] == "down"
+    assert remote_desktop.peer_input("emu-1", "swipe", {"x1": 0, "y1": 0, "x2": 10, "y2": 10})["ok"] is True
+    assert remote_desktop.peer_input("emu-1", "weird", {})["ok"] is False
+
+    monkeypatch.setattr(remote_desktop, "desktop_click", lambda x, y, peer_id="local:desktop": {"ok": True})
+
+    class _TwoStepPlanner:
+        def __init__(self) -> None:
+            self.n = 0
+
+        def decide(self, _goal, _hist, image_b64=None):
+            self.n += 1
+            if self.n == 1:
+                return {"tool": "desktop_click", "args": {"x": 40, "y": 50}}
+            return {"done": True, "summary": "Clicked target"}
+
+    res = remote_desktop.run_remote_brain_goal("local:desktop", "click target", planner=_TwoStepPlanner())
+    assert res["ok"] is True
+    assert res["steps"] == 1
+
+    class _BadToolPlanner:
+        def decide(self, _goal, _hist):
+            return {"tool": "nonexistent_tool", "args": {}}
+
+    bad = remote_desktop.run_remote_brain_goal("local:desktop", "fail", planner=_BadToolPlanner())
+    assert bad["ok"] is False
+    assert "unknown desktop tool" in bad["error"]
+
+    class _InfinitePlanner:
+        def decide(self, _goal, _hist):
+            return {"tool": "desktop_click", "args": {"x": 1, "y": 1}}
+
+    maxed = remote_desktop.run_remote_brain_goal("local:desktop", "loop", max_steps=2, planner=_InfinitePlanner())
+    assert maxed["ok"] is False
+    assert maxed["steps"] == 2
+
+    monkeypatch.setenv("ORVIMA_API_TOKEN", "")
+    frame_res = TestClient(create_app()).get("/api/remote/frame/local:desktop")
+    assert frame_res.status_code == 200
+    assert frame_res.headers.get("cross-origin-resource-policy") == "cross-origin"
+
+    class _FakeSyncWS:
+        def __init__(self) -> None:
+            self.sent: list[dict] = []
+            self._incoming = [
+                json.dumps({"id": "r1", "action": "frame", "params": {"quality": 60, "max_width": 640}}),
+                json.dumps({"id": "r2", "action": "input", "params": {"action": "move", "params": {"x": 1, "y": 2}}}),
+                json.dumps({"id": "r3", "action": "unknown", "params": {}}),
+            ]
+
+        def send(self, payload: str) -> None:
+            self.sent.append(json.loads(payload))
+
+        def __iter__(self):
+            return iter(self._incoming)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> bool:
+            raise KeyboardInterrupt()
+
+    ws_instance = _FakeSyncWS()
+    monkeypatch.setattr(
+        remote_desktop,
+        "capture_desktop_frame",
+        lambda **_kw: {"ok": True, "mime": "image/jpeg", "bytes": b"raw", "b64": "cmF3"},
+    )
+    monkeypatch.setattr(remote_desktop, "execute_local_input", lambda act, _p: {"ok": True, "action": act})
+    monkeypatch.setitem(
+        sys.modules,
+        "websockets.sync.client",
+        types.SimpleNamespace(connect=lambda *_a, **_kw: ws_instance),
+    )
+    rc = remote_desktop.run_remote_node("ws://127.0.0.1:8301", "pi4", max_reconnects=1, reconnect_delay=0.0)
+    assert rc == 0
+    assert ws_instance.sent[0]["type"] == "register"
+    assert "bytes" not in ws_instance.sent[1]["result"]
+    assert ws_instance.sent[2]["result"]["action"] == "move"
+    assert ws_instance.sent[3]["result"]["ok"] is False
+
