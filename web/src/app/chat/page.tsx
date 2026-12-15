@@ -1471,6 +1471,8 @@ export default function OrvimaChatPage() {
               {/* Wispr-style Voice Pill (Talk / Dictate) */}
               <WisprPill
                 backendUrl={normalizedBackend}
+                mode={mode}
+                activePeer={activePeer}
                 history={activeThread.messages
                   .filter((m): m is typeof m & { role: "user" | "assistant" } => m.role === "user" || m.role === "assistant")
                   .slice(-12)
@@ -1490,6 +1492,7 @@ export default function OrvimaChatPage() {
                   artifactHtmlUrl,
                   artifactHtml,
                   artifactTitle,
+                  deviceAction,
                   sttMs,
                   llmMs,
                   ttsMs,
@@ -1537,6 +1540,8 @@ export default function OrvimaChatPage() {
                     });
                     setDrawerTab("artifact");
                     setDrawerOpen(true);
+                  } else if (deviceAction) {
+                    void syncBackend();
                   } else if (audioUrl) {
                     setArtifact({
                       id: `voice-${Date.now()}`,

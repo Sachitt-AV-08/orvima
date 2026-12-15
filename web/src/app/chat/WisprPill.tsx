@@ -8,6 +8,8 @@ type VoicePillMode = "converse" | "dictate";
 
 interface WisprPillProps {
   backendUrl: string;
+  mode?: "chat" | "agent" | "media";
+  activePeer?: string;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
   onDictation: (text: string) => void;
   onConversationTurn: (turn: {
@@ -18,6 +20,7 @@ interface WisprPillProps {
     artifactHtmlUrl?: string | null;
     artifactHtml?: string | null;
     artifactTitle?: string | null;
+    deviceAction?: boolean;
     sttMs?: number;
     llmMs?: number;
     ttsMs?: number;
@@ -29,6 +32,8 @@ const BAR_COUNT = 14;
 
 export function WisprPill({
   backendUrl,
+  mode = "chat",
+  activePeer = "local:desktop",
   history = [],
   onDictation,
   onConversationTurn,
@@ -128,6 +133,8 @@ export function WisprPill({
 
         form.append("speaker_profile", "orvima_core");
         form.append("history", JSON.stringify(history.slice(-12)));
+        form.append("mode", mode);
+        form.append("peer_id", activePeer);
         const res = await fetch(`${base}/api/voice/converse`, {
           method: "POST",
           body: form,
@@ -154,6 +161,7 @@ export function WisprPill({
             artifactHtmlUrl: fullArtifactHtmlUrl,
             artifactHtml: (data?.artifact_html as string | null | undefined) || null,
             artifactTitle: (data?.artifact_title as string | null | undefined) || null,
+            deviceAction: Boolean(data?.device_action),
             sttMs: data?.stt_ms,
             llmMs: data?.llm_ms,
             ttsMs: data?.tts_ms,
@@ -183,7 +191,7 @@ export function WisprPill({
         setState("idle");
       }
     },
-    [history, onConversationTurn, onDictation, onError, pillMode, resolveEndpointBase]
+    [activePeer, history, mode, onConversationTurn, onDictation, onError, pillMode, resolveEndpointBase]
   );
 
   const startListening = useCallback(async () => {
