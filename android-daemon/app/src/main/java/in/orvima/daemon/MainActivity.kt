@@ -57,9 +57,9 @@ class MainActivity : Activity() {
     private var ttsToggleBtnRef: Button? = null
     private var stopSpeakBtnRef: Button? = null
 
-    private var chatTabViewRef: LinearLayout? = null
-    private var phoneTabViewRef: LinearLayout? = null
-    private var setupTabViewRef: LinearLayout? = null
+    private var chatTabViewRef: View? = null
+    private var phoneTabViewRef: View? = null
+    private var setupTabViewRef: View? = null
     private var tabChatBtnRef: Button? = null
     private var tabPhoneBtnRef: Button? = null
     private var tabSetupBtnRef: Button? = null
