@@ -3,23 +3,21 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bot,
+  ArrowUp,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
-  Cpu,
-  ExternalLink,
   Home,
   Layers,
-  MessageSquare,
+  Menu,
   Monitor,
   PanelRight,
-  Play,
   Plus,
   RefreshCw,
-  Send,
   Settings,
+  ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Square,
   Trash2,
   X,
@@ -29,6 +27,16 @@ import PreviewWindow, { GeneratedArtifact, LiveApproval } from "./PreviewWindow"
 type ChatMode = "chat" | "agent" | "media";
 type MediaKind = "3d" | "image" | "video" | "voice";
 type ProviderChoice = "auto" | "bhaasm" | "pi" | "ollama" | "gemini" | "claude" | "openai";
+
+interface ComposerPreset {
+  id: string;
+  label: string;
+  tag: string;
+  desc: string;
+  dot: string;
+  mode: ChatMode;
+  mediaKind?: MediaKind;
+}
 
 interface ChatMessage {
   id: string;
@@ -54,12 +62,59 @@ const DEFAULT_BACKEND =
 
 const STORAGE_THREADS = "orvima_chat_threads_v2";
 
-function OrvimaOrbIcon({ size = 18 }: { size?: number }) {
+const COMPOSER_PRESETS: ComposerPreset[] = [
+  {
+    id: "chat",
+    label: "Chat",
+    tag: "local brain",
+    desc: "Stream code & answers · 0B telemetry",
+    dot: "#f5a524",
+    mode: "chat",
+  },
+  {
+    id: "agent",
+    label: "Device / Chrome",
+    tag: "@pixel / @pc",
+    desc: "Control Chrome, Desktop, or Android APK",
+    dot: "#4ec9a0",
+    mode: "agent",
+  },
+  {
+    id: "3d",
+    label: "3D CAD · Forma",
+    tag: "rtx 5070",
+    desc: "Parametric CAD & GPU STL/renders",
+    dot: "#f5a524",
+    mode: "media",
+    mediaKind: "3d",
+  },
+  {
+    id: "image",
+    label: "Image Gen",
+    tag: "diffusion",
+    desc: "Local CUDA / GPU image synthesis",
+    dot: "#f5a524",
+    mode: "media",
+    mediaKind: "image",
+  },
+  {
+    id: "video",
+    label: "Video / Voice",
+    tag: "gpu media",
+    desc: "Short clip or Edge TTS audio generation",
+    dot: "#4ec9a0",
+    mode: "media",
+    mediaKind: "video",
+  },
+];
+
+function OrvimaLogoMark({ size = 24 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0">
-      <circle cx="12" cy="12" r="9.5" stroke="#F5A524" strokeWidth="1.6" strokeOpacity="0.9" />
-      <circle cx="12" cy="12" r="5.5" stroke="#F5A524" strokeWidth="1.4" strokeOpacity="0.55" />
-      <circle cx="12" cy="12" r="2.2" fill="#F5A524" />
+    <svg width={size} height={size} viewBox="0 0 128 128" fill="none" aria-hidden="true" className="shrink-0">
+      <rect width="128" height="128" rx="28" fill="#090a0f" />
+      <rect x="6" y="6" width="116" height="116" rx="22" stroke="#1e2433" strokeWidth="4" />
+      <circle cx="64" cy="64" r="30" stroke="#f5a524" strokeWidth="9" />
+      <circle cx="64" cy="64" r="10" fill="#f2f4f8" />
     </svg>
   );
 }
@@ -71,7 +126,7 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
       return (
         <code
           key={i}
-          className="rounded border border-[#222838] bg-[#0b0d14] px-1.5 py-0.5 font-mono text-[12px] text-[#f5c26b]"
+          className="rounded border border-[#252c3f] bg-[#131724] px-1.5 py-0.5 font-mono text-[12px] text-[#f5a524]"
         >
           {tok.slice(1, -1)}
         </code>
@@ -79,7 +134,7 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
     }
     if (tok.startsWith("**") && tok.endsWith("**") && tok.length >= 4) {
       return (
-        <strong key={i} className="font-semibold text-[#f5f7fb]">
+        <strong key={i} className="font-semibold text-[#f4f6fa]">
           {tok.slice(2, -2)}
         </strong>
       );
@@ -92,99 +147,191 @@ function CodeBlockCard({
   lang,
   code,
   onPreviewHtml,
+  onOpenStage,
 }: {
   lang: string;
   code: string;
   onPreviewHtml: (html: string) => void;
+  onOpenStage?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const looksHtml =
-    lang === "html" ||
+  const isHtml =
+    lang.toLowerCase() === "html" ||
     code.trimStart().startsWith("<!DOCTYPE html") ||
     code.trimStart().startsWith("<html");
+  const lines = code.split("\n");
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-lg border border-[#1f2535] bg-[#080a0f]">
-      <div className="flex items-center justify-between border-b border-[#181d2a] bg-[#0d1018] px-3 py-1.5 text-[11px] text-[#8a94a8]">
-        <span className="font-mono uppercase">{lang || "code"}</span>
+    <div className="my-2 overflow-hidden rounded-2xl border border-[#1d2333] bg-[#0c0f17]">
+      <div className="flex items-center justify-between border-b border-[#181e2c] bg-[#090b11] px-3.5 py-2 font-mono text-[11px] text-[#8a94a8]">
         <div className="flex items-center gap-2">
-          {looksHtml && (
-            <button
-              type="button"
-              onClick={() => onPreviewHtml(code)}
-              className="inline-flex items-center gap-1 rounded bg-[#182130] px-2 py-0.5 text-[10px] font-medium text-[#4cc2ff] hover:bg-[#1e2a3d]"
-            >
-              <Play className="h-2.5 w-2.5" />
-              <span>Preview HTML</span>
-            </button>
-          )}
+          <span className="h-2 w-2 rounded-full bg-[#f5a524]" />
+          <span>{lang || "code"}</span>
+        </div>
+        <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => {
               navigator.clipboard?.writeText(code).catch(() => {});
               setCopied(true);
-              setTimeout(() => setCopied(false), 1200);
+              setTimeout(() => setCopied(false), 1400);
             }}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[#98a2b6] hover:bg-[#171c29] hover:text-[#f2f4f8]"
+            className="inline-flex items-center gap-1 hover:text-[#eef2f7]"
           >
             {copied ? <Check className="h-3 w-3 text-[#4ec9a0]" /> : <Copy className="h-3 w-3" />}
-            <span>{copied ? "Copied" : "Copy"}</span>
+            <span>{copied ? "copied" : "copy"}</span>
           </button>
+          {isHtml ? (
+            <button
+              type="button"
+              onClick={() => onPreviewHtml(code)}
+              className="text-[#f5a524] hover:underline"
+            >
+              preview stage &rarr;
+            </button>
+          ) : (
+            onOpenStage && (
+              <button type="button" onClick={onOpenStage} className="text-[#9aa4b8] hover:text-[#f4f6fa]">
+                stage
+              </button>
+            )
+          )}
         </div>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-[#dbe2ef]">
-        <code>{code}</code>
-      </pre>
+      <div className="overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-[#dbe2ef]">
+        {lines.map((ln, idx) => (
+          <div key={idx} className="flex gap-4 rounded px-1 hover:bg-[#131826]/70">
+            <span className="w-5 shrink-0 select-none text-right tabular-nums text-[#4e586e]">{idx + 1}</span>
+            <span className="whitespace-pre">{ln || " "}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
+}
+
+/** Group unfenced multi-line code patterns (e.g. `def foo():\n    ...`) into clean code cards cleanly. */
+function splitProseAndUnfencedCode(segment: string): { kind: "prose" | "code"; text: string; lang?: string }[] {
+  const lines = segment.split("\n");
+  const blocks: { kind: "prose" | "code"; text: string; lang?: string }[] = [];
+  let i = 0;
+  const codeStarterRe =
+    /^(def |async def |class |from \S+ import |import |@app\.|@router\.|function |const |let |export |<!DOCTYPE |<html)/;
+
+  while (i < lines.length) {
+    if (codeStarterRe.test(lines[i])) {
+      const collected: string[] = [lines[i]];
+      i++;
+      while (
+        i < lines.length &&
+        (lines[i].trim() === "" ||
+          /^[ \t]/.test(lines[i]) ||
+          /^(elif |else:|except|finally:|while |for |if |try:|return |await |@|\}|\)|<)/.test(lines[i]) ||
+          codeStarterRe.test(lines[i]))
+      ) {
+        collected.push(lines[i]);
+        i++;
+      }
+      while (collected.length > 0 && collected[collected.length - 1].trim() === "") collected.pop();
+      if (collected.length >= 2) {
+        const first = collected[0];
+        const guessedLang = first.startsWith("<") ? "html" : /\b(const|let|function|export)\b/.test(first) ? "ts" : "python";
+        blocks.push({ kind: "code", text: collected.join("\n"), lang: guessedLang });
+        continue;
+      }
+      blocks.push({ kind: "prose", text: collected.join("\n") });
+      continue;
+    }
+    const proseLines: string[] = [lines[i]];
+    i++;
+    while (i < lines.length && !codeStarterRe.test(lines[i])) {
+      proseLines.push(lines[i]);
+      i++;
+    }
+    blocks.push({ kind: "prose", text: proseLines.join("\n") });
+  }
+  return blocks;
 }
 
 function MessageBody({
   content,
   onPreviewHtml,
+  onOpenStage,
 }: {
   content: string;
   onPreviewHtml: (html: string) => void;
+  onOpenStage?: () => void;
 }) {
-  const segments = content.split(/(```[\w-]*\n[\s\S]*?```)/g);
+  const segments = content.split(/(```[\w-]*\r?\n[\s\S]*?```)/g);
   return (
-    <div className="space-y-2 text-[14px] leading-relaxed text-[#dce2ee]">
+    <div className="space-y-3 text-sm leading-[1.65] text-[#dfe4ee]">
       {segments.map((seg, idx) => {
         if (seg.startsWith("```") && seg.endsWith("```")) {
-          const firstNewline = seg.indexOf("\n");
-          const lang = firstNewline > 3 ? seg.slice(3, firstNewline).trim() : "";
-          const inner = firstNewline >= 0 ? seg.slice(firstNewline + 1, -3).trimEnd() : seg.slice(3, -3);
-          return <CodeBlockCard key={idx} lang={lang} code={inner} onPreviewHtml={onPreviewHtml} />;
+          const normalized = seg.replace(/\r\n/g, "\n");
+          const firstNewline = normalized.indexOf("\n");
+          const lang = firstNewline > 3 ? normalized.slice(3, firstNewline).trim() : "";
+          const inner = firstNewline >= 0 ? normalized.slice(firstNewline + 1, -3).trimEnd() : normalized.slice(3, -3);
+          return (
+            <CodeBlockCard
+              key={idx}
+              lang={lang}
+              code={inner}
+              onPreviewHtml={onPreviewHtml}
+              onOpenStage={onOpenStage}
+            />
+          );
         }
-        const lines = seg.split("\n");
+
+        const subBlocks = splitProseAndUnfencedCode(seg);
         return (
-          <div key={idx} className="space-y-1.5">
-            {lines.map((line, li) => {
-              const trimmed = line.trim();
-              if (!trimmed) return null;
-              if (trimmed.startsWith("### ")) {
+          <div key={idx} className="space-y-2">
+            {subBlocks.map((sub, si) => {
+              if (sub.kind === "code") {
                 return (
-                  <h4 key={li} className="pt-1 text-sm font-semibold text-[#f4f6fa]">
-                    {renderInlineFormatting(trimmed.slice(4))}
-                  </h4>
+                  <CodeBlockCard
+                    key={si}
+                    lang={sub.lang || "python"}
+                    code={sub.text}
+                    onPreviewHtml={onPreviewHtml}
+                    onOpenStage={onOpenStage}
+                  />
                 );
               }
-              if (trimmed.startsWith("## ")) {
-                return (
-                  <h3 key={li} className="pt-1 text-base font-semibold text-[#f4f6fa]">
-                    {renderInlineFormatting(trimmed.slice(3))}
-                  </h3>
-                );
-              }
-              if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-                return (
-                  <div key={li} className="flex gap-2 pl-1">
-                    <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#f5a524]/80" />
-                    <span>{renderInlineFormatting(trimmed.slice(2))}</span>
-                  </div>
-                );
-              }
-              return <p key={li}>{renderInlineFormatting(line)}</p>;
+              return (
+                <div key={si} className="space-y-1.5">
+                  {sub.text.split("\n").map((line, li) => {
+                    const trimmed = line.trim();
+                    if (!trimmed) return null;
+                    if (trimmed.startsWith("### ")) {
+                      return (
+                        <h4 key={li} className="pt-1 text-sm font-semibold text-[#f4f6fa]">
+                          {renderInlineFormatting(trimmed.slice(4))}
+                        </h4>
+                      );
+                    }
+                    if (trimmed.startsWith("## ")) {
+                      return (
+                        <h3 key={li} className="pt-1 text-base font-semibold text-[#f4f6fa]">
+                          {renderInlineFormatting(trimmed.slice(3))}
+                        </h3>
+                      );
+                    }
+                    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+                      return (
+                        <div key={li} className="flex gap-2.5 pl-1">
+                          <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#f5a524]/80" />
+                          <span>{renderInlineFormatting(trimmed.slice(2))}</span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <p key={li} className="whitespace-pre-wrap">
+                        {renderInlineFormatting(line)}
+                      </p>
+                    );
+                  })}
+                </div>
+              );
             })}
           </div>
         );
@@ -193,57 +340,24 @@ function MessageBody({
   );
 }
 
-const STARTER_CARDS: {
-  title: string;
-  subtitle: string;
-  mode: ChatMode;
-  mediaKind?: MediaKind;
-  prompt: string;
-}[] = [
-  {
-    title: "Fast Bhaasm Code & Reasoning",
-    subtitle: "Streams directly from local RTX 5070 Bhaasm v2.1 or Raspberry Pi 4B",
-    mode: "chat",
-    prompt: "Write a clean FastAPI WebSocket endpoint with JSON heartbeat handling in Python.",
-  },
-  {
-    title: "Build Interactive HTML App",
-    subtitle: "Generate runnable UI with live sandbox preview in one click",
-    mode: "chat",
-    prompt:
-      "Build a minimal dark-mode Pomodoro timer with start, pause, reset controls in a single self-contained HTML file inside a ```html code block.",
-  },
-  {
-    title: "3D CAD via Forma + RTX 5070",
-    subtitle: "Capability-routed CAD generation on the local GPU worker",
-    mode: "media",
-    mediaKind: "3d",
-    prompt: "Design a ventilated Raspberry Pi 4B aluminum enclosure with side mounting tabs",
-  },
-  {
-    title: "Drive Android / Remote Desktop",
-    subtitle: "Run Orvima Brain against a connected device behind SentinelGate",
-    mode: "agent",
-    prompt: "Inspect the current screen and report what window or app is open.",
-  },
-];
-
 export default function OrvimaChatPage() {
   const [threads, setThreads] = useState<ChatThread[]>([
-    { id: "main", title: "New chat", messages: [], updatedAt: Date.now() },
+    { id: "main", title: "home", messages: [], updatedAt: Date.now() },
   ]);
   const [activeId, setActiveId] = useState("main");
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<ChatMode>("chat");
   const [mediaKind, setMediaKind] = useState<MediaKind>("3d");
+  const [activePresetId, setActivePresetId] = useState<string>("chat");
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [provider, setProvider] = useState<ProviderChoice>("auto");
   const [selectedModel, setSelectedModel] = useState("");
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [providerKey, setProviderKey] = useState("");
   const [orvimaApiKey, setOrvimaApiKey] = useState("");
   const [backendUrl, setBackendUrl] = useState(DEFAULT_BACKEND);
-  const [online, setOnline] = useState(false);
-  const [activeEngineLabel, setActiveEngineLabel] = useState("Checking background model...");
+  const [online, setOnline] = useState<boolean | null>(null);
+  const [activeEngineLabel, setActiveEngineLabel] = useState("Connecting local brain...");
   const [workerGpu, setWorkerGpu] = useState("");
   const [remotePeers, setRemotePeers] = useState<{ id: string; kind: string; hostname: string; screen: string }[]>([]);
   const [activePeer, setActivePeer] = useState("local:desktop");
@@ -253,11 +367,15 @@ export default function OrvimaChatPage() {
   const [drawerTab, setDrawerTab] = useState<"screen" | "artifact" | "gate">("artifact");
   const [artifact, setArtifact] = useState<GeneratedArtifact | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const [expandedPills, setExpandedPills] = useState<Record<string, boolean>>({});
   const [streaming, setStreaming] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const holdStartRef = useRef<number>(0);
 
@@ -269,6 +387,11 @@ export default function OrvimaChatPage() {
   const activeThread = useMemo(
     () => threads.find((t) => t.id === activeId) || threads[0],
     [threads, activeId]
+  );
+
+  const activePreset = useMemo(
+    () => COMPOSER_PRESETS.find((p) => p.id === activePresetId) || COMPOSER_PRESETS[0],
+    [activePresetId]
   );
 
   // Hydrate persisted threads & settings
@@ -298,9 +421,21 @@ export default function OrvimaChatPage() {
     try {
       localStorage.setItem(STORAGE_THREADS, JSON.stringify(threads.slice(0, 20)));
     } catch {
-      // ignore storage quota errors
+      // ignore quota errors
     }
   }, [threads]);
+
+  // Close mode dropdown on outside click
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setModeMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [modeMenuOpen]);
 
   const syncBackend = useCallback(async () => {
     try {
@@ -327,14 +462,14 @@ export default function OrvimaChatPage() {
           setActiveEngineLabel(`${ollamaModel} · Local GPU`);
         } else if (bhaasmUrl) {
           const shortModel = String(bhaasmModel || "bhaasm").split("/").pop();
-          setActiveEngineLabel(`${shortModel} · Pi / LAN`);
+          setActiveEngineLabel(`${shortModel} · Pi LAN`);
         } else if (ollamaModel) {
           setActiveEngineLabel(`${ollamaModel} · Ollama`);
         } else {
-          setActiveEngineLabel(isOk ? "Backend ready (no local LLM)" : "Backend offline");
+          setActiveEngineLabel(isOk ? "Backend ready" : "Backend offline");
         }
       } else if (!isOk) {
-        setActiveEngineLabel("Local backend offline (127.0.0.1:8301)");
+        setActiveEngineLabel("Local daemon offline");
       }
 
       if (pRes && pRes.ok) {
@@ -367,7 +502,7 @@ export default function OrvimaChatPage() {
       }
     } catch {
       setOnline(false);
-      setActiveEngineLabel("Local backend offline (127.0.0.1:8301)");
+      setActiveEngineLabel("Local daemon offline");
     }
   }, [normalizedBackend, activePeer]);
 
@@ -385,16 +520,17 @@ export default function OrvimaChatPage() {
 
   function newThread() {
     const id = `t-${Date.now().toString(36)}`;
-    setThreads((prev) => [{ id, title: "New chat", messages: [], updatedAt: Date.now() }, ...prev]);
+    setThreads((prev) => [{ id, title: "new thread", messages: [], updatedAt: Date.now() }, ...prev]);
     setActiveId(id);
     setInput("");
+    setMobileRailOpen(false);
   }
 
   function deleteThread(id: string) {
     setThreads((prev) => {
       const rest = prev.filter((t) => t.id !== id);
       if (rest.length === 0) {
-        const fresh = { id: `t-${Date.now().toString(36)}`, title: "New chat", messages: [], updatedAt: Date.now() };
+        const fresh = { id: `t-${Date.now().toString(36)}`, title: "new thread", messages: [], updatedAt: Date.now() };
         setActiveId(fresh.id);
         return [fresh];
       }
@@ -406,13 +542,20 @@ export default function OrvimaChatPage() {
   function openHtmlArtifact(html: string) {
     setArtifact({
       id: `html-${Date.now()}`,
-      title: "Interactive HTML Preview",
+      title: "Interactive Preview",
       kind: "html",
       html,
-      meta: "sandboxed iframe",
+      meta: "sandboxed",
     });
     setDrawerTab("artifact");
     setDrawerOpen(true);
+  }
+
+  function applyPreset(preset: ComposerPreset) {
+    setActivePresetId(preset.id);
+    setMode(preset.mode);
+    if (preset.mediaKind) setMediaKind(preset.mediaKind);
+    setModeMenuOpen(false);
   }
 
   async function resolveApproval(reqId: string, decision: "approve" | "deny") {
@@ -438,7 +581,10 @@ export default function OrvimaChatPage() {
     const targetMedia = overrideMedia ?? mediaKind;
     if (!promptText || streaming) return;
 
-    if (!overridePrompt) setInput("");
+    if (!overridePrompt) {
+      setInput("");
+      if (composerRef.current) composerRef.current.style.height = "auto";
+    }
     const threadId = activeThread.id;
     const nowTs = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const userMsg: ChatMessage = {
@@ -460,14 +606,14 @@ export default function OrvimaChatPage() {
         (m) =>
           (m.role === "user" || m.role === "assistant") &&
           m.content.trim().length > 0 &&
-          !m.content.startsWith("(No tokens returned")
+          !m.content.startsWith("(Model returned empty")
       )
       .slice(-10)
       .map((m) => ({ role: m.role, content: m.content }));
 
     updateThread(threadId, (t) => ({
       ...t,
-      title: t.messages.length === 0 ? promptText.slice(0, 40) : t.title,
+      title: t.messages.length === 0 ? promptText.slice(0, 36).toLowerCase() : t.title,
       updatedAt: Date.now(),
       messages: [...t.messages, userMsg, asstMsg],
     }));
@@ -556,7 +702,6 @@ export default function OrvimaChatPage() {
         return;
       }
 
-      // Default: Real streaming chat via POST /api/chat/stream
       const payloadBody = {
         prompt: promptText,
         messages: historyMsgs,
@@ -575,7 +720,7 @@ export default function OrvimaChatPage() {
         const errData = await res.json().catch(() => ({}));
         throw new Error(
           errData.detail ||
-            `Backend HTTP ${res.status}. Ensure \`orvima serve --mode real --port 8301\` is running.`
+            `Backend HTTP ${res.status}. Start \`orvima serve --mode real --port 8301\` locally.`
         );
       }
 
@@ -598,9 +743,7 @@ export default function OrvimaChatPage() {
           } catch {
             continue;
           }
-          if (evt.error) {
-            throw new Error(String(evt.error));
-          }
+          if (evt.error) throw new Error(String(evt.error));
           if (evt.model) usedModel = String(evt.model);
           if (typeof evt.latency_ms === "number") latencyMs = evt.latency_ms;
           if (evt.delta) {
@@ -633,9 +776,7 @@ export default function OrvimaChatPage() {
           buf += decoder.decode(value, { stream: !done }).replace(/\r\n/g, "\n");
           const parts = buf.split("\n\n");
           buf = parts.pop() || "";
-          for (const chunk of parts) {
-            processSseBlock(chunk);
-          }
+          for (const chunk of parts) processSseBlock(chunk);
         }
         if (done) {
           if (buf.trim()) processSseBlock(buf);
@@ -644,7 +785,6 @@ export default function OrvimaChatPage() {
       }
 
       if (!accum.trim()) {
-        // Non-stream JSON safety fallback if SSE stream closed without content tokens
         const fbRes = await fetch(`${normalizedBackend}/api/chat`, {
           method: "POST",
           headers,
@@ -661,27 +801,18 @@ export default function OrvimaChatPage() {
         }
       }
 
-      if (!accum.trim()) {
-        updateThread(threadId, (t) => ({
-          ...t,
-          messages: t.messages.map((m) =>
-            m.id === asstId
-              ? { ...m, content: "(Model returned empty text — try switching to qwen3.5-9b-uncensored or retrying)", model: usedModel, latencyMs }
-              : m
-          ),
-        }));
-      } else {
-        updateThread(threadId, (t) => ({
-          ...t,
-          messages: t.messages.map((m) =>
-            m.id === asstId ? { ...m, content: accum, model: usedModel || undefined, latencyMs } : m
-          ),
-        }));
-      }
+      const finalText = accum.trim()
+        ? accum
+        : "(Model returned empty text — try retrying or switching checkpoint)";
+
+      updateThread(threadId, (t) => ({
+        ...t,
+        messages: t.messages.map((m) =>
+          m.id === asstId ? { ...m, content: finalText, model: usedModel || undefined, latencyMs } : m
+        ),
+      }));
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        return;
-      }
+      if (err instanceof DOMException && err.name === "AbortError") return;
       const msg = err instanceof Error ? err.message : String(err);
       updateThread(threadId, (t) => ({
         ...t,
@@ -690,7 +821,7 @@ export default function OrvimaChatPage() {
             ? {
                 ...m,
                 role: "error",
-                content: `Request failed: ${msg}\n\nVerify local backend at \`${normalizedBackend}\` or add a Gemini / Claude key in Settings.`,
+                content: `Request failed: ${msg}\n\nVerify local backend at \`${normalizedBackend}\` or set a Gemini / Claude key in Backend & Keys.`,
               }
             : m
         ),
@@ -723,52 +854,70 @@ export default function OrvimaChatPage() {
   }
 
   const firstApproval = pendingApprovals[0] || null;
+  const activeEngineTone =
+    online === null ? "text-[#9aa4b8]" : online ? "text-[#4ec9a0]" : "text-[#f0645c]";
+  const activeEngineDot =
+    online === null ? "bg-[#f5a524]" : online ? "bg-[#4ec9a0]" : "bg-[#f0645c]";
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#07080d] text-[#eef2f7]">
-      {/* Left Sidebar Rail */}
-      <aside className="hidden w-[236px] shrink-0 flex-col justify-between border-r border-[#161a26] bg-[#0a0c12] p-3 md:flex">
-        <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {/* Mobile Backdrop */}
+      {mobileRailOpen && (
+        <button
+          type="button"
+          aria-label="Close sidebar"
+          onClick={() => setMobileRailOpen(false)}
+          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+        />
+      )}
+
+      {/* Compact Obsidian Left Rail */}
+      <aside
+        className={`${
+          mobileRailOpen ? "fixed inset-y-0 left-0 z-40 flex" : "hidden"
+        } w-[238px] shrink-0 flex-col justify-between border-r border-[#171b27] bg-[#0a0c12] p-3.5 md:static md:flex`}
+      >
+        <div className="flex min-h-0 flex-1 flex-col gap-4">
           <div className="flex items-center justify-between px-1">
             <Link href="/" className="flex items-center gap-2.5">
-              <OrvimaOrbIcon size={19} />
-              <span className="text-[15px] font-semibold tracking-tight text-[#f4f6fa]">Orvima Chat</span>
+              <OrvimaLogoMark size={26} />
+              <div className="leading-tight">
+                <div className="text-sm font-semibold tracking-tight text-[#f4f6fa]">orvima</div>
+                <div className="font-mono text-[10px] text-[#7c869b]">local // v0.3</div>
+              </div>
             </Link>
-            <span className="rounded border border-[#1d2232] bg-[#11141e] px-1.5 py-0.5 font-mono text-[10px] text-[#7c869b]">
-              0.3.0
-            </span>
+            <button
+              type="button"
+              onClick={newThread}
+              className="inline-flex items-center gap-1 rounded-full border border-[#222839] bg-[#121622] px-2.5 py-1 font-mono text-[11px] text-[#e4e8f0] hover:border-[#f5a524]/50"
+            >
+              <Plus className="h-3 w-3 text-[#f5a524]" />
+              <span>new</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={newThread}
-            className="flex w-full items-center gap-2 rounded-lg border border-[#222839] bg-[#121622] px-3 py-2 text-xs font-medium text-[#e4e8f0] transition-colors hover:border-[#f5a524]/50"
-          >
-            <Plus className="h-3.5 w-3.5 text-[#f5a524]" />
-            <span>New thread</span>
-          </button>
-
-          {/* Thread History List */}
           <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-1">
-            <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#667085]">
-              Threads
-            </div>
+            <div className="px-2 pb-1 font-mono text-[10px] text-[#667085]">threads</div>
             {threads.map((th) => {
               const active = th.id === activeThread.id;
               return (
                 <div
                   key={th.id}
-                  className={`group flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs ${
-                    active ? "bg-[#151a27] text-[#f4f6fa]" : "text-[#8e97aa] hover:bg-[#10141f] hover:text-[#e4e8f0]"
+                  className={`group flex items-center gap-1 rounded-xl border px-2.5 py-2 font-mono text-xs transition-colors ${
+                    active
+                      ? "border-[#f5a524]/45 bg-[#19150d] text-[#f4f6fa]"
+                      : "border-transparent text-[#8e97aa] hover:bg-[#111520] hover:text-[#e4e8f0]"
                   }`}
                 >
                   <button
                     type="button"
-                    onClick={() => setActiveId(th.id)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    onClick={() => {
+                      setActiveId(th.id);
+                      setMobileRailOpen(false);
+                    }}
+                    className="min-w-0 flex-1 truncate text-left"
                   >
-                    <MessageSquare className={`h-3.5 w-3.5 shrink-0 ${active ? "text-[#f5a524]" : "text-[#667085]"}`} />
-                    <span className="truncate">{th.title}</span>
+                    {th.title}
                   </button>
                   {threads.length > 1 && (
                     <button
@@ -786,73 +935,98 @@ export default function OrvimaChatPage() {
           </div>
         </div>
 
-        {/* Navigation & Live Engine Footer */}
-        <div className="space-y-2 border-t border-[#161a26] pt-3 text-xs">
-          <div className="grid grid-cols-2 gap-1.5">
+        {/* Bottom Nav + Kinetic Telemetry Sparkline Card */}
+        <div className="space-y-2.5 border-t border-[#171b27] pt-3 text-xs">
+          <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
             <Link
               href="/"
-              className="flex items-center gap-1.5 rounded-md border border-[#1a1f2d] bg-[#0e111a] px-2.5 py-1.5 text-[11px] text-[#98a2b6] hover:text-[#f2f4f8]"
+              className="flex items-center gap-1.5 rounded-xl border border-[#1a1f2d] bg-[#0e111a] px-2.5 py-1.5 text-[#98a2b6] hover:text-[#f2f4f8]"
             >
               <Home className="h-3 w-3" />
-              <span>Home</span>
+              <span>home</span>
             </Link>
             <Link
               href="/ide"
-              className="flex items-center gap-1.5 rounded-md border border-[#1a1f2d] bg-[#0e111a] px-2.5 py-1.5 text-[11px] text-[#98a2b6] hover:text-[#f2f4f8]"
+              className="flex items-center gap-1.5 rounded-xl border border-[#1a1f2d] bg-[#0e111a] px-2.5 py-1.5 text-[#98a2b6] hover:text-[#f2f4f8]"
             >
               <Layers className="h-3 w-3" />
-              <span>IDE</span>
+              <span>ide</span>
             </Link>
           </div>
 
           <button
             type="button"
-            onClick={() => setSettingsOpen((v) => !v)}
-            className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11px] text-[#98a2b6] hover:bg-[#121622] hover:text-[#f2f4f8]"
+            onClick={() => {
+              setSettingsOpen((v) => !v);
+              setMobileRailOpen(false);
+            }}
+            className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left font-mono text-[11px] text-[#98a2b6] hover:bg-[#121622] hover:text-[#f2f4f8]"
           >
             <span className="inline-flex items-center gap-2">
               <Settings className="h-3.5 w-3.5" />
-              <span>Backend &amp; Keys</span>
+              <span>keys &amp; url</span>
             </span>
-            <ExternalLink className="h-3 w-3 text-[#667085]" />
           </button>
 
-          <div className="rounded-lg border border-[#1b2030] bg-[#0e111a] p-2.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[#dce2ee]">
-                <Cpu className="h-3.5 w-3.5 text-[#4ec9a0]" />
-                <span>{online ? "Model Ready" : "Offline"}</span>
+          <div className="space-y-2 rounded-2xl border border-[#1b2030] bg-[#0d1018] p-3">
+            <div className="flex items-center justify-between font-mono text-[11px]">
+              <span className="truncate font-medium text-[#dce2ee]">
+                {online === null ? "connecting" : online ? "bhaasm ready" : "offline"}
               </span>
-              <span className={`h-2 w-2 rounded-full ${online ? "bg-[#4ec9a0]" : "bg-[#f0645c]"}`} />
+              <span className={`inline-flex items-center gap-1.5 ${activeEngineTone}`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${activeEngineDot}`} />
+              </span>
             </div>
-            <div className="mt-1 truncate font-mono text-[10px] text-[#8a94a8]" title={activeEngineLabel}>
-              {activeEngineLabel}
+            <svg viewBox="0 0 180 22" className="h-5 w-full overflow-visible" aria-hidden="true">
+              <path
+                d="M0 18 L28 14 L52 16 L80 8 L108 11 L136 4 L162 6 L180 3"
+                fill="none"
+                stroke="#f5a524"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+              <circle cx="180" cy="3" r="2.5" fill="#4ec9a0" />
+            </svg>
+            <div className="flex justify-between font-mono text-[10px] text-[#7c869b]">
+              <span className="truncate">{workerGpu ? "5070 · pi" : activeEngineLabel}</span>
+              <span>0B exfil</span>
             </div>
-            {workerGpu && (
-              <div className="mt-0.5 truncate font-mono text-[9px] text-[#5f697e]">{workerGpu}</div>
-            )}
           </div>
         </div>
       </aside>
 
-      {/* Main Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Top Bar */}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#161a26] bg-[#090b11] px-4 text-xs">
+      {/* Main Studio Workspace */}
+      <div
+        className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+        style={{
+          backgroundImage: "radial-gradient(rgba(255,255,255,0.055) 1px, transparent 1px)",
+          backgroundSize: "18px 18px",
+        }}
+      >
+        {/* Minimal Pill Header */}
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#161a26] bg-[#080a10]/90 px-4 text-xs backdrop-blur-md md:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="md:hidden">
-              <OrvimaOrbIcon size={16} />
-            </span>
-            <span className="truncate font-medium text-[#f2f4f8]">{activeThread.title}</span>
+            <button
+              type="button"
+              onClick={() => setMobileRailOpen(true)}
+              aria-label="Open menu"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#202638] bg-[#111521] px-2.5 py-1 font-mono text-[11px] text-[#dce2ee] md:hidden"
+            >
+              <Menu className="h-3.5 w-3.5" />
+              <span>menu</span>
+            </button>
+            <span className="truncate font-mono text-xs text-[#cbd3e1]">{activeThread.title}</span>
             <span
-              className={`hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] sm:inline-flex ${
-                online
-                  ? "border-[#1f3b35] bg-[#0f2420] text-[#4ec9a0]"
-                  : "border-[#3a2024] bg-[#211216] text-[#f0645c]"
+              className={`hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] sm:inline-flex ${
+                online === null
+                  ? "border-[#23293a] bg-[#10141f] text-[#9aa4b8]"
+                  : online
+                    ? "border-[#1f3b35] bg-[#0e1f1c] text-[#4ec9a0]"
+                    : "border-[#3a2024] bg-[#211216] text-[#f0645c]"
               }`}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${online ? "bg-[#4ec9a0]" : "bg-[#f0645c]"}`} />
-              <span>{provider === "auto" ? activeEngineLabel : provider.toUpperCase()}</span>
+              <span className={`h-1.5 w-1.5 rounded-full ${activeEngineDot}`} />
+              <span>{provider === "auto" ? activeEngineLabel : provider}</span>
             </span>
           </div>
 
@@ -860,26 +1034,26 @@ export default function OrvimaChatPage() {
             <button
               type="button"
               onClick={syncBackend}
-              title="Refresh backend & models"
-              className="rounded-md border border-[#202638] bg-[#111521] p-1.5 text-[#9aa4b8] hover:text-[#f2f4f8]"
+              title="Refresh models & peers"
+              className="rounded-full border border-[#202638] bg-[#111521] p-1.5 text-[#9aa4b8] hover:text-[#f2f4f8]"
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={() => {
-                setDrawerTab("gate");
+                setDrawerTab(artifact ? "artifact" : "screen");
                 setDrawerOpen((v) => !v);
               }}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#202638] bg-[#111521] px-2.5 py-1 text-[11px] text-[#d6dce8] hover:border-[#f5a524]/45"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#202638] bg-[#111521] px-3 py-1 font-mono text-[11px] text-[#d6dce8] hover:border-[#f5a524]/45"
             >
               <PanelRight className="h-3.5 w-3.5 text-[#f5a524]" />
-              <span className="hidden sm:inline">{drawerOpen ? "Hide Panel" : "Inspector"}</span>
+              <span>{drawerOpen ? "hide stage" : "stage"}</span>
             </button>
           </div>
         </header>
 
-        {/* Settings Drawer */}
+        {/* Backend & Keys Drawer */}
         {settingsOpen && (
           <div className="border-b border-[#1a1f2d] bg-[#0c0f18] px-4 py-3 text-xs">
             <div className="mx-auto grid max-w-4xl gap-2 sm:grid-cols-[1.2fr_150px_1fr_1fr_auto]">
@@ -895,15 +1069,15 @@ export default function OrvimaChatPage() {
                   }
                 }}
                 placeholder="http://127.0.0.1:8301"
-                className="rounded-md border border-[#23293a] bg-[#08090f] px-2.5 py-1.5 font-mono text-[11px] text-[#f2f4f8]"
+                className="rounded-xl border border-[#23293a] bg-[#08090f] px-3 py-1.5 font-mono text-[11px] text-[#f2f4f8]"
               />
               <select
                 aria-label="Backend Provider"
                 value={provider}
                 onChange={(e) => setProvider(e.target.value as ProviderChoice)}
-                className="rounded-md border border-[#23293a] bg-[#08090f] px-2 py-1.5 text-[11px] text-[#f2f4f8]"
+                className="rounded-xl border border-[#23293a] bg-[#08090f] px-2.5 py-1.5 font-mono text-[11px] text-[#f2f4f8]"
               >
-                <option value="auto">Auto (GPU Bhaasm)</option>
+                <option value="auto">Auto (Bhaasm)</option>
                 <option value="bhaasm">Bhaasm</option>
                 <option value="pi">Pi Bhaasm LAN</option>
                 <option value="ollama">Local Ollama</option>
@@ -923,8 +1097,8 @@ export default function OrvimaChatPage() {
                     // ignore
                   }
                 }}
-                placeholder="Optional AIza.../AQ... / sk-ant-... / sk-..."
-                className="rounded-md border border-[#23293a] bg-[#08090f] px-2.5 py-1.5 font-mono text-[11px] text-[#f2f4f8]"
+                placeholder="Optional AIza.../AQ... / sk-ant-..."
+                className="rounded-xl border border-[#23293a] bg-[#08090f] px-3 py-1.5 font-mono text-[11px] text-[#f2f4f8]"
               />
               <input
                 type="password"
@@ -939,7 +1113,7 @@ export default function OrvimaChatPage() {
                   }
                 }}
                 placeholder="Optional orv_... key"
-                className="rounded-md border border-[#23293a] bg-[#08090f] px-2.5 py-1.5 font-mono text-[11px] text-[#f2f4f8]"
+                className="rounded-xl border border-[#23293a] bg-[#08090f] px-3 py-1.5 font-mono text-[11px] text-[#f2f4f8]"
               />
               <button
                 type="button"
@@ -947,86 +1121,196 @@ export default function OrvimaChatPage() {
                   syncBackend();
                   setSettingsOpen(false);
                 }}
-                className="rounded-md bg-[#f5a524] px-3 py-1.5 text-[11px] font-semibold text-[#07080d]"
+                className="rounded-xl bg-[#f5a524] px-3.5 py-1.5 font-mono text-[11px] font-semibold text-[#07080d]"
               >
-                Apply
+                apply
               </button>
             </div>
           </div>
         )}
 
-        {/* Messages Area */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-          <div className="mx-auto max-w-3xl space-y-6">
+        {/* Messages Stream (68ch Calm Reading Width) */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-44 pt-6 sm:px-8">
+          <div className="mx-auto max-w-[68ch] space-y-6">
             {activeThread.messages.length === 0 ? (
-              <div className="space-y-6 pt-6">
-                <div className="flex flex-col items-center text-center">
-                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-[#2a2214] bg-[#14110b]">
-                    <OrvimaOrbIcon size={26} />
+              <div className="space-y-5 pt-4">
+                {/* Hardware Constellation Card with Official Orvima Icon */}
+                <div className="space-y-4 rounded-3xl border border-[#1b2131] bg-[#0b0e16]/95 p-6 text-center">
+                  <svg viewBox="0 0 460 108" className="mx-auto h-auto w-full max-w-md" aria-hidden="true">
+                    <path d="M84 54 L194 54" stroke="#f5a524" strokeWidth="1.6" strokeDasharray="4 4" />
+                    <path d="M266 54 L372 24" stroke="#262e42" strokeWidth="1.5" />
+                    <path d="M266 54 L372 54" stroke="#4ec9a0" strokeWidth="1.6" strokeDasharray="4 4" />
+                    <path d="M266 54 L372 84" stroke="#262e42" strokeWidth="1.5" />
+
+                    <rect x="14" y="34" width="70" height="40" rx="12" fill="#080a10" stroke="#22293b" />
+                    <text x="49" y="52" textAnchor="middle" fill="#eef2f7" fontSize="11" fontFamily="monospace">
+                      Bhaasm
+                    </text>
+                    <text x="49" y="65" textAnchor="middle" fill="#4ec9a0" fontSize="10" fontFamily="monospace">
+                      RTX 5070
+                    </text>
+
+                    <rect x="196" y="20" width="68" height="68" rx="16" fill="#090a0f" stroke="#1e2433" strokeWidth="2" />
+                    <circle cx="230" cy="54" r="17" fill="none" stroke="#f5a524" strokeWidth="4.5" />
+                    <circle cx="230" cy="54" r="5.5" fill="#f2f4f8" />
+
+                    <rect x="372" y="12" width="76" height="24" rx="12" fill="#080a10" stroke="#22293b" />
+                    <text x="410" y="28" textAnchor="middle" fill="#eef2f7" fontSize="10.5" fontFamily="monospace">
+                      Chrome
+                    </text>
+
+                    <rect x="372" y="42" width="76" height="24" rx="12" fill="#080a10" stroke="#4ec9a0" />
+                    <text x="410" y="58" textAnchor="middle" fill="#4ec9a0" fontSize="10.5" fontFamily="monospace">
+                      Pixel
+                    </text>
+
+                    <rect x="372" y="72" width="76" height="24" rx="12" fill="#080a10" stroke="#22293b" />
+                    <text x="410" y="88" textAnchor="middle" fill="#eef2f7" fontSize="10.5" fontFamily="monospace">
+                      3D CAD
+                    </text>
+                  </svg>
+
+                  <div className="space-y-1.5">
+                    <h1 className="text-xl font-semibold tracking-tight text-[#f4f6fa]">
+                      one prompt. any device. zero leaks.
+                    </h1>
+                    <p className="mx-auto max-w-md text-xs leading-relaxed text-[#8a94a8]">
+                      Switch modes cleanly inside the dropdown below—stream local GPU code, build live HTML previews, render 3D CAD, or run Chrome &amp; Android behind SentinelGate.
+                    </p>
                   </div>
-                  <h1 className="text-xl font-semibold tracking-tight text-[#f4f6fa]">
-                    Orvima Chat
-                  </h1>
-                  <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#8a94a8]">
-                    Powered in the background by{" "}
-                    <span className="font-mono text-[#e8ecf4]">{activeEngineLabel}</span>, RTX 5070 Media Worker, and fail-closed SentinelGate.
-                  </p>
                 </div>
 
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  {STARTER_CARDS.map((card) => (
-                    <button
-                      key={card.title}
-                      type="button"
-                      onClick={() => {
-                        setMode(card.mode);
-                        if (card.mediaKind) setMediaKind(card.mediaKind);
-                        sendPrompt(card.prompt, card.mode, card.mediaKind);
-                      }}
-                      className="rounded-xl border border-[#1c2232] bg-[#0d1018] p-3.5 text-left transition-colors hover:border-[#f5a524]/45 hover:bg-[#111520]"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#f2f4f8]">
-                        <span>{card.title}</span>
-                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#f5a524]" />
-                      </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-[#838d9f]">{card.subtitle}</p>
-                    </button>
-                  ))}
+                {/* 3 Visual Bento Starter Cards */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendPrompt(
+                        "Write a clean FastAPI WebSocket endpoint with JSON heartbeat handling in Python.",
+                        "chat"
+                      )
+                    }
+                    className="space-y-3 rounded-2xl border border-[#1c2232] bg-[#0c0f17] p-4 text-left transition-transform hover:-translate-y-0.5 hover:border-[#f5a524]/50"
+                  >
+                    <div className="rounded-xl border border-[#1a2030] bg-[#080a10] p-2.5 font-mono text-[11px] text-[#8a94a8]">
+                      <div className="text-[#f5a524]">async def ws():</div>
+                      <div>&nbsp;&nbsp;await ws.accept()</div>
+                    </div>
+                    <div>
+                      <div className="text-xs font-semibold text-[#f2f4f8]">fast local code</div>
+                      <div className="text-[11px] text-[#7c869b]">gpu stream + indented blocks</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendPrompt(
+                        "Build a minimal dark-mode Pomodoro timer with start, pause, reset controls in a single self-contained HTML file inside a ```html code block.",
+                        "chat"
+                      )
+                    }
+                    className="space-y-3 rounded-2xl border border-[#1c2232] bg-[#0c0f17] p-4 text-left transition-transform hover:-translate-y-0.5 hover:border-[#f5a524]/50"
+                  >
+                    <div className="flex items-center justify-between rounded-xl border border-[#1a2030] bg-[#080a10] p-2.5">
+                      <svg width="26" height="26" viewBox="0 0 36 36" aria-hidden="true">
+                        <circle cx="18" cy="18" r="14" fill="none" stroke="#1e2433" strokeWidth="3" />
+                        <circle
+                          cx="18"
+                          cy="18"
+                          r="14"
+                          fill="none"
+                          stroke="#f5a524"
+                          strokeWidth="3"
+                          strokeDasharray="66 88"
+                          strokeLinecap="round"
+                          transform="rotate(-90 18 18)"
+                        />
+                      </svg>
+                      <span className="font-mono text-xs tabular-nums text-[#eef2f7]">25:00</span>
+                    </div>
+                    <div>
+                      <div className="text-xs font-semibold text-[#f2f4f8]">live html stage</div>
+                      <div className="text-[11px] text-[#7c869b]">render ui preview side by side</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applyPreset(COMPOSER_PRESETS[1]);
+                      sendPrompt("Inspect the current screen and report what window or app is open.", "agent");
+                    }}
+                    className="space-y-3 rounded-2xl border border-[#1c2232] bg-[#0c0f17] p-4 text-left transition-transform hover:-translate-y-0.5 hover:border-[#4ec9a0]/50"
+                  >
+                    <div className="flex items-center justify-between rounded-xl border border-[#1a2030] bg-[#080a10] p-2.5 font-mono text-[11px]">
+                      <span className="text-[#4ec9a0]">{activePeer}</span>
+                      <span className="rounded-full border border-[#f5a524]/50 px-2 py-0.5 text-[10px] text-[#f5a524]">
+                        gate
+                      </span>
+                    </div>
+                    <div>
+                      <div className="text-xs font-semibold text-[#f2f4f8]">device autopilot</div>
+                      <div className="text-[11px] text-[#7c869b]">chrome / pixel + sentinel hold</div>
+                    </div>
+                  </button>
                 </div>
               </div>
             ) : (
               activeThread.messages.map((m) => (
-                <div key={m.id} className="space-y-1.5">
+                <div key={m.id}>
                   {m.role === "user" ? (
-                    <div className="ml-auto max-w-xl rounded-2xl rounded-tr-sm border border-[#23293a] bg-[#131723] px-4 py-3 text-sm text-[#f4f6fa]">
+                    <div className="ml-auto max-w-[82%] rounded-2xl border border-[#f5a524]/35 bg-[#19150d] px-4 py-2.5 text-sm leading-relaxed text-[#f4f6fa]">
                       {m.content}
                     </div>
                   ) : m.role === "error" ? (
-                    <div className="rounded-xl border border-[#422026] bg-[#1a0f12] p-4 text-xs text-[#f48b84]">
+                    <div className="rounded-2xl border border-[#422026] bg-[#1a0f12] p-4 text-xs text-[#f48b84]">
                       <MessageBody content={m.content} onPreviewHtml={openHtmlArtifact} />
                     </div>
                   ) : (
-                    <div className="space-y-2 rounded-2xl border border-[#191e2c] bg-[#0c0f17] p-4">
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-[#7c869b]">
-                        <span className="inline-flex items-center gap-2">
-                          <OrvimaOrbIcon size={14} />
-                          <span className="font-medium text-[#cbd3e1]">Bhaasm</span>
-                          {m.model && <span className="font-mono text-[#6d778d]">· {m.model}</span>}
-                        </span>
-                        <span className="font-mono text-[10px]">
-                          {m.latencyMs ? `${(m.latencyMs / 1000).toFixed(2)}s · ` : ""}
-                          {m.ts}
-                        </span>
+                    <article className="group space-y-3">
+                      {/* Quiet Header + Inline Collapsible Meta Pill */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 font-mono text-[#cbd3e1]">
+                          <span className="h-2 w-2 rounded-full bg-[#f5a524]" />
+                          <span>bhaasm</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedPills((p) => ({ ...p, [m.id]: !p[m.id] }))}
+                          className="inline-flex items-center gap-2 rounded-full border border-[#1e2433] bg-[#0c0f17] px-3 py-1 font-mono text-[11px] text-[#8a94a8] hover:border-[#f5a524]/40 hover:text-[#eef2f7]"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#4ec9a0]" />
+                          <span>
+                            {m.model || "local"} · {m.latencyMs ? `${(m.latencyMs / 1000).toFixed(2)}s` : m.ts}
+                          </span>
+                          {expandedPills[m.id] ? (
+                            <ChevronUp className="h-3 w-3" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3" />
+                          )}
+                        </button>
                       </div>
-                      {m.content ? (
-                        <MessageBody content={m.content} onPreviewHtml={openHtmlArtifact} />
-                      ) : (
-                        <div className="flex items-center gap-2 py-1 text-xs text-[#8a94a8]">
-                          <span className="h-2 w-2 animate-pulse rounded-full bg-[#f5a524]" />
-                          <span>Generating with {provider === "auto" ? activeEngineLabel : provider}...</span>
+
+                      {expandedPills[m.id] && (
+                        <div className="rounded-xl border border-[#1b2131] bg-[#0c0f17] p-3 font-mono text-[11px] text-[#8a94a8]">
+                          <div>loopback: {normalizedBackend} · zero telemetry · sent {m.ts}</div>
                         </div>
                       )}
-                    </div>
+
+                      {m.content ? (
+                        <MessageBody
+                          content={m.content}
+                          onPreviewHtml={openHtmlArtifact}
+                          onOpenStage={() => setDrawerOpen(true)}
+                        />
+                      ) : (
+                        <div className="flex items-center gap-2 py-1 font-mono text-xs text-[#8a94a8]">
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-[#f5a524]" />
+                          <span>streaming from {provider === "auto" ? activeEngineLabel : provider}...</span>
+                        </div>
+                      )}
+                    </article>
                   )}
                 </div>
               ))
@@ -1035,188 +1319,33 @@ export default function OrvimaChatPage() {
           </div>
         </div>
 
-        {/* Bottom Composer + Contextual SentinelGate Hold Card */}
-        <div className="shrink-0 border-t border-[#161a26] bg-[#090b11] px-4 py-3 sm:px-6">
-          <div
-            className={`mx-auto grid max-w-3xl gap-3 ${
-              firstApproval ? "lg:grid-cols-[1fr_290px]" : "grid-cols-1"
-            }`}
-          >
-            <div className="rounded-2xl border border-[#21273a] bg-[#10131c] p-3 focus-within:border-[#f5a524]/60">
-              <textarea
-                rows={2}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    sendPrompt();
-                  }
-                }}
-                placeholder={
-                  mode === "agent"
-                    ? `Command ${activePeer} (Desktop / Android Daemon)...`
-                    : mode === "media"
-                      ? `Describe the ${mediaKind.toUpperCase()} asset to generate...`
-                      : "Message Bhaasm (RTX 5070 / Pi 4B / Gemini / Claude)..."
-                }
-                className="w-full resize-none bg-transparent px-1 text-sm text-[#f4f6fa] placeholder-[#646f85] focus:outline-none"
-              />
-
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#191e2c] pt-2 text-[11px]">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(["chat", "media", "agent"] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setMode(m)}
-                      className={`rounded-md px-2 py-1 font-medium capitalize transition-colors ${
-                        mode === m
-                          ? "bg-[#1b2234] text-[#f5a524]"
-                          : "text-[#8a94a8] hover:bg-[#151926] hover:text-[#eef2f7]"
-                      }`}
-                    >
-                      {m === "agent" ? "Remote Agent" : m === "media" ? "Media 3D/Img" : "Chat"}
-                    </button>
-                  ))}
-
-                  {mode === "media" && (
-                    <select
-                      aria-label="Media kind"
-                      value={mediaKind}
-                      onChange={(e) => setMediaKind(e.target.value as MediaKind)}
-                      className="rounded border border-[#242a3b] bg-[#0a0d14] px-2 py-0.5 font-mono text-[10px] text-[#e4e8f0]"
-                    >
-                      <option value="3d">3D CAD</option>
-                      <option value="image">Image</option>
-                      <option value="video">Video</option>
-                      <option value="voice">Voice</option>
-                    </select>
-                  )}
-
-                  {mode === "agent" && (
-                    <select
-                      aria-label="Remote peer"
-                      value={activePeer}
-                      onChange={(e) => setActivePeer(e.target.value)}
-                      className="rounded border border-[#242a3b] bg-[#0a0d14] px-2 py-0.5 font-mono text-[10px] text-[#e4e8f0]"
-                    >
-                      {remotePeers.length === 0 && <option value="local:desktop">local:desktop</option>}
-                      {remotePeers.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.id}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  <select
-                    aria-label="Model provider"
-                    value={provider}
-                    onChange={(e) => {
-                      const v = e.target.value as ProviderChoice;
-                      setProvider(v);
-                      if (v !== "ollama") setSelectedModel("");
-                    }}
-                    className="rounded border border-[#202638] bg-[#0c0f17] px-2 py-1 text-[11px] text-[#9aa4b8]"
-                  >
-                    <option value="auto">Auto (Bhaasm)</option>
-                    <option value="bhaasm">Bhaasm</option>
-                    <option value="pi">Pi 4B Bhaasm</option>
-                    <option value="ollama">Ollama GPU</option>
-                    <option value="gemini">Gemini</option>
-                    <option value="claude">Claude</option>
-                    <option value="openai">OpenAI / Groq</option>
-                  </select>
-
-                  {ollamaModels.length > 0 && (provider === "auto" || provider === "ollama" || provider === "bhaasm") && (
-                    <select
-                      aria-label="Local model checkpoint"
-                      value={selectedModel}
-                      onChange={(e) => setSelectedModel(e.target.value)}
-                      className="rounded border border-[#202638] bg-[#0c0f17] px-2 py-1 font-mono text-[10px] text-[#cbd3e1]"
-                    >
-                      <option value="">Default ({ollamaModels.find((x) => x.includes("bhaasm")) || ollamaModels[0]})</option>
-                      {ollamaModels.map((om) => (
-                        <option key={om} value={om}>
-                          {om}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerTab("screen");
-                      setDrawerOpen((v) => !v);
-                    }}
-                    title="Live Remote Screen"
-                    className="rounded-md p-1.5 text-[#8a94a8] hover:bg-[#171c29] hover:text-[#eef2f7]"
-                  >
-                    <Monitor className="h-3.5 w-3.5" />
-                  </button>
-                  {input && (
-                    <button
-                      type="button"
-                      onClick={() => setInput("")}
-                      title="Clear input"
-                      className="rounded-md p-1.5 text-[#8a94a8] hover:bg-[#171c29] hover:text-[#eef2f7]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  {streaming ? (
-                    <button
-                      type="button"
-                      onClick={stopStreaming}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#3a2024] bg-[#241317] px-3 py-1.5 text-xs font-medium text-[#f0645c]"
-                    >
-                      <Square className="h-3 w-3 fill-current" />
-                      <span>Stop</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => sendPrompt()}
-                      disabled={!input.trim()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#f5a524] px-3.5 py-1.5 text-xs font-semibold text-[#07080d] transition-opacity hover:opacity-90 disabled:opacity-45"
-                    >
-                      <Send className="h-3 w-3" />
-                      <span>Run</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Real Pending SentinelGate Hold-to-Approve Card */}
+        {/* Bottom Floating Frosted Capsule Composer */}
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 px-4 pb-3.5 pt-10 sm:px-8"
+          style={{ background: "linear-gradient(to top, #07080d 68%, transparent)" }}
+        >
+          <div className="pointer-events-auto relative mx-auto max-w-[68ch] space-y-2.5">
+            {/* Contextual SentinelGate Hold Card (visible ONLY when a mutation waits) */}
             {firstApproval && (
-              <div className="flex flex-col justify-between rounded-2xl border border-[#2c2216] bg-[#12141c] p-3 text-[11px]">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#f5a524]">
-                      <Bot className="h-3.5 w-3.5" />
-                      <span>SentinelGate approval</span>
-                    </span>
-                    <span className="rounded bg-[#251814] px-1.5 py-0.5 font-mono text-[10px] text-[#e07c5c]">
-                      {firstApproval.risk}
-                    </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f5a524]/55 bg-[#0e1018]/95 px-4 py-3 text-xs backdrop-blur-md">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#f5a524]/40 bg-[#18130a]">
+                    <ShieldAlert className="h-4 w-4 text-[#f5a524]" />
                   </div>
-                  <div className="truncate font-mono text-[#e4e8f0]">
-                    {firstApproval.tool} · {firstApproval.target}
+                  <div className="min-w-0">
+                    <div className="font-semibold text-[#f4f6fa]">
+                      sentinel hold · {firstApproval.tool} ({firstApproval.risk})
+                    </div>
+                    <div className="truncate text-[11px] text-[#8a94a8]">{firstApproval.reason}</div>
                   </div>
-                  <div className="line-clamp-2 text-[#8a94a8]">{firstApproval.reason}</div>
                 </div>
-                <div className="mt-2.5 flex gap-1.5">
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     onClick={() => resolveApproval(firstApproval.id, "deny")}
-                    className="rounded-md border border-[#3a1f24] bg-[#211216] px-2.5 py-1.5 font-medium text-[#f0645c]"
+                    className="rounded-full border border-[#3a1f24] bg-[#211216] px-3 py-1.5 font-mono text-[11px] font-medium text-[#f0645c]"
                   >
-                    Deny
+                    deny
                   </button>
                   <button
                     type="button"
@@ -1226,34 +1355,202 @@ export default function OrvimaChatPage() {
                     onTouchStart={() => startHoldApprove(firstApproval.id)}
                     onTouchEnd={cancelHold}
                     onDoubleClick={() => resolveApproval(firstApproval.id, "approve")}
-                    className="relative flex-1 overflow-hidden rounded-md border border-[#214b42] bg-[#122b26] py-1.5 font-medium text-[#4ec9a0]"
+                    className="relative overflow-hidden rounded-full bg-[#f5a524] px-4 py-1.5 font-mono text-[11px] font-semibold text-[#07080d]"
                   >
                     {holdProgress > 0 && (
-                      <span
-                        style={{ width: `${holdProgress}%` }}
-                        className="absolute inset-y-0 left-0 bg-[#4ec9a0]/30"
-                      />
+                      <span style={{ width: `${holdProgress}%` }} className="absolute inset-y-0 left-0 bg-white/30" />
                     )}
                     <span className="relative z-10">
-                      {holdProgress > 0 ? `Holding ${holdProgress}%` : "Hold to approve"}
+                      {holdProgress > 0 ? `holding ${holdProgress}%` : "hold to approve"}
                     </span>
                   </button>
                 </div>
               </div>
             )}
-          </div>
 
-          <div className="mx-auto mt-1.5 flex max-w-3xl items-center justify-between px-1 text-[10px] text-[#5e687e]">
-            <span className="inline-flex items-center gap-1">
-              <ShieldCheck className="h-3 w-3 text-[#4ec9a0]" />
-              <span>SentinelGate: {gateStatus} · loopback direct chat enabled</span>
-            </span>
-            <span>Shift+Enter for newline · Enter to send</span>
+            {/* Unified Mode Dropdown Popover */}
+            <div ref={popoverRef} className="relative">
+              {modeMenuOpen && (
+                <div className="absolute bottom-full left-0 z-30 mb-2 w-full space-y-1 rounded-2xl border border-[#23293a] bg-[#0d1018]/95 p-2 text-xs shadow-2xl backdrop-blur-md sm:w-80">
+                  <div className="px-2.5 py-1 font-mono text-[10px] text-[#7c869b]">select execution mode</div>
+                  {COMPOSER_PRESETS.map((preset) => {
+                    const active = preset.id === activePresetId;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applyPreset(preset)}
+                        className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-colors ${
+                          active
+                            ? "border-[#f5a524]/45 bg-[#1b170e]"
+                            : "border-transparent hover:bg-[#131824]"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: preset.dot }} />
+                          <div className="min-w-0">
+                            <div className="font-medium text-[#f4f6fa]">{preset.label}</div>
+                            <div className="truncate text-[11px] text-[#848ea3]">{preset.desc}</div>
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-full border border-[#22283a] bg-[#080a0f] px-2 py-0.5 font-mono text-[10px] text-[#8a94a8]">
+                          {preset.tag}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Clean Capsule Input */}
+              <div className="rounded-3xl border border-[#22283a] bg-[#0e111a]/95 p-3.5 backdrop-blur-md focus-within:border-[#f5a524]/60">
+                <textarea
+                  ref={composerRef}
+                  rows={1}
+                  value={input}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    e.currentTarget.style.height = "auto";
+                    e.currentTarget.style.height = `${Math.min(144, e.currentTarget.scrollHeight)}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      sendPrompt();
+                    }
+                  }}
+                  placeholder={
+                    mode === "agent"
+                      ? `Command ${activePeer} (Desktop / Android Daemon)...`
+                      : mode === "media"
+                        ? `Describe the ${mediaKind.toUpperCase()} asset to render...`
+                        : "Drop a prompt, code idea, or phone task..."
+                  }
+                  className="max-h-36 w-full resize-none bg-transparent px-1 text-sm leading-relaxed text-[#f4f6fa] placeholder-[#646f85] focus:outline-none"
+                />
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#181e2c] pt-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Single Mode Dropdown Pill */}
+                    <button
+                      type="button"
+                      aria-expanded={modeMenuOpen}
+                      onClick={() => setModeMenuOpen((v) => !v)}
+                      className="inline-flex items-center gap-2 rounded-full border border-[#f5a524]/45 bg-[#1b170e] px-3 py-1.5 font-mono text-[11px] font-medium text-[#f4f6fa] hover:opacity-90"
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: activePreset.dot }}
+                      />
+                      <span>{activePreset.label}</span>
+                      <ChevronDown className="h-3 w-3 text-[#9aa4b8]" />
+                    </button>
+
+                    {/* Contextual peer selector ONLY when Device mode active */}
+                    {mode === "agent" && (
+                      <select
+                        aria-label="Remote peer"
+                        value={activePeer}
+                        onChange={(e) => setActivePeer(e.target.value)}
+                        className="max-w-[140px] truncate rounded-full border border-[#23293a] bg-[#080a10] px-2.5 py-1.5 font-mono text-[11px] text-[#4ec9a0]"
+                      >
+                        {remotePeers.length === 0 && <option value="local:desktop">local:desktop</option>}
+                        {remotePeers.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.id}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {/* Quiet Provider / Checkpoint Selector */}
+                    <select
+                      aria-label="Model provider or checkpoint"
+                      value={provider === "ollama" && selectedModel ? `ollama:${selectedModel}` : provider}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val.startsWith("ollama:")) {
+                          setProvider("ollama");
+                          setSelectedModel(val.slice(7));
+                        } else {
+                          setProvider(val as ProviderChoice);
+                          setSelectedModel("");
+                        }
+                      }}
+                      className="max-w-[165px] truncate rounded-full border border-[#22283a] bg-[#080a10] px-2.5 py-1.5 font-mono text-[11px] text-[#9aa4b8] hover:text-[#eef2f7] focus:outline-none"
+                    >
+                      <option value="auto">auto · bhaasm gpu</option>
+                      {ollamaModels.map((om) => (
+                        <option key={om} value={`ollama:${om}`}>
+                          {om}
+                        </option>
+                      ))}
+                      <option value="pi">pi 4b · bhaasm</option>
+                      <option value="gemini">gemini 3 flash</option>
+                      <option value="claude">claude sonnet</option>
+                      <option value="openai">openai / groq</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {input && (
+                      <button
+                        type="button"
+                        onClick={() => setInput("")}
+                        title="Clear"
+                        className="rounded-full p-1.5 text-[#8a94a8] hover:bg-[#171c29] hover:text-[#eef2f7]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerTab("screen");
+                        setDrawerOpen((v) => !v);
+                      }}
+                      title="Device Screen"
+                      className="rounded-full p-1.5 text-[#8a94a8] hover:bg-[#171c29] hover:text-[#eef2f7]"
+                    >
+                      <Monitor className="h-3.5 w-3.5" />
+                    </button>
+                    {streaming ? (
+                      <button
+                        type="button"
+                        onClick={stopStreaming}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#3a2024] bg-[#241317] px-3.5 py-1.5 font-mono text-[11px] font-medium text-[#f0645c]"
+                      >
+                        <Square className="h-3 w-3 fill-current" />
+                        <span>stop</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => sendPrompt()}
+                        disabled={!input.trim()}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#f5a524] px-4 py-1.5 font-mono text-[11px] font-semibold text-[#07080d] transition-opacity hover:opacity-90 disabled:opacity-45"
+                      >
+                        <span>run</span>
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between px-2 font-mono text-[10px] text-[#5c667a]">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3 w-3 text-[#4ec9a0]" />
+                <span>sentinel: {gateStatus} · loopback only · 0B exfil</span>
+              </span>
+              <span className="hidden sm:inline">enter to send · shift+enter newline</span>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Right Contextual Drawer */}
+      {/* On-Demand Right Stage Drawer */}
       <PreviewWindow
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
