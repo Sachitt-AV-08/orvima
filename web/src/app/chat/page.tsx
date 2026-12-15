@@ -1445,13 +1445,39 @@ export default function OrvimaChatPage() {
               {/* Wispr-style Voice Pill (Talk / Dictate) */}
               <WisprPill
                 backendUrl={normalizedBackend}
+                history={activeThread.messages
+                  .filter((m): m is typeof m & { role: "user" | "assistant" } => m.role === "user" || m.role === "assistant")
+                  .slice(-12)
+                  .map((m) => ({
+                    role: m.role,
+                    content: m.content,
+                  }))}
                 onDictation={(text) => {
                   setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
                   setTimeout(() => composerRef.current?.focus(), 20);
                 }}
-                onConversationTurn={({ transcript, reply, audioUrl, sttMs, llmMs, ttsMs }) => {
+                onConversationTurn={({
+                  transcript,
+                  reply,
+                  audioUrl,
+                  artifactUrl,
+                  artifactHtmlUrl,
+                  artifactTitle,
+                  sttMs,
+                  llmMs,
+                  ttsMs,
+                }) => {
                   const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
                   const threadId = activeThread.id;
+                  const docLinks = [
+                    artifactUrl ? `[Download PDF](${artifactUrl})` : "",
+                    artifactHtmlUrl ? `[Open Interactive Diagram](${artifactHtmlUrl})` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  const fullReply = docLinks
+                    ? `${reply || "Generated your document."}\n\n${docLinks}`
+                    : reply || "I heard you, but didn't get a reply.";
                   updateThread(threadId, (t) => ({
                     ...t,
                     title: t.messages.length === 0 && transcript ? transcript.slice(0, 42) : t.title,
@@ -1471,14 +1497,23 @@ export default function OrvimaChatPage() {
                       {
                         id: `m-${Date.now()}-a`,
                         role: "assistant" as const,
-                        content: reply || "I heard you, but didn't get a reply.",
+                        content: fullReply,
                         provider: "orvima-voice",
                         model: `stt ${Math.round(sttMs || 0)}ms · llm ${Math.round(llmMs || 0)}ms · tts ${Math.round(ttsMs || 0)}ms`,
                         ts,
                       },
                     ],
                   }));
-                  if (audioUrl) {
+                  if (artifactHtmlUrl || artifactUrl) {
+                    setArtifact({
+                      id: `doc-${Date.now()}`,
+                      kind: "html",
+                      title: artifactTitle || "Orvima Flow Diagram & PDF",
+                      url: artifactHtmlUrl || artifactUrl || undefined,
+                    });
+                    setDrawerTab("artifact");
+                    setDrawerOpen(true);
+                  } else if (audioUrl) {
                     setArtifact({
                       id: `voice-${Date.now()}`,
                       kind: "voice",

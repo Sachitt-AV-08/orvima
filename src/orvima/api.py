@@ -1028,6 +1028,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         file: UploadFile = File(...),
         language: str = Form("en"),
         speaker_profile: str = Form("orvima_core"),
+        history: str = Form("[]"),
     ) -> dict:
         import httpx  # noqa: PLC0415
 
@@ -1045,15 +1046,17 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                         "language": language,
                         "bhaasm_url": bhaasm_url,
                         "speaker_profile": speaker_profile,
+                        "history": history,
                     },
                 )
             if resp.status_code >= 400:
                 raise HTTPException(status_code=resp.status_code, detail=resp.text)
             data = resp.json()
-            audio_url = data.get("audio_url")
-            if isinstance(audio_url, str) and audio_url.startswith("/artifacts/"):
-                fname = audio_url.split("/artifacts/", 1)[1]
-                data["audio_url"] = f"/api/voice/artifacts/{fname}"
+            for key in ("audio_url", "artifact_url", "artifact_html_url"):
+                val = data.get(key)
+                if isinstance(val, str) and val.startswith("/artifacts/"):
+                    fname = val.split("/artifacts/", 1)[1]
+                    data[key] = f"/api/voice/artifacts/{fname}"
             return data
         except HTTPException:
             raise

@@ -8,11 +8,15 @@ type VoicePillMode = "converse" | "dictate";
 
 interface WisprPillProps {
   backendUrl: string;
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
   onDictation: (text: string) => void;
   onConversationTurn: (turn: {
     transcript: string;
     reply: string;
     audioUrl?: string | null;
+    artifactUrl?: string | null;
+    artifactHtmlUrl?: string | null;
+    artifactTitle?: string | null;
     sttMs?: number;
     llmMs?: number;
     ttsMs?: number;
@@ -24,6 +28,7 @@ const BAR_COUNT = 14;
 
 export function WisprPill({
   backendUrl,
+  history = [],
   onDictation,
   onConversationTurn,
   onError,
@@ -121,6 +126,7 @@ export function WisprPill({
         }
 
         form.append("speaker_profile", "orvima_core");
+        form.append("history", JSON.stringify(history.slice(-12)));
         const res = await fetch(`${base}/api/voice/converse`, {
           method: "POST",
           body: form,
@@ -132,18 +138,20 @@ export function WisprPill({
         const data = await res.json();
         const transcript = (data?.transcript || "").trim();
         const reply = (data?.reply || "").trim();
-        const rawAudioUrl = data?.audio_url as string | null | undefined;
-        const fullAudioUrl = rawAudioUrl
-          ? rawAudioUrl.startsWith("http")
-            ? rawAudioUrl
-            : `${base}${rawAudioUrl}`
-          : null;
+        const resolveUrl = (u: string | null | undefined) =>
+          u ? (u.startsWith("http") ? u : `${base}${u}`) : null;
+        const fullAudioUrl = resolveUrl(data?.audio_url as string | null | undefined);
+        const fullArtifactUrl = resolveUrl(data?.artifact_url as string | null | undefined);
+        const fullArtifactHtmlUrl = resolveUrl(data?.artifact_html_url as string | null | undefined);
 
         if (transcript || reply) {
           onConversationTurn({
             transcript,
             reply,
             audioUrl: fullAudioUrl,
+            artifactUrl: fullArtifactUrl,
+            artifactHtmlUrl: fullArtifactHtmlUrl,
+            artifactTitle: (data?.artifact_title as string | null | undefined) || null,
             sttMs: data?.stt_ms,
             llmMs: data?.llm_ms,
             ttsMs: data?.tts_ms,
@@ -173,7 +181,7 @@ export function WisprPill({
         setState("idle");
       }
     },
-    [onConversationTurn, onDictation, onError, pillMode, resolveEndpointBase]
+    [history, onConversationTurn, onDictation, onError, pillMode, resolveEndpointBase]
   );
 
   const startListening = useCallback(async () => {
