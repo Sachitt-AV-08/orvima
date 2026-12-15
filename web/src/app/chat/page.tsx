@@ -47,6 +47,8 @@ interface ChatMessage {
   model?: string;
   latencyMs?: number;
   meta?: string;
+  artifactUrl?: string;
+  artifactHtmlUrl?: string;
 }
 
 interface ChatThread {
@@ -1350,6 +1352,30 @@ export default function OrvimaChatPage() {
                           <span>streaming from {provider === "auto" ? activeEngineLabel : provider}...</span>
                         </div>
                       )}
+
+                      {(m.artifactUrl || m.artifactHtmlUrl) && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          {m.artifactUrl && (
+                            <a
+                              href={`${m.artifactUrl}${m.artifactUrl.includes("?") ? "&" : "?"}download=1`}
+                              download
+                              className="inline-flex items-center gap-1.5 rounded-full bg-[#3b82f6] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                            >
+                              Download PDF
+                            </a>
+                          )}
+                          {m.artifactHtmlUrl && (
+                            <a
+                              href={m.artifactHtmlUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#10182b]/80 px-3.5 py-1.5 text-xs font-medium text-[#dbeafe] hover:border-[#3b82f6]/50"
+                            >
+                              Open Interactive Diagram
+                            </a>
+                          )}
+                        </div>
+                      )}
                     </article>
                   )}
                 </div>
@@ -1470,15 +1496,7 @@ export default function OrvimaChatPage() {
                 }) => {
                   const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
                   const threadId = activeThread.id;
-                  const docLinks = [
-                    artifactUrl ? `[Download PDF](${artifactUrl})` : "",
-                    artifactHtmlUrl ? `[Open Interactive Diagram](${artifactHtmlUrl})` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                  const fullReply = docLinks
-                    ? `${reply || "Generated your document."}\n\n${docLinks}`
-                    : reply || "I heard you, but didn't get a reply.";
+                  const fullReply = reply || (artifactUrl ? "Done! I've created your PDF with the flow diagram." : "I heard you, but didn't get a reply.");
                   updateThread(threadId, (t) => ({
                     ...t,
                     title: t.messages.length === 0 && transcript ? transcript.slice(0, 42) : t.title,
@@ -1501,6 +1519,8 @@ export default function OrvimaChatPage() {
                         content: fullReply,
                         provider: "orvima-voice",
                         model: `stt ${Math.round(sttMs || 0)}ms · llm ${Math.round(llmMs || 0)}ms · tts ${Math.round(ttsMs || 0)}ms`,
+                        artifactUrl: artifactUrl || undefined,
+                        artifactHtmlUrl: artifactHtmlUrl || undefined,
                         ts,
                       },
                     ],
@@ -1512,6 +1532,8 @@ export default function OrvimaChatPage() {
                       title: artifactTitle || "Orvima Flow Diagram & PDF",
                       html: artifactHtml || undefined,
                       url: artifactUrl || artifactHtmlUrl || undefined,
+                      downloadUrl: artifactUrl || undefined,
+                      openUrl: artifactHtmlUrl || artifactUrl || undefined,
                     });
                     setDrawerTab("artifact");
                     setDrawerOpen(true);

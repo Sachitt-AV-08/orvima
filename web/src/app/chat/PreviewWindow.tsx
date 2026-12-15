@@ -20,6 +20,8 @@ export interface GeneratedArtifact {
   kind: "html" | "image" | "video" | "3d" | "voice" | "json";
   html?: string;
   url?: string;
+  downloadUrl?: string;
+  openUrl?: string;
   content?: string;
   meta?: string;
 }
@@ -226,13 +228,34 @@ export default function PreviewWindow({
               </div>
             ) : (
               <>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9aa4b8]">
                   <span className="truncate font-medium text-[#e8ecf4]">{artifact.title}</span>
-                  {artifact.meta && (
-                    <span className="shrink-0 rounded-full border border-[#1f3b35] bg-[#0e1f1c] px-2.5 py-0.5 font-mono text-[10px] text-[#4ec9a0]">
-                      {artifact.meta}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {artifact.downloadUrl && (
+                      <a
+                        href={`${artifact.downloadUrl}${artifact.downloadUrl.includes("?") ? "&" : "?"}download=1`}
+                        download
+                        className="inline-flex items-center gap-1 rounded-full bg-[#3b82f6] px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+                      >
+                        Download PDF
+                      </a>
+                    )}
+                    {artifact.openUrl && (
+                      <a
+                        href={artifact.openUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#10182b] px-2.5 py-1 text-[11px] text-[#dbeafe] hover:border-[#3b82f6]/50"
+                      >
+                        Open
+                      </a>
+                    )}
+                    {artifact.meta && (
+                      <span className="shrink-0 rounded-full border border-[#1f3b35] bg-[#0e1f1c] px-2.5 py-0.5 font-mono text-[10px] text-[#4ec9a0]">
+                        {artifact.meta}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {artifact.kind === "html" && (artifact.html || artifact.url) && (

@@ -1064,7 +1064,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
 
     @app.get("/api/voice/artifacts/{filename}")
-    async def voice_artifact_proxy(filename: str) -> Response:
+    async def voice_artifact_proxy(filename: str, download: int = 0) -> Response:
         import httpx  # noqa: PLC0415
 
         if "/" in filename or "\\" in filename or ".." in filename:
@@ -1075,9 +1075,11 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 resp = await client.get(f"{worker}/artifacts/{filename}")
             if resp.status_code >= 400:
                 raise HTTPException(status_code=resp.status_code, detail="artifact not found")
+            disp = "attachment" if download else "inline"
             return Response(
                 content=resp.content,
                 media_type=resp.headers.get("content-type", "audio/mpeg"),
+                headers={"Content-Disposition": f'{disp}; filename="{filename}"'},
             )
         except HTTPException:
             raise
