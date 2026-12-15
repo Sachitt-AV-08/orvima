@@ -45,8 +45,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark scroll-smooth">
-      <body className={`${inter.variable} ${jakarta.variable} ${jetbrainsMono.variable} bg-[#07090d] font-sans text-[#eef2f7] antialiased`}>
+    <html lang="en" className={`${inter.variable} ${jakarta.variable} ${jetbrainsMono.variable} dark scroll-smooth`}>
+      <body className="bg-[#07090d] font-sans text-[#eef2f7] antialiased">
         {children}
       </body>
     </html>
