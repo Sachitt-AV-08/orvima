@@ -1035,7 +1035,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="empty audio upload")
-        bhaasm_url = os.environ.get("ORVIMA_BHAASM_URL") or "http://192.168.31.32:8765/v1"
+        bhaasm_url = os.environ.get("ORVIMA_VOICE_LLM_URL") or ""
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
                 resp = await client.post(
