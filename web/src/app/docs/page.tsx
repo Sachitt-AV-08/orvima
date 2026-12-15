@@ -66,19 +66,19 @@ export default function DocsPage() {
               <rect width="128" height="128" rx="28" fill="#090a0f" />
               <rect x="6" y="6" width="116" height="116" rx="22" stroke="#1e2433" strokeWidth="4" />
               <circle cx="64" cy="64" r="30" stroke="#3b82f6" strokeWidth="9" />
-              <circle cx="64" cy="64" r="10" fill="#f2f4f8" />
+              <circle cx="64" cy="64" r="10" fill="#a3e635" />
             </svg>
-            <span>orvima</span>
+            <span>Orvima</span>
           </Link>
-          <div className="flex items-center gap-5 font-mono text-fg-dim">
+          <div className="flex items-center gap-5 text-xs font-medium text-fg-dim">
             <Link href="/" className="inline-flex min-h-[36px] items-center hover:text-fg">
-              home
+              Home
             </Link>
             <Link href="/chat" className="inline-flex min-h-[36px] items-center hover:text-fg">
-              chat
+              Chat
             </Link>
             <Link href="/ide" className="inline-flex min-h-[36px] items-center hover:text-fg">
-              ide
+              Studio
             </Link>
             <a
               href="https://github.com/Sachitt-AV-08/orvima"
@@ -86,7 +86,7 @@ export default function DocsPage() {
               rel="noopener noreferrer"
               className="inline-flex min-h-[36px] items-center hover:text-fg"
             >
-              github
+              GitHub
             </a>
           </div>
         </nav>

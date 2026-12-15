@@ -176,7 +176,7 @@ const COMPARE: Record<CompareId, [string, string, string[]][]> = {
   ],
 };
 
-const INSTALL_CMDS: Record<InstallTab, { label: string; code: string; note: string }> = {
+const INSTALL_CMDS: Record<InstallTab, { label: string; code: string; note: string; downloadUrl?: string }> = {
   win: {
     label: "Windows",
     code: "irm https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.ps1 | iex",
@@ -189,8 +189,9 @@ const INSTALL_CMDS: Record<InstallTab, { label: string; code: string; note: stri
   },
   android: {
     label: "Android App",
-    code: "adb install -r android-daemon/dist/app-debug.apk   # or install APK directly on phone",
-    note: "3.8 MB companion app. Enable Accessibility once to let Orvima assist on your phone.",
+    code: "https://github.com/Sachitt-AV-08/orvima/releases/download/v0.3.0/app-debug.apk",
+    note: "3.78 MB companion APK. Download directly on your phone and enable Accessibility once.",
+    downloadUrl: "https://github.com/Sachitt-AV-08/orvima/releases/download/v0.3.0/app-debug.apk",
   },
   dev: {
     label: "For Developers",
@@ -616,6 +617,22 @@ export default function Home() {
                 </div>
               ))}
             </div>
+
+            <div className="grid grid-cols-2 gap-3 border-t border-line pt-4 text-xs sm:grid-cols-4">
+              {[
+                ["11 / 11", "Agent-loop benchmark", "#a3e635"],
+                ["5 / 5", "Risky clicks held", "#3b82f6"],
+                ["0 tokens", "Saved routine replay", "#a3e635"],
+                ["0 bytes", "Outbound tracking", "var(--fg)"],
+              ].map(([metric, desc, color]) => (
+                <div key={desc} className="rounded-xl border border-line bg-background/80 px-3.5 py-2.5">
+                  <div className="font-semibold" style={{ color }}>
+                    {metric}
+                  </div>
+                  <div className="text-[11px] text-fg-dim">{desc}</div>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
 
@@ -773,14 +790,26 @@ export default function Home() {
 
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-background p-4">
               <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-fg">{activeInstall.code}</pre>
-              <button
-                type="button"
-                onClick={copyInstall}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
-              >
-                {instCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{instCopied ? "Copied" : "Copy"}</span>
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                {activeInstall.downloadUrl && (
+                  <a
+                    href={activeInstall.downloadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-accent/50 bg-accent/15 px-4 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-accent/25"
+                  >
+                    <span>Download APK (3.8 MB)</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={copyInstall}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                >
+                  {instCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  <span>{instCopied ? "Copied" : "Copy"}</span>
+                </button>
+              </div>
             </div>
             <p className="text-xs text-fg-dim">{activeInstall.note}</p>
           </div>
