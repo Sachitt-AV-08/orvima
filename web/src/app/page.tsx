@@ -235,7 +235,7 @@ function OrvimaTileLogo({ size = 26 }: { size?: number }) {
       <rect width="128" height="128" rx="28" fill="#090a0f" />
       <rect x="6" y="6" width="116" height="116" rx="22" stroke="#1e2433" strokeWidth="4" />
       <circle cx="64" cy="64" r="30" stroke="#3b82f6" strokeWidth="9" />
-      <circle cx="64" cy="64" r="10" fill="#f2f4f8" />
+      <circle cx="64" cy="64" r="10" fill="#a3e635" />
     </svg>
   );
 }
@@ -250,6 +250,7 @@ export default function Home() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [heroCopied, setHeroCopied] = useState(false);
   const [instCopied, setInstCopied] = useState(false);
+  const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
 
   const activeHero = HERO_MODES[heroTab];
   const activeSurface = SURFACES.find((s) => s.id === surfaceId) || SURFACES[0];
@@ -269,14 +270,26 @@ export default function Home() {
 
   return (
     <div
-      className="min-h-screen bg-background text-fg"
-      style={{
-        backgroundImage: "radial-gradient(rgba(255,255,255,0.055) 1px, transparent 1px)",
-        backgroundSize: "20px 20px",
-      }}
+      className="relative min-h-screen bg-background text-fg"
+      onPointerMove={(e) => setSpot({ x: e.clientX, y: e.clientY })}
     >
+      {/* Aurora Mesh + Circuit Grid + Subtle Cursor Spotlight */}
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden orvima-aurora" aria-hidden="true" />
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden orvima-grid" aria-hidden="true" />
+      <div
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-opacity duration-200"
+        aria-hidden="true"
+        style={
+          spot
+            ? {
+                background: `radial-gradient(420px circle at ${spot.x}px ${spot.y}px, rgba(59,130,246,0.08), rgba(163,230,53,0.035) 45%, transparent 75%)`,
+              }
+            : undefined
+        }
+      />
+
       {/* Element 01: Single-line frosted navbar */}
-      <header className="sticky top-0 z-50 border-b border-line bg-background/85 backdrop-blur-md">
+      <header className="sticky top-0 z-50 border-b border-line bg-background/80 backdrop-blur-md">
         <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3 text-xs">
           <Link href="/" className="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-fg">
             <OrvimaTileLogo size={26} />
@@ -359,18 +372,21 @@ export default function Home() {
         )}
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-20 px-5 py-12 md:py-16">
+      <main className="relative z-10 mx-auto max-w-6xl space-y-20 px-5 py-12 md:py-16">
         {/* Element 02: Dual-Stage Constellation Hero + Verified Stats Ledger */}
         <section id="hero-stage" className="space-y-10">
           <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
             <div className="space-y-5 lg:col-span-6">
-              <div className="inline-flex items-center gap-2 rounded-full border border-accent/40 bg-accent/10 px-3 py-1 font-mono text-xs text-fg">
-                <span className="h-1.5 w-1.5 rounded-full bg-good" />
+              <div
+                className="inline-flex items-center gap-2 rounded-full border px-3 py-1 font-mono text-xs text-fg"
+                style={{ borderColor: "rgba(163,230,53,0.45)", background: "rgba(163,230,53,0.1)" }}
+              >
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: "#a3e635" }} />
                 <span>zero telemetry · runs on 127.0.0.1</span>
               </div>
 
               <h1 className="text-4xl font-semibold leading-[1.08] tracking-tight text-fg sm:text-5xl">
-                one agent kernel for chrome, pc &amp; pixel.
+                one agent kernel for <span style={{ color: "#a3e635" }}>chrome, pc &amp; pixel.</span>
               </h1>
 
               <p className="max-w-lg text-sm leading-relaxed text-fg-dim sm:text-base">
@@ -378,7 +394,7 @@ export default function Home() {
                 zero-token Errands, and drive Android without Developer Mode.
               </p>
 
-              <div className="flex max-w-md items-center justify-between gap-2 rounded-2xl border border-line-bright bg-card px-3.5 py-2.5 font-mono text-xs">
+              <div className="flex max-w-md items-center justify-between gap-2 rounded-2xl border border-line-bright orvima-glass px-3.5 py-2.5 font-mono text-xs">
                 <span className="truncate text-fg">
                   <span className="text-accent">$</span> pip install orvima[mcp]
                 </span>
@@ -402,7 +418,8 @@ export default function Home() {
                 </a>
                 <Link
                   href="/docs"
-                  className="inline-flex items-center gap-2 rounded-full border border-line-bright bg-card px-5 py-2.5 font-mono text-xs font-medium text-fg transition-colors hover:border-accent"
+                  className="inline-flex items-center gap-2 rounded-full border orvima-glass px-5 py-2.5 font-mono text-xs font-medium transition-colors hover:bg-accent/10"
+                  style={{ borderColor: "rgba(163,230,53,0.45)", color: "#a3e635" }}
                 >
                   cli &amp; mcp docs
                 </Link>
@@ -410,7 +427,7 @@ export default function Home() {
             </div>
 
             {/* Interactive Multi-Surface Hero Stage */}
-            <div className="space-y-4 rounded-3xl border border-line-bright bg-card p-4 md:p-5 lg:col-span-6">
+            <div className="space-y-4 rounded-3xl border border-line-bright orvima-glass p-4 md:p-5 lg:col-span-6">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
                 <div className="flex flex-wrap gap-1.5 font-mono text-xs">
                   {(Object.keys(HERO_MODES) as HeroTab[]).map((k) => (
@@ -436,20 +453,20 @@ export default function Home() {
 
               <svg
                 viewBox="0 0 420 68"
-                className="h-auto w-full rounded-2xl border border-line bg-background p-2"
+                className="h-auto w-full rounded-2xl border border-line bg-background/80 p-2"
                 aria-hidden="true"
               >
-                <path d="M76 34 L176 34" stroke="#3b82f6" strokeWidth="1.6" strokeDasharray="4 4" />
-                <path d="M244 34 L340 34" stroke="#4ec9a0" strokeWidth="1.6" strokeDasharray="4 4" />
+                <path d="M76 34 L176 34" stroke="#3b82f6" strokeWidth="1.8" className="orvima-dash-anim" />
+                <path d="M244 34 L340 34" stroke="#a3e635" strokeWidth="1.8" className="orvima-dash-anim" />
                 <rect x="8" y="16" width="68" height="36" rx="10" fill="#12151d" stroke="#1e2330" />
                 <text x="42" y="38" textAnchor="middle" fill="#f0f2f6" fontSize="11" fontFamily="monospace">
                   Agent
                 </text>
                 <rect x="180" y="6" width="56" height="56" rx="14" fill="#090a0f" stroke="#1e2433" strokeWidth="2" />
                 <circle cx="208" cy="34" r="14" fill="none" stroke="#3b82f6" strokeWidth="4" />
-                <circle cx="208" cy="34" r="4.5" fill="#f2f4f8" />
-                <rect x="342" y="16" width="70" height="36" rx="10" fill="#12151d" stroke="#4ec9a0" />
-                <text x="377" y="38" textAnchor="middle" fill="#4ec9a0" fontSize="11" fontFamily="monospace">
+                <circle cx="208" cy="34" r="4.5" fill="#a3e635" />
+                <rect x="342" y="16" width="70" height="36" rx="10" fill="#12151d" stroke="#a3e635" />
+                <text x="377" y="38" textAnchor="middle" fill="#a3e635" fontSize="11" fontFamily="monospace">
                   {activeHero.targetNode}
                 </text>
               </svg>
@@ -458,9 +475,12 @@ export default function Home() {
                 {activeHero.rows.map(([tag, text, tone]) => (
                   <div
                     key={text}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-line bg-background px-3 py-2"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-line bg-background/80 px-3 py-2"
                   >
-                    <span className={`shrink-0 font-semibold ${tone === "good" ? "text-good" : "text-danger"}`}>
+                    <span
+                      className={`shrink-0 font-semibold ${tone === "good" ? "" : "text-danger"}`}
+                      style={tone === "good" ? { color: "#a3e635" } : undefined}
+                    >
                       {tag}
                     </span>
                     <span className="min-w-0 truncate text-fg-dim">{text}</span>
@@ -516,13 +536,15 @@ export default function Home() {
 
           <div className="grid grid-cols-2 gap-3 font-mono sm:grid-cols-4">
             {[
-              ["904", "tests passing (76% cov)", "text-accent"],
-              ["11 / 11", "agent-loop bench", "text-good"],
-              ["5 / 5", "destructive holds", "text-fg"],
-              ["0 bytes", "outbound telemetry", "text-good"],
-            ].map(([val, label, tone]) => (
-              <div key={label} className="rounded-2xl border border-line bg-card p-4">
-                <div className={`text-xl font-semibold tabular-nums ${tone}`}>{val}</div>
+              ["904", "tests passing (76% cov)", "#3b82f6"],
+              ["11 / 11", "agent-loop bench", "#a3e635"],
+              ["5 / 5", "destructive holds", "var(--fg)"],
+              ["0 bytes", "outbound telemetry", "#a3e635"],
+            ].map(([val, label, color]) => (
+              <div key={label} className="rounded-2xl border border-line orvima-glass p-4">
+                <div className="text-xl font-semibold tabular-nums" style={{ color }}>
+                  {val}
+                </div>
                 <div className="mt-0.5 text-xs text-fg-dim">{label}</div>
               </div>
             ))}
@@ -533,7 +555,9 @@ export default function Home() {
         <section id="surface-bento" className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p className="font-mono text-xs text-accent">four surfaces, one kernel</p>
+              <p className="font-mono text-xs" style={{ color: "#a3e635" }}>
+                four surfaces, one kernel
+              </p>
               <h2 className="mt-1 text-2xl font-semibold tracking-tight text-fg sm:text-3xl">
                 Direct Chrome, Android, Playwright Proxy &amp; Zero-Token Errands
               </h2>
@@ -551,7 +575,7 @@ export default function Home() {
                   className={`space-y-2 rounded-2xl border p-4 text-left transition-transform hover:-translate-y-0.5 ${
                     on
                       ? "border-accent/50 bg-accent/10"
-                      : "border-line bg-card hover:border-accent/40"
+                      : "border-line orvima-glass hover:border-accent/40"
                   }`}
                 >
                   <div className="flex items-center justify-between font-mono text-xs">
@@ -566,7 +590,7 @@ export default function Home() {
             })}
           </div>
 
-          <div className="grid grid-cols-1 items-center gap-6 rounded-2xl border border-line bg-card p-5 lg:grid-cols-12">
+          <div className="grid grid-cols-1 items-center gap-6 rounded-2xl border border-line orvima-glass p-5 lg:grid-cols-12">
             <div className="space-y-2.5 lg:col-span-5">
               <div className="font-mono text-xs text-accent">{activeSurface.name.toUpperCase()}</div>
               <h3 className="text-lg font-semibold text-fg">{activeSurface.title}</h3>
@@ -593,7 +617,7 @@ export default function Home() {
 
         {/* Element 04: Interactive Comparison Arena */}
         <section id="compare-arena" className="space-y-4">
-          <div className="space-y-5 rounded-3xl border border-line bg-card p-5 md:p-7">
+          <div className="space-y-5 rounded-3xl border border-line orvima-glass p-5 md:p-7">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-semibold tracking-tight text-fg sm:text-2xl">
@@ -658,9 +682,11 @@ export default function Home() {
 
         {/* Element 05: Proof + Contextual Ambient HUD Preview */}
         <section id="proof" className="grid items-stretch gap-6 lg:grid-cols-2">
-          <div className="flex flex-col justify-between space-y-5 rounded-3xl border border-line bg-card p-6">
+          <div className="flex flex-col justify-between space-y-5 rounded-3xl border border-line orvima-glass p-6">
             <div>
-              <p className="font-mono text-xs text-accent">four guarantees</p>
+              <p className="font-mono text-xs" style={{ color: "#a3e635" }}>
+                four guarantees
+              </p>
               <h2 className="mt-1 text-2xl font-semibold tracking-tight text-fg">
                 Stops risky clicks before they touch the DOM
               </h2>
@@ -687,7 +713,7 @@ export default function Home() {
           </div>
 
           {/* Contextual Ambient HUD Preview */}
-          <div className="flex flex-col justify-between space-y-4 rounded-3xl border border-line bg-card p-6">
+          <div className="flex flex-col justify-between space-y-4 rounded-3xl border border-line orvima-glass p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-lg font-semibold text-fg">Ambient desktop HUD</h3>
@@ -759,7 +785,7 @@ export default function Home() {
 
         {/* Element 06: Install Band + Android APK Surface */}
         <section id="install" className="space-y-4 pb-8">
-          <div className="space-y-5 rounded-3xl border border-line bg-card p-6 md:p-8">
+          <div className="space-y-5 rounded-3xl border border-line orvima-glass p-6 md:p-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-semibold text-fg sm:text-2xl">Run on 127.0.0.1 in 30 seconds</h2>
@@ -801,7 +827,7 @@ export default function Home() {
         </section>
       </main>
 
-      <footer className="border-t border-line bg-bg-soft py-8">
+      <footer className="relative z-10 border-t border-line bg-bg-soft/85 backdrop-blur-md py-8">
         <div className="mx-auto flex max-w-6xl flex-col justify-between gap-4 px-5 text-xs text-fg-dim sm:flex-row sm:items-center">
           <div>Orvima MIT licensed local runtime · zero outbound telemetry</div>
           <div className="flex flex-wrap gap-5 font-mono">
