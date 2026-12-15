@@ -406,7 +406,9 @@ export default function OrvimaChatPage() {
         typeof window !== "undefined" &&
         window.location.hostname !== "127.0.0.1" &&
         window.location.hostname !== "localhost";
-      if (savedBackend && !(isRemoteHost && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(savedBackend))) {
+      const isStaleLocal = savedBackend && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(savedBackend);
+      const isStaleTunnel = savedBackend && savedBackend.includes(".lhr.life") && savedBackend !== PI_TUNNEL_BACKEND;
+      if (savedBackend && !(isRemoteHost && (isStaleLocal || isStaleTunnel))) {
         setBackendUrl(savedBackend);
       } else if (isRemoteHost) {
         setBackendUrl(PI_TUNNEL_BACKEND);
