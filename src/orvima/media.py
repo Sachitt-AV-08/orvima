@@ -315,12 +315,15 @@ def media_generate(
         import os  # noqa: PLC0415
         import urllib.request  # noqa: PLC0415
 
+        from .planner import _ollama_available  # noqa: PLC0415
+
+        ollama_url, _ = _ollama_available()
         payload = json.dumps({
             "kind": norm_kind,
             "prompt": prompt,
             "forma_code": forma_code or None,
             "caller_capabilities": caller_capabilities or caps.get("host"),
-            "bhaasm_url": os.environ.get("ORVIMA_BHAASM_URL") or None,
+            "bhaasm_url": None if ollama_url else (os.environ.get("ORVIMA_BHAASM_URL") or None),
         }).encode("utf-8")
         req = urllib.request.Request(
             f"{str(target_worker).rstrip('/')}/generate",
