@@ -1343,12 +1343,12 @@ export default function OrvimaChatPage() {
         {/* Bottom Floating Frosted Capsule Composer */}
         <div
           className="pointer-events-none absolute inset-x-0 bottom-0 px-4 pb-3.5 pt-10 sm:px-8"
-          style={{ background: "linear-gradient(to top, #07080d 68%, transparent)" }}
+          style={{ background: "linear-gradient(to top, rgba(7, 8, 13, 0.55) 30%, transparent)" }}
         >
           <div className="pointer-events-auto relative mx-auto max-w-[68ch] space-y-2.5">
             {/* Contextual SentinelGate Hold Card (visible ONLY when a mutation waits) */}
             {firstApproval && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#3b82f6]/55 bg-[#0e1018]/95 px-4 py-3 text-xs backdrop-blur-md">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#3b82f6]/45 bg-[#0e1018]/60 px-4 py-3 text-xs shadow-[0_12px_36px_rgba(0,0,0,0.45)] backdrop-blur-xl">
                 <div className="flex min-w-0 items-center gap-3">
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#3b82f6]/40 bg-[#0f172a]">
                     <ShieldAlert className="h-4 w-4 text-[#3b82f6]" />
@@ -1392,7 +1392,7 @@ export default function OrvimaChatPage() {
             {/* Unified Mode Dropdown Popover */}
             <div ref={popoverRef} className="relative">
               {modeMenuOpen && (
-                <div className="absolute bottom-full left-0 z-30 mb-2 w-full space-y-1 rounded-2xl border border-[#23293a] bg-[#0d1018]/95 p-2 text-xs shadow-2xl backdrop-blur-md sm:w-80">
+                <div className="absolute bottom-full left-0 z-30 mb-2 w-full space-y-1 rounded-2xl border border-white/10 bg-[#0d1018]/65 p-2 text-xs shadow-2xl backdrop-blur-xl sm:w-80">
                   <div className="px-2.5 py-1 font-mono text-[10px] text-[#7c869b]">select execution mode</div>
                   {COMPOSER_PRESETS.map((preset) => {
                     const active = preset.id === activePresetId;
@@ -1423,8 +1423,8 @@ export default function OrvimaChatPage() {
                 </div>
               )}
 
-              {/* Clean Capsule Input */}
-              <div className="rounded-3xl border border-[#22283a] bg-[#0e111a]/95 p-3.5 backdrop-blur-md focus-within:border-[#3b82f6]/60">
+              {/* Clean Translucent Capsule Input */}
+              <div className="rounded-3xl border border-white/10 bg-[#0e111a]/45 p-3.5 shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl focus-within:border-[#3b82f6]/60">
                 <textarea
                   ref={composerRef}
                   rows={1}
@@ -1450,14 +1450,14 @@ export default function OrvimaChatPage() {
                   className="max-h-36 w-full resize-none bg-transparent px-1 text-sm leading-relaxed text-[#f4f6fa] placeholder-[#646f85] focus:outline-none"
                 />
 
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#181e2c] pt-2.5 text-xs">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     {/* Single Mode Dropdown Pill */}
                     <button
                       type="button"
                       aria-expanded={modeMenuOpen}
                       onClick={() => setModeMenuOpen((v) => !v)}
-                      className="inline-flex items-center gap-2 rounded-full border border-[#3b82f6]/45 bg-[#101a2e] px-3 py-1.5 font-mono text-[11px] font-medium text-[#f4f6fa] hover:opacity-90"
+                      className="inline-flex items-center gap-2 rounded-full border border-[#3b82f6]/45 bg-[#101a2e]/65 px-3 py-1.5 font-mono text-[11px] font-medium text-[#f4f6fa] backdrop-blur-md hover:opacity-90"
                     >
                       <span
                         className="h-1.5 w-1.5 rounded-full"
@@ -1498,7 +1498,7 @@ export default function OrvimaChatPage() {
                           setSelectedModel("");
                         }
                       }}
-                      className="max-w-[165px] truncate rounded-full border border-[#22283a] bg-[#080a10] px-2.5 py-1.5 font-mono text-[11px] text-[#9aa4b8] hover:text-[#eef2f7] focus:outline-none"
+                      className="max-w-[165px] truncate rounded-full border border-white/10 bg-[#080a10]/50 px-2.5 py-1.5 font-mono text-[11px] text-[#9aa4b8] backdrop-blur-md hover:text-[#eef2f7] focus:outline-none"
                     >
                       <option value="auto">auto · bhaasm gpu</option>
                       {ollamaModels.map((om) => (

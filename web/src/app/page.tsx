@@ -372,9 +372,9 @@ export default function Home() {
         )}
       </header>
 
-      <main className="relative z-10 mx-auto max-w-6xl space-y-20 px-5 py-12 md:py-16">
-        {/* Element 02: Dual-Stage Constellation Hero + Verified Stats Ledger */}
-        <section id="hero-stage" className="space-y-10">
+      <main className="relative z-10 mx-auto max-w-6xl space-y-24 px-5 py-12 md:py-16">
+        {/* Element 02: Dual-Stage Constellation Hero + Unified Proof Ledger */}
+        <section id="hero-stage" className="space-y-12">
           <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
             <div className="space-y-5 lg:col-span-6">
               <div
@@ -390,8 +390,7 @@ export default function Home() {
               </h1>
 
               <p className="max-w-lg text-sm leading-relaxed text-fg-dim sm:text-base">
-                Reuse your real logged-in Chrome, hold risky clicks behind SentinelGate, compile verified traces into
-                zero-token Errands, and drive Android without Developer Mode.
+                Real logged-in Chrome, fail-closed SentinelGate holds, zero-token Errands, and No-Dev-Mode Android control.
               </p>
 
               <div className="flex max-w-md items-center justify-between gap-2 rounded-2xl border border-line-bright orvima-glass px-3.5 py-2.5 font-mono text-xs">
@@ -534,14 +533,14 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 font-mono sm:grid-cols-4">
+          <div className="grid grid-cols-2 divide-y divide-line overflow-hidden rounded-2xl border border-line orvima-glass font-mono sm:grid-cols-4 sm:divide-x sm:divide-y-0">
             {[
               ["904", "tests passing (76% cov)", "#3b82f6"],
               ["11 / 11", "agent-loop bench", "#a3e635"],
               ["5 / 5", "destructive holds", "var(--fg)"],
               ["0 bytes", "outbound telemetry", "#a3e635"],
             ].map(([val, label, color]) => (
-              <div key={label} className="rounded-2xl border border-line orvima-glass p-4">
+              <div key={label} className="px-5 py-4">
                 <div className="text-xl font-semibold tabular-nums" style={{ color }}>
                   {val}
                 </div>
@@ -551,46 +550,41 @@ export default function Home() {
           </div>
         </section>
 
-        {/* Element 03: Balanced 4-Tile Bento Surface Switcher */}
-        <section id="surface-bento" className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
+        {/* Element 03: Streamlined Surface Switcher */}
+        <section id="surface-bento" className="space-y-5">
+          <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="font-mono text-xs" style={{ color: "#a3e635" }}>
                 four surfaces, one kernel
               </p>
               <h2 className="mt-1 text-2xl font-semibold tracking-tight text-fg sm:text-3xl">
-                Direct Chrome, Android, Playwright Proxy &amp; Zero-Token Errands
+                Chrome, Android, Playwright Proxy &amp; Zero-Token Errands
               </h2>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 font-mono text-xs">
+              {SURFACES.map((s) => {
+                const on = s.id === surfaceId;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSurfaceId(s.id)}
+                    className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 transition-colors ${
+                      on
+                        ? "border-accent/55 bg-accent/15 text-fg"
+                        : "border-line orvima-glass text-fg-dim hover:border-line-bright hover:text-fg"
+                    }`}
+                  >
+                    <span>{s.name}</span>
+                    <span className="text-[11px] opacity-70">{s.badge}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {SURFACES.map((s) => {
-              const on = s.id === surfaceId;
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setSurfaceId(s.id)}
-                  className={`space-y-2 rounded-2xl border p-4 text-left transition-transform hover:-translate-y-0.5 ${
-                    on
-                      ? "border-accent/50 bg-accent/10"
-                      : "border-line orvima-glass hover:border-accent/40"
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-mono text-xs">
-                    <span className="font-semibold text-fg">{s.name}</span>
-                    <span className="rounded-full border border-line bg-background px-2 py-0.5 text-fg-dim">
-                      {s.badge}
-                    </span>
-                  </div>
-                  <div className="text-xs text-fg-dim">{s.short}</div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-1 items-center gap-6 rounded-2xl border border-line orvima-glass p-5 lg:grid-cols-12">
+          <div className="grid grid-cols-1 items-center gap-6 rounded-3xl border border-line orvima-glass p-6 lg:grid-cols-12">
             <div className="space-y-2.5 lg:col-span-5">
               <div className="font-mono text-xs text-accent">{activeSurface.name.toUpperCase()}</div>
               <h3 className="text-lg font-semibold text-fg">{activeSurface.title}</h3>
@@ -696,17 +690,19 @@ export default function Home() {
               </p>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
               {[
                 [ShieldCheck, "Fail-closed Sentinel", "Missing classifier holds instead of auto-approving."],
                 [Eye, "Single-tab raw CDP", "Attaches in ms to Chrome without hanging on extensions."],
                 [Terminal, "Universal MCP proxy", "Wrap Playwright MCP with one CLI command."],
                 [GitBranch, "Trace to Errand", "Compile verified runs into zero-token replay recipes."],
               ].map(([Icon, heading, desc]) => (
-                <div key={heading as string} className="rounded-2xl border border-line bg-background p-4">
-                  <Icon className="h-4 w-4 text-accent" />
-                  <div className="mt-2 text-xs font-semibold text-fg">{heading as string}</div>
-                  <div className="mt-1 text-xs leading-relaxed text-fg-dim">{desc as string}</div>
+                <div key={heading as string} className="space-y-1.5 border-l-2 border-line pl-3.5">
+                  <div className="flex items-center gap-2">
+                    <Icon className="h-4 w-4 text-accent" />
+                    <span className="text-xs font-semibold text-fg">{heading as string}</span>
+                  </div>
+                  <div className="text-xs leading-relaxed text-fg-dim">{desc as string}</div>
                 </div>
               ))}
             </div>
