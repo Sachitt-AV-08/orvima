@@ -198,7 +198,17 @@ export default function OrvimaWorkbenchPage() {
       const savedKey = localStorage.getItem("orvima_ide_api_key");
       const savedTok = localStorage.getItem("orvima_ide_session_token");
       const savedProvKey = localStorage.getItem("orvima_ide_provider_key");
-      if (savedUrl) setBackendUrl(savedUrl);
+      const isRemoteHost =
+        typeof window !== "undefined" &&
+        window.location.hostname !== "127.0.0.1" &&
+        window.location.hostname !== "localhost";
+      const isStaleLocal = savedUrl && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(savedUrl);
+      const isStaleTunnel = savedUrl && (savedUrl.includes(".lhr.life") || savedUrl.includes(".serveousercontent.com"));
+      if (savedUrl && !isStaleTunnel && !(isRemoteHost && isStaleLocal)) {
+        setBackendUrl(savedUrl);
+      } else if (isRemoteHost) {
+        setBackendUrl("https://api.orvima.in");
+      }
       if (savedKey) setActiveApiKey(savedKey);
       if (savedTok) setSessionToken(savedTok);
       if (savedProvKey) setAndroidApiKey(savedProvKey);
@@ -653,8 +663,8 @@ export default function OrvimaWorkbenchPage() {
       <header className="flex h-9 shrink-0 items-center justify-between border-b border-[#1c202e] bg-[#11131c] px-3 text-xs select-none">
         <div className="flex items-center gap-3">
           <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight text-[#f2f4f8]">
-            <span className={`h-2.5 w-2.5 rounded-full ${healthOk ? "bg-[#3fb950]" : "bg-[#3b82f6]"}`} />
-            <span>orvima workbench</span>
+            <span className={`h-2.5 w-2.5 rounded-full ${healthOk ? "bg-[#a3e635]" : "bg-[#3b82f6]"}`} />
+            <span>Orvima Studio</span>
           </Link>
           <span className="hidden rounded border border-[#242938] bg-[#0c0e15] px-2 py-0.5 font-mono text-[11px] text-[#9aa3b4] sm:inline">
             {backendMode}
