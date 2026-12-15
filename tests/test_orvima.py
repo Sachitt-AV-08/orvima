@@ -241,11 +241,28 @@ def test_llm_planner_decide_uses_mock_endpoint(monkeypatch):
     assert captured["model"] == "m"
 
 
-def test_real_mode_without_llm_is_a_grid_error():
-    from orvima.planner import planner_for
+def test_real_mode_without_llm_is_a_grid_error(monkeypatch):
+    from orvima import planner
+
+    for var in (
+        "ORVIMA_LLM_BASE",
+        "ORVIMA_LLM_KEY",
+        "ORVIMA_GEMINI_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "ORVIMA_CLAUDE_KEY",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GROQ_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(planner, "_ollama_available", lambda: ("", ""))
+    monkeypatch.setattr(planner, "_bhaasm_available", lambda: ("", ""))
 
     with pytest.raises(RuntimeError):
-        planner_for("real")
+        planner.planner_for("real")
 
 
 # ---------------------------------------------------- browser/API glue
