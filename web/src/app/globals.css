@@ -1,12 +1,12 @@
 /* Hallmark · v2.0.0 · genre: modern-minimal · scope: page · orvima.in */
-/* Critique: Pure semantic token block in :root, quiet monochrome + amber signal, zero blurs/glows */
+/* Critique: Pure semantic token block in :root, obsidian slate + electric blue signal, zero blurs/glows */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
   color-scheme: dark;
-  --background: #090a0d;
+  --background: #090a0f;
   --bg-soft: #0f1117;
   --card: #12151d;
   --line: #1e2330;
@@ -14,11 +14,11 @@
   --fg: #f0f2f6;
   --fg-dim: #9aa3b2;
   --fg-faint: #6c7587;
-  --accent: #f5a524;
-  --accent-dim: #c98316;
-  --accent-ink: #141004;
+  --accent: #3b82f6;
+  --accent-dim: #2563eb;
+  --accent-ink: #f8fafc;
   --good: #4ec9a0;
-  --danger: #f0645c;
+  --danger: #818cf8;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 

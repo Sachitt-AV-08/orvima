@@ -127,7 +127,7 @@ export default function PreviewWindow({
             onClick={() => onTabChange("artifact")}
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 transition-colors ${
               tab === "artifact"
-                ? "border border-[#f5a524]/45 bg-[#1b1710] text-[#f5a524]"
+                ? "border border-[#3b82f6]/45 bg-[#101a2e] text-[#3b82f6]"
                 : "text-[#848ea3] hover:text-[#dce2ee]"
             }`}
           >
@@ -143,7 +143,7 @@ export default function PreviewWindow({
             }}
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 transition-colors ${
               tab === "screen"
-                ? "border border-[#f5a524]/45 bg-[#1b1710] text-[#f5a524]"
+                ? "border border-[#3b82f6]/45 bg-[#101a2e] text-[#3b82f6]"
                 : "text-[#848ea3] hover:text-[#dce2ee]"
             }`}
           >
@@ -155,14 +155,14 @@ export default function PreviewWindow({
             onClick={() => onTabChange("gate")}
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 transition-colors ${
               tab === "gate"
-                ? "border border-[#f5a524]/45 bg-[#1b1710] text-[#f5a524]"
+                ? "border border-[#3b82f6]/45 bg-[#101a2e] text-[#3b82f6]"
                 : "text-[#848ea3] hover:text-[#dce2ee]"
             }`}
           >
             <ShieldCheck className="h-3 w-3" />
             <span>gate</span>
             {pendingApprovals.length > 0 && (
-              <span className="rounded-full bg-[#f5a524] px-1.5 text-[9px] font-bold text-[#07080d]">
+              <span className="rounded-full bg-[#3b82f6] px-1.5 text-[9px] font-bold text-[#f8fafc]">
                 {pendingApprovals.length}
               </span>
             )}
@@ -207,7 +207,7 @@ export default function PreviewWindow({
           <div className="flex h-full flex-col gap-3">
             {!artifact ? (
               <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-[#22283a] bg-[#0d1018] p-6 text-center">
-                <Box className="mb-2.5 h-6 w-6 text-[#f5a524]" />
+                <Box className="mb-2.5 h-6 w-6 text-[#3b82f6]" />
                 <div className="font-medium text-[#e4e8f0]">No active artifact</div>
                 <p className="mt-1 max-w-xs text-[11px] leading-relaxed text-[#7c869b]">
                   Ask Bhaasm to build an HTML/UI preview, or switch composer mode to 3D CAD / Media to render here.
@@ -291,7 +291,7 @@ export default function PreviewWindow({
                   setFrameError(false);
                   setFrameTick((t) => t + 1);
                 }}
-                className="rounded-xl border border-[#23293a] bg-[#141824] px-3 py-1.5 font-mono text-[11px] text-[#d6dce8] hover:border-[#f5a524]/45"
+                className="rounded-xl border border-[#23293a] bg-[#141824] px-3 py-1.5 font-mono text-[11px] text-[#d6dce8] hover:border-[#3b82f6]/45"
               >
                 capture
               </button>
@@ -310,7 +310,7 @@ export default function PreviewWindow({
                   <div className="font-medium text-[#e4e8f0]">No live frame for {activePeer}</div>
                   <p className="leading-relaxed">
                     Connect an Android phone with Orvima Daemon APK or run{" "}
-                    <code className="rounded border border-[#252c3f] bg-[#101420] px-1.5 py-0.5 font-mono text-[10px] text-[#f5a524]">
+                    <code className="rounded border border-[#252c3f] bg-[#101420] px-1.5 py-0.5 font-mono text-[10px] text-[#3b82f6]">
                       orvima node
                     </code>{" "}
                     on any desktop peer.
@@ -328,7 +328,7 @@ export default function PreviewWindow({
                 {gateStatus === "on" ? (
                   <CheckCircle2 className="h-4 w-4 text-[#4ec9a0]" />
                 ) : (
-                  <ShieldAlert className="h-4 w-4 text-[#f5a524]" />
+                  <ShieldAlert className="h-4 w-4 text-[#3b82f6]" />
                 )}
                 <span className="font-medium text-[#e8ecf4]">SentinelGate Policy</span>
               </div>
@@ -343,10 +343,10 @@ export default function PreviewWindow({
               </div>
             ) : (
               pendingApprovals.map((app) => (
-                <div key={app.id} className="space-y-2.5 rounded-2xl border border-[#3a2a14] bg-[#12141c] p-3.5">
+                <div key={app.id} className="space-y-2.5 rounded-2xl border border-[#243554] bg-[#12141c] p-3.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-semibold text-[#f5a524]">{app.tool}</span>
-                    <span className="rounded-full bg-[#261a14] px-2 py-0.5 font-mono text-[10px] text-[#f0645c]">
+                    <span className="font-mono font-semibold text-[#3b82f6]">{app.tool}</span>
+                    <span className="rounded-full bg-[#131b30] px-2 py-0.5 font-mono text-[10px] text-[#818cf8]">
                       {app.risk}
                     </span>
                   </div>
@@ -356,7 +356,7 @@ export default function PreviewWindow({
                     <button
                       type="button"
                       onClick={() => onResolveApproval(app.id, "deny")}
-                      className="flex-1 rounded-full border border-[#3a1f24] bg-[#211216] py-1.5 font-mono text-[11px] font-medium text-[#f0645c]"
+                      className="flex-1 rounded-full border border-[#263354] bg-[#13192e] py-1.5 font-mono text-[11px] font-medium text-[#818cf8]"
                     >
                       deny
                     </button>

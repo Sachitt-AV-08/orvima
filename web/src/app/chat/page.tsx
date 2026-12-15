@@ -68,7 +68,7 @@ const COMPOSER_PRESETS: ComposerPreset[] = [
     label: "Chat",
     tag: "local brain",
     desc: "Stream code & answers · 0B telemetry",
-    dot: "#f5a524",
+    dot: "#3b82f6",
     mode: "chat",
   },
   {
@@ -84,7 +84,7 @@ const COMPOSER_PRESETS: ComposerPreset[] = [
     label: "3D CAD · Forma",
     tag: "rtx 5070",
     desc: "Parametric CAD & GPU STL/renders",
-    dot: "#f5a524",
+    dot: "#3b82f6",
     mode: "media",
     mediaKind: "3d",
   },
@@ -93,7 +93,7 @@ const COMPOSER_PRESETS: ComposerPreset[] = [
     label: "Image Gen",
     tag: "diffusion",
     desc: "Local CUDA / GPU image synthesis",
-    dot: "#f5a524",
+    dot: "#3b82f6",
     mode: "media",
     mediaKind: "image",
   },
@@ -113,7 +113,7 @@ function OrvimaLogoMark({ size = 24 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 128 128" fill="none" aria-hidden="true" className="shrink-0">
       <rect width="128" height="128" rx="28" fill="#090a0f" />
       <rect x="6" y="6" width="116" height="116" rx="22" stroke="#1e2433" strokeWidth="4" />
-      <circle cx="64" cy="64" r="30" stroke="#f5a524" strokeWidth="9" />
+      <circle cx="64" cy="64" r="30" stroke="#3b82f6" strokeWidth="9" />
       <circle cx="64" cy="64" r="10" fill="#f2f4f8" />
     </svg>
   );
@@ -126,7 +126,7 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
       return (
         <code
           key={i}
-          className="rounded border border-[#252c3f] bg-[#131724] px-1.5 py-0.5 font-mono text-[12px] text-[#f5a524]"
+          className="rounded border border-[#252c3f] bg-[#131724] px-1.5 py-0.5 font-mono text-[12px] text-[#3b82f6]"
         >
           {tok.slice(1, -1)}
         </code>
@@ -165,7 +165,7 @@ function CodeBlockCard({
     <div className="my-2 overflow-hidden rounded-2xl border border-[#1d2333] bg-[#0c0f17]">
       <div className="flex items-center justify-between border-b border-[#181e2c] bg-[#090b11] px-3.5 py-2 font-mono text-[11px] text-[#8a94a8]">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-[#f5a524]" />
+          <span className="h-2 w-2 rounded-full bg-[#3b82f6]" />
           <span>{lang || "code"}</span>
         </div>
         <div className="flex items-center gap-3">
@@ -185,7 +185,7 @@ function CodeBlockCard({
             <button
               type="button"
               onClick={() => onPreviewHtml(code)}
-              className="text-[#f5a524] hover:underline"
+              className="text-[#3b82f6] hover:underline"
             >
               preview stage &rarr;
             </button>
@@ -319,7 +319,7 @@ function MessageBody({
                     if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
                       return (
                         <div key={li} className="flex gap-2.5 pl-1">
-                          <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#f5a524]/80" />
+                          <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#3b82f6]/80" />
                           <span>{renderInlineFormatting(trimmed.slice(2))}</span>
                         </div>
                       );
@@ -855,9 +855,9 @@ export default function OrvimaChatPage() {
 
   const firstApproval = pendingApprovals[0] || null;
   const activeEngineTone =
-    online === null ? "text-[#9aa4b8]" : online ? "text-[#4ec9a0]" : "text-[#f0645c]";
+    online === null ? "text-[#9aa4b8]" : online ? "text-[#4ec9a0]" : "text-[#818cf8]";
   const activeEngineDot =
-    online === null ? "bg-[#f5a524]" : online ? "bg-[#4ec9a0]" : "bg-[#f0645c]";
+    online === null ? "bg-[#3b82f6]" : online ? "bg-[#4ec9a0]" : "bg-[#818cf8]";
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#07080d] text-[#eef2f7]">
@@ -889,9 +889,9 @@ export default function OrvimaChatPage() {
             <button
               type="button"
               onClick={newThread}
-              className="inline-flex items-center gap-1 rounded-full border border-[#222839] bg-[#121622] px-2.5 py-1 font-mono text-[11px] text-[#e4e8f0] hover:border-[#f5a524]/50"
+              className="inline-flex items-center gap-1 rounded-full border border-[#222839] bg-[#121622] px-2.5 py-1 font-mono text-[11px] text-[#e4e8f0] hover:border-[#3b82f6]/50"
             >
-              <Plus className="h-3 w-3 text-[#f5a524]" />
+              <Plus className="h-3 w-3 text-[#3b82f6]" />
               <span>new</span>
             </button>
           </div>
@@ -905,7 +905,7 @@ export default function OrvimaChatPage() {
                   key={th.id}
                   className={`group flex items-center gap-1 rounded-xl border px-2.5 py-2 font-mono text-xs transition-colors ${
                     active
-                      ? "border-[#f5a524]/45 bg-[#19150d] text-[#f4f6fa]"
+                      ? "border-[#3b82f6]/45 bg-[#10192d] text-[#f4f6fa]"
                       : "border-transparent text-[#8e97aa] hover:bg-[#111520] hover:text-[#e4e8f0]"
                   }`}
                 >
@@ -924,7 +924,7 @@ export default function OrvimaChatPage() {
                       type="button"
                       onClick={() => deleteThread(th.id)}
                       title="Delete thread"
-                      className="hidden rounded p-0.5 text-[#667085] hover:text-[#f0645c] group-hover:block"
+                      className="hidden rounded p-0.5 text-[#667085] hover:text-[#818cf8] group-hover:block"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -981,7 +981,7 @@ export default function OrvimaChatPage() {
               <path
                 d="M0 18 L28 14 L52 16 L80 8 L108 11 L136 4 L162 6 L180 3"
                 fill="none"
-                stroke="#f5a524"
+                stroke="#3b82f6"
                 strokeWidth="1.8"
                 strokeLinecap="round"
               />
@@ -1022,7 +1022,7 @@ export default function OrvimaChatPage() {
                   ? "border-[#23293a] bg-[#10141f] text-[#9aa4b8]"
                   : online
                     ? "border-[#1f3b35] bg-[#0e1f1c] text-[#4ec9a0]"
-                    : "border-[#3a2024] bg-[#211216] text-[#f0645c]"
+                    : "border-[#263354] bg-[#13192e] text-[#818cf8]"
               }`}
             >
               <span className={`h-1.5 w-1.5 rounded-full ${activeEngineDot}`} />
@@ -1045,9 +1045,9 @@ export default function OrvimaChatPage() {
                 setDrawerTab(artifact ? "artifact" : "screen");
                 setDrawerOpen((v) => !v);
               }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#202638] bg-[#111521] px-3 py-1 font-mono text-[11px] text-[#d6dce8] hover:border-[#f5a524]/45"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#202638] bg-[#111521] px-3 py-1 font-mono text-[11px] text-[#d6dce8] hover:border-[#3b82f6]/45"
             >
-              <PanelRight className="h-3.5 w-3.5 text-[#f5a524]" />
+              <PanelRight className="h-3.5 w-3.5 text-[#3b82f6]" />
               <span>{drawerOpen ? "hide stage" : "stage"}</span>
             </button>
           </div>
@@ -1121,7 +1121,7 @@ export default function OrvimaChatPage() {
                   syncBackend();
                   setSettingsOpen(false);
                 }}
-                className="rounded-xl bg-[#f5a524] px-3.5 py-1.5 font-mono text-[11px] font-semibold text-[#07080d]"
+                className="rounded-xl bg-[#3b82f6] px-3.5 py-1.5 font-mono text-[11px] font-semibold text-[#f8fafc]"
               >
                 apply
               </button>
@@ -1137,7 +1137,7 @@ export default function OrvimaChatPage() {
                 {/* Hardware Constellation Card with Official Orvima Icon */}
                 <div className="space-y-4 rounded-3xl border border-[#1b2131] bg-[#0b0e16]/95 p-6 text-center">
                   <svg viewBox="0 0 460 108" className="mx-auto h-auto w-full max-w-md" aria-hidden="true">
-                    <path d="M84 54 L194 54" stroke="#f5a524" strokeWidth="1.6" strokeDasharray="4 4" />
+                    <path d="M84 54 L194 54" stroke="#3b82f6" strokeWidth="1.6" strokeDasharray="4 4" />
                     <path d="M266 54 L372 24" stroke="#262e42" strokeWidth="1.5" />
                     <path d="M266 54 L372 54" stroke="#4ec9a0" strokeWidth="1.6" strokeDasharray="4 4" />
                     <path d="M266 54 L372 84" stroke="#262e42" strokeWidth="1.5" />
@@ -1151,7 +1151,7 @@ export default function OrvimaChatPage() {
                     </text>
 
                     <rect x="196" y="20" width="68" height="68" rx="16" fill="#090a0f" stroke="#1e2433" strokeWidth="2" />
-                    <circle cx="230" cy="54" r="17" fill="none" stroke="#f5a524" strokeWidth="4.5" />
+                    <circle cx="230" cy="54" r="17" fill="none" stroke="#3b82f6" strokeWidth="4.5" />
                     <circle cx="230" cy="54" r="5.5" fill="#f2f4f8" />
 
                     <rect x="372" y="12" width="76" height="24" rx="12" fill="#080a10" stroke="#22293b" />
@@ -1190,10 +1190,10 @@ export default function OrvimaChatPage() {
                         "chat"
                       )
                     }
-                    className="space-y-3 rounded-2xl border border-[#1c2232] bg-[#0c0f17] p-4 text-left transition-transform hover:-translate-y-0.5 hover:border-[#f5a524]/50"
+                    className="space-y-3 rounded-2xl border border-[#1c2232] bg-[#0c0f17] p-4 text-left transition-transform hover:-translate-y-0.5 hover:border-[#3b82f6]/50"
                   >
                     <div className="rounded-xl border border-[#1a2030] bg-[#080a10] p-2.5 font-mono text-[11px] text-[#8a94a8]">
-                      <div className="text-[#f5a524]">async def ws():</div>
+                      <div className="text-[#3b82f6]">async def ws():</div>
                       <div>&nbsp;&nbsp;await ws.accept()</div>
                     </div>
                     <div>
@@ -1210,7 +1210,7 @@ export default function OrvimaChatPage() {
                         "chat"
                       )
                     }
-                    className="space-y-3 rounded-2xl border border-[#1c2232] bg-[#0c0f17] p-4 text-left transition-transform hover:-translate-y-0.5 hover:border-[#f5a524]/50"
+                    className="space-y-3 rounded-2xl border border-[#1c2232] bg-[#0c0f17] p-4 text-left transition-transform hover:-translate-y-0.5 hover:border-[#3b82f6]/50"
                   >
                     <div className="flex items-center justify-between rounded-xl border border-[#1a2030] bg-[#080a10] p-2.5">
                       <svg width="26" height="26" viewBox="0 0 36 36" aria-hidden="true">
@@ -1220,7 +1220,7 @@ export default function OrvimaChatPage() {
                           cy="18"
                           r="14"
                           fill="none"
-                          stroke="#f5a524"
+                          stroke="#3b82f6"
                           strokeWidth="3"
                           strokeDasharray="66 88"
                           strokeLinecap="round"
@@ -1245,7 +1245,7 @@ export default function OrvimaChatPage() {
                   >
                     <div className="flex items-center justify-between rounded-xl border border-[#1a2030] bg-[#080a10] p-2.5 font-mono text-[11px]">
                       <span className="text-[#4ec9a0]">{activePeer}</span>
-                      <span className="rounded-full border border-[#f5a524]/50 px-2 py-0.5 text-[10px] text-[#f5a524]">
+                      <span className="rounded-full border border-[#3b82f6]/50 px-2 py-0.5 text-[10px] text-[#3b82f6]">
                         gate
                       </span>
                     </div>
@@ -1260,11 +1260,11 @@ export default function OrvimaChatPage() {
               activeThread.messages.map((m) => (
                 <div key={m.id}>
                   {m.role === "user" ? (
-                    <div className="ml-auto max-w-[82%] rounded-2xl border border-[#f5a524]/35 bg-[#19150d] px-4 py-2.5 text-sm leading-relaxed text-[#f4f6fa]">
+                    <div className="ml-auto max-w-[82%] rounded-2xl border border-[#3b82f6]/35 bg-[#10192d] px-4 py-2.5 text-sm leading-relaxed text-[#f4f6fa]">
                       {m.content}
                     </div>
                   ) : m.role === "error" ? (
-                    <div className="rounded-2xl border border-[#422026] bg-[#1a0f12] p-4 text-xs text-[#f48b84]">
+                    <div className="rounded-2xl border border-[#263354] bg-[#101526] p-4 text-xs text-[#93c5fd]">
                       <MessageBody content={m.content} onPreviewHtml={openHtmlArtifact} />
                     </div>
                   ) : (
@@ -1272,13 +1272,13 @@ export default function OrvimaChatPage() {
                       {/* Quiet Header + Inline Collapsible Meta Pill */}
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-2 font-mono text-[#cbd3e1]">
-                          <span className="h-2 w-2 rounded-full bg-[#f5a524]" />
+                          <span className="h-2 w-2 rounded-full bg-[#3b82f6]" />
                           <span>bhaasm</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setExpandedPills((p) => ({ ...p, [m.id]: !p[m.id] }))}
-                          className="inline-flex items-center gap-2 rounded-full border border-[#1e2433] bg-[#0c0f17] px-3 py-1 font-mono text-[11px] text-[#8a94a8] hover:border-[#f5a524]/40 hover:text-[#eef2f7]"
+                          className="inline-flex items-center gap-2 rounded-full border border-[#1e2433] bg-[#0c0f17] px-3 py-1 font-mono text-[11px] text-[#8a94a8] hover:border-[#3b82f6]/40 hover:text-[#eef2f7]"
                         >
                           <span className="h-1.5 w-1.5 rounded-full bg-[#4ec9a0]" />
                           <span>
@@ -1306,7 +1306,7 @@ export default function OrvimaChatPage() {
                         />
                       ) : (
                         <div className="flex items-center gap-2 py-1 font-mono text-xs text-[#8a94a8]">
-                          <span className="h-2 w-2 animate-pulse rounded-full bg-[#f5a524]" />
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-[#3b82f6]" />
                           <span>streaming from {provider === "auto" ? activeEngineLabel : provider}...</span>
                         </div>
                       )}
@@ -1327,10 +1327,10 @@ export default function OrvimaChatPage() {
           <div className="pointer-events-auto relative mx-auto max-w-[68ch] space-y-2.5">
             {/* Contextual SentinelGate Hold Card (visible ONLY when a mutation waits) */}
             {firstApproval && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f5a524]/55 bg-[#0e1018]/95 px-4 py-3 text-xs backdrop-blur-md">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#3b82f6]/55 bg-[#0e1018]/95 px-4 py-3 text-xs backdrop-blur-md">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#f5a524]/40 bg-[#18130a]">
-                    <ShieldAlert className="h-4 w-4 text-[#f5a524]" />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#3b82f6]/40 bg-[#0f172a]">
+                    <ShieldAlert className="h-4 w-4 text-[#3b82f6]" />
                   </div>
                   <div className="min-w-0">
                     <div className="font-semibold text-[#f4f6fa]">
@@ -1343,7 +1343,7 @@ export default function OrvimaChatPage() {
                   <button
                     type="button"
                     onClick={() => resolveApproval(firstApproval.id, "deny")}
-                    className="rounded-full border border-[#3a1f24] bg-[#211216] px-3 py-1.5 font-mono text-[11px] font-medium text-[#f0645c]"
+                    className="rounded-full border border-[#263354] bg-[#13192e] px-3 py-1.5 font-mono text-[11px] font-medium text-[#818cf8]"
                   >
                     deny
                   </button>
@@ -1355,7 +1355,7 @@ export default function OrvimaChatPage() {
                     onTouchStart={() => startHoldApprove(firstApproval.id)}
                     onTouchEnd={cancelHold}
                     onDoubleClick={() => resolveApproval(firstApproval.id, "approve")}
-                    className="relative overflow-hidden rounded-full bg-[#f5a524] px-4 py-1.5 font-mono text-[11px] font-semibold text-[#07080d]"
+                    className="relative overflow-hidden rounded-full bg-[#3b82f6] px-4 py-1.5 font-mono text-[11px] font-semibold text-[#f8fafc]"
                   >
                     {holdProgress > 0 && (
                       <span style={{ width: `${holdProgress}%` }} className="absolute inset-y-0 left-0 bg-white/30" />
@@ -1382,7 +1382,7 @@ export default function OrvimaChatPage() {
                         onClick={() => applyPreset(preset)}
                         className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-colors ${
                           active
-                            ? "border-[#f5a524]/45 bg-[#1b170e]"
+                            ? "border-[#3b82f6]/45 bg-[#101a2e]"
                             : "border-transparent hover:bg-[#131824]"
                         }`}
                       >
@@ -1403,7 +1403,7 @@ export default function OrvimaChatPage() {
               )}
 
               {/* Clean Capsule Input */}
-              <div className="rounded-3xl border border-[#22283a] bg-[#0e111a]/95 p-3.5 backdrop-blur-md focus-within:border-[#f5a524]/60">
+              <div className="rounded-3xl border border-[#22283a] bg-[#0e111a]/95 p-3.5 backdrop-blur-md focus-within:border-[#3b82f6]/60">
                 <textarea
                   ref={composerRef}
                   rows={1}
@@ -1436,7 +1436,7 @@ export default function OrvimaChatPage() {
                       type="button"
                       aria-expanded={modeMenuOpen}
                       onClick={() => setModeMenuOpen((v) => !v)}
-                      className="inline-flex items-center gap-2 rounded-full border border-[#f5a524]/45 bg-[#1b170e] px-3 py-1.5 font-mono text-[11px] font-medium text-[#f4f6fa] hover:opacity-90"
+                      className="inline-flex items-center gap-2 rounded-full border border-[#3b82f6]/45 bg-[#101a2e] px-3 py-1.5 font-mono text-[11px] font-medium text-[#f4f6fa] hover:opacity-90"
                     >
                       <span
                         className="h-1.5 w-1.5 rounded-full"
@@ -1518,7 +1518,7 @@ export default function OrvimaChatPage() {
                       <button
                         type="button"
                         onClick={stopStreaming}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[#3a2024] bg-[#241317] px-3.5 py-1.5 font-mono text-[11px] font-medium text-[#f0645c]"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#263354] bg-[#13192e] px-3.5 py-1.5 font-mono text-[11px] font-medium text-[#818cf8]"
                       >
                         <Square className="h-3 w-3 fill-current" />
                         <span>stop</span>
@@ -1528,7 +1528,7 @@ export default function OrvimaChatPage() {
                         type="button"
                         onClick={() => sendPrompt()}
                         disabled={!input.trim()}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#f5a524] px-4 py-1.5 font-mono text-[11px] font-semibold text-[#07080d] transition-opacity hover:opacity-90 disabled:opacity-45"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#3b82f6] px-4 py-1.5 font-mono text-[11px] font-semibold text-[#f8fafc] transition-opacity hover:opacity-90 disabled:opacity-45"
                       >
                         <span>run</span>
                         <ArrowUp className="h-3.5 w-3.5" />

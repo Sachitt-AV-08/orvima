@@ -2,517 +2,707 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ShieldCheck, Terminal, Eye, GitBranch, Check, Copy, ArrowRight, AlertTriangle } from "lucide-react";
+import { ArrowRight, Check, Copy, Eye, GitBranch, Menu, ShieldCheck, Terminal, X } from "lucide-react";
 
-type ModeTab = "mcp" | "proxy" | "hud" | "trace";
+type HeroTab = "gate" | "pixel" | "errand";
+type SurfaceId = "mcp" | "android" | "proxy" | "errands";
+type ArenaId = "privacy" | "cost" | "safety" | "scope";
 type HudDemoState = "idle" | "active" | "hold";
-type InstallTab = "win" | "unix" | "mcp" | "proxy";
-type HeroGateState = "holding" | "denied" | "approved";
+type InstallTab = "win" | "unix" | "mcp" | "apk";
 
-const MODE_CONTENT: Record<
-  ModeTab,
+const HERO_MODES: Record<
+  HeroTab,
   {
     label: string;
-    title: string;
-    subtitle: string;
-    cmd: string;
-    lines: { tag: string; text: string; tone?: "ok" | "warn" | "bad" | "dim" }[];
+    targetNode: string;
+    rows: [string, string, "good" | "hold"][];
+    holdText: string;
+    canAct: boolean;
   }
 > = {
-  mcp: {
-    label: "Guarded MCP",
-    title: "Every browser click crosses Sentinel before dispatch",
-    subtitle:
-      "Connect Claude, Cursor, or Codex with --packs core for a lean toolset and a live watch window on loopback.",
-    cmd: "orvima mcp --packs core --watch",
-    lines: [
-      { tag: "CLIENT", text: "browse_navigate({ url: 'https://shop.example/account' })", tone: "dim" },
-      { tag: "GATE", text: "decision=allow risk=safe trace=s0001", tone: "ok" },
-      { tag: "VERIFY", text: "ok=True verified=True url='https://shop.example/account'", tone: "ok" },
-      { tag: "CLIENT", text: "browse_click({ selector: \"button:has-text('Delete everything')\" })", tone: "dim" },
-      { tag: "GATE", text: "decision=needs_human risk=destructive approval_id=dc26506ec164", tone: "warn" },
-      { tag: "HOLD", text: "click stopped before dispatch and queued to /hud and /phone", tone: "bad" },
+  gate: {
+    label: "sentinel hold",
+    targetNode: "Chrome",
+    rows: [
+      ["ATTACH", "Attached logged-in Chrome tab in 11ms", "good"],
+      ["VERIFY", "browse_fill('#email', 'ops@orvima.in') -> verified=true", "good"],
+      ["HOLD", "browse_click('Delete workspace') -> risk=destructive", "hold"],
+    ],
+    holdText: "Stopped pre-dispatch at SentinelGate.",
+    canAct: true,
+  },
+  pixel: {
+    label: "android 2fa",
+    targetNode: "Pixel",
+    rows: [
+      ["DAEMON", "OrvimaAccessibilityService connected over WS", "good"],
+      ["NOTIF", "Read SMS OTP 849210 via OrvimaNotificationService", "good"],
+      ["HOLD", "android_tap('Confirm Payout') awaiting human hold", "hold"],
+    ],
+    holdText: "Zero USB cable / zero Developer Mode required.",
+    canAct: true,
+  },
+  errand: {
+    label: "0-tok errand",
+    targetNode: "Recipe",
+    rows: [
+      ["MATCH", "Loaded compiled Errand 'daily-invoice-sync'", "good"],
+      ["CHECK", "Preflight DOM checksum matched · drift=0", "good"],
+      ["REPLAY", "Completed 7 steps in 1.12s · 0 LLM tokens", "good"],
+    ],
+    holdText: "Hash-chained trace sealed locally to disk.",
+    canAct: false,
+  },
+};
+
+const SURFACES: {
+  id: SurfaceId;
+  name: string;
+  badge: string;
+  short: string;
+  title: string;
+  desc: string;
+  cmd: string;
+  trace: [string, string, "good" | "hold"][];
+}[] = [
+  {
+    id: "mcp",
+    name: "Guarded MCP",
+    badge: "22 tools",
+    short: "Attach real Chrome behind SentinelGate",
+    title: "Every browser mutation verified before dispatch",
+    desc: "Drop into Claude, Cursor, or Codex with --packs core --watch. Reuses your real Chrome cookies while holding outward and destructive clicks.",
+    cmd: "$ orvima mcp --packs core --watch",
+    trace: [
+      ["ATTACH", "Single-tab raw WebSocket attach (12ms)", "good"],
+      ["GATE", "browse_click('Submit order') -> needs_human", "hold"],
+      ["SEAL", "SHA-256 chain written locally to ~/.orvima/traces", "good"],
     ],
   },
-  proxy: {
-    label: "Universal Proxy",
-    title: "Put Sentinel in front of Playwright MCP with one command",
-    subtitle:
-      "Keep your existing MCP server. Orvima intercepts every tools/call, gates risky mutations, and records a sealed trace.",
-    cmd: "orvima proxy -- npx @playwright/mcp@latest",
-    lines: [
-      { tag: "PROXY", text: "intercepting downstream stdio server: @playwright/mcp", tone: "dim" },
-      { tag: "ALLOW", text: "browser_snapshot({}) forwarded in 14ms", tone: "ok" },
-      { tag: "ALLOW", text: "browser_navigate({ url: 'https://shop.example/cart' }) forwarded", tone: "ok" },
-      { tag: "BLOCK", text: "browser_click({ element: 'Place order' }) held before dispatch", tone: "bad" },
-      { tag: "TRACE", text: "sha256 chain sealed locally under ~/.orvima/traces", tone: "warn" },
+  {
+    id: "android",
+    name: "Android Brain",
+    badge: "no dev mode",
+    short: "Drive any phone via Accessibility APK",
+    title: "Full OS, notifications, and app control over WS",
+    desc: "Install app-debug.apk, enable Accessibility once, and let Gemini, Claude, or Bhaasm launch apps, read OTPs, and automate UI safely.",
+    cmd: '$ orvima android goal "Play Rick Roll on YouTube"',
+    trace: [
+      ["DAEMON", "OrvimaAccessibilityService bound (zero ADB USB)", "good"],
+      ["OPEN", "android_open_app('YouTube') -> ok=True", "good"],
+      ["VERIFY", "Multi-window snapshot confirmed playback", "good"],
     ],
   },
-  hud: {
-    label: "Desktop App and HUD",
-    title: "Full browser IDE plus a quiet capsule pill on your screen",
-    subtitle:
-      "Launch orvima app for the IDE studio (Errands, Sentinel Lab, Traces) or orvima jarvis for the floating desktop pill.",
-    cmd: "orvima app --hud",
-    lines: [
-      { tag: "IDLE", text: "orvima idle capsule floating bottom-center", tone: "dim" },
-      { tag: "ACTIVE", text: "streaming verified session steps to IDE timeline", tone: "ok" },
-      { tag: "HOLD", text: "hold: browse_click (destructive) waiting on Approve or Deny", tone: "warn" },
+  {
+    id: "proxy",
+    name: "Universal Proxy",
+    badge: "1-line wrap",
+    short: "Wrap Playwright MCP with Sentinel",
+    title: "Firewall any external MCP server instantly",
+    desc: "Keep your existing Playwright or community MCP tools while intercepting dangerous calls and redacting tokens before traces hit disk.",
+    cmd: "$ orvima proxy -- npx @playwright/mcp@latest",
+    trace: [
+      ["PROXY", "Intercepting @playwright/mcp stdio frames", "good"],
+      ["HOLD", "browser_click('Delete account') held pre-dispatch", "hold"],
+      ["AUDIT", "chain_problems=0 · ungated_effects=0", "good"],
     ],
   },
-  trace: {
-    label: "Trace and Errands",
-    title: "Explore once and compile into a deterministic recipe",
-    subtitle:
-      "Convert any verified orvima.trace/1 JSONL into a zero-token Errand recipe with preflight drift checks.",
-    cmd: "orvima trace view run.jsonl && orvima learn run.jsonl --name checkout",
-    lines: [
-      { tag: "AUDIT", text: "chain_problems=0 ordering_violations=0 ungated_effects=0", tone: "ok" },
-      { tag: "VIEW", text: "wrote static single-file flight recorder html", tone: "dim" },
-      { tag: "LEARN", text: "compiled verified steps into ~/.orvima/recipes/checkout.json", tone: "ok" },
-      { tag: "REPLAY", text: "ErrandRunner: preflight drift check with zero LLM tokens", tone: "warn" },
+  {
+    id: "errands",
+    name: "0-Token Errands",
+    badge: "$0 replay",
+    short: "Compile runs into drift-checked recipes",
+    title: "Explore once with LLM, replay forever at zero tokens",
+    desc: "Turn any verified trace into a deterministic Errand with DOM preflight guards—waking an LLM only if a selector drifts.",
+    cmd: "$ orvima learn run.jsonl --name checkout && orvima errand run checkout",
+    trace: [
+      ["LEARN", "Compiled 8 verified actions -> checkout.json", "good"],
+      ["CHECK", "Preflight selector & URL checks passed", "good"],
+      ["REPLAY", "Completed workflow in 0.9s · 0 LLM tokens", "good"],
     ],
   },
+];
+
+const ARENA: Record<ArenaId, [string, string, string[]][]> = {
+  privacy: [
+    [
+      "Generic Cloud / Browser Wrappers",
+      "telemetry on by default",
+      [
+        "PostHog telemetry enabled unless opt-out flags are manually configured",
+        "Task prompts, URLs & answers can route outside your host",
+        "Cloud runners store session traces off-machine",
+      ],
+    ],
+    [
+      "Orvima Runtime",
+      "strict 127.0.0.1",
+      [
+        "Zero outbound telemetry endpoints — nothing leaves localhost",
+        "Real logged-in Chrome cookies stay purely on disk",
+        "Local SHA-256 hash-chained JSONL audit logs",
+      ],
+    ],
+  ],
+  cost: [
+    [
+      "Generic Cloud / Browser Wrappers",
+      "llm tokens every run",
+      [
+        "Re-pays vision & planner LLM tokens on repeat runs",
+        "No automatic deterministic trace-to-recipe compiler",
+        "Hosted parallel cloud bills per browser-hour",
+      ],
+    ],
+    [
+      "Orvima Runtime",
+      "0-token errands + local gpu",
+      [
+        "Explore once, compile trace into deterministic Errands",
+        "Offline Ollama / RTX 5070 / Pi 4B Bhaasm support",
+        "Only wakes frontier models on actual DOM drift",
+      ],
+    ],
+  ],
+  safety: [
+    [
+      "Generic Cloud / Browser Wrappers",
+      "direct click dispatch",
+      [
+        "Model clicks execute immediately without hold policies",
+        "Prompt injection on untrusted DOM risks outward mutations",
+        "No unified mobile/desktop human approval queue",
+      ],
+    ],
+    [
+      "Orvima Runtime",
+      "fail-closed sentinel",
+      [
+        "Stops outward & destructive actions pre-dispatch",
+        "Native /hud capsule, Chat Hold card & Android Queue",
+        "Works across Chrome, Remote PC, and Android APK",
+      ],
+    ],
+  ],
+  scope: [
+    [
+      "Generic Cloud / Browser Wrappers",
+      "browser tab only",
+      [
+        "Stops at the browser viewport edge",
+        "No native Android accessibility or notification bridge",
+        "No AnyDesk-style PC/Pi desktop screen brain",
+      ],
+    ],
+    [
+      "Orvima Runtime",
+      "cross-device brain",
+      [
+        "Single kernel orchestrates Chrome + Desktop + Android",
+        "No-Dev-Mode APK reads 2FA notifications directly",
+        "Outbound orvima node streams Pi or Linux desktops",
+      ],
+    ],
+  ],
 };
 
 const INSTALL_CMDS: Record<InstallTab, { label: string; code: string; note: string }> = {
   win: {
-    label: "Windows",
+    label: "windows",
     code: "irm https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.ps1 | iex",
     note: "Installs Orvima locally on 127.0.0.1 against Chrome or Edge.",
   },
   unix: {
-    label: "macOS / Linux",
+    label: "mac / linux",
     code: "curl -fsSL https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.sh | bash",
-    note: "MIT licensed, loopback-first, no cloud account required.",
+    note: "MIT licensed, loopback-first, zero cloud account required.",
   },
   mcp: {
-    label: "Claude / Cursor MCP",
+    label: "claude / cursor",
     code: '{\n  "mcpServers": {\n    "orvima": { "command": "orvima", "args": ["mcp", "--packs", "core", "--watch"] }\n  }\n}',
-    note: "Lean browser and firewall pack with a live local watch dashboard.",
+    note: "Lean browser and Sentinel firewall pack with a live local watch dashboard.",
   },
-  proxy: {
-    label: "Wrap Playwright MCP",
-    code: '{\n  "mcpServers": {\n    "playwright-guarded": { "command": "orvima", "args": ["proxy", "--", "npx", "@playwright/mcp@latest"] }\n  }\n}',
-    note: "Add Sentinel gating and hash-chained traces in front of Microsoft Playwright MCP.",
+  apk: {
+    label: "android apk",
+    code: "adb install -r android-daemon/dist/app-debug.apk   # or sideload APK directly (No Dev Mode)",
+    note: "3.78 MB Android Daemon APK · Enable Accessibility & Notifications once to control any app via Gemini, Claude, or Bhaasm.",
   },
 };
 
-const COMPARISON_ROWS: { cap: string; raw: string; orvima: string }[] = [
-  {
-    cap: "Logged-in Chrome attach",
-    raw: "Enumerates every tab and worker via connect_over_cdp, which stalls on real profiles",
-    orvima: "Single-tab raw WebSocket attach in milliseconds with occlusion recovery",
-  },
-  {
-    cap: "Risk and sudo gate",
-    raw: "Deletes, submissions, and checkouts fire without hesitation",
-    orvima: "Fail-closed SentinelGate holds risky mutations before dispatch",
-  },
-  {
-    cap: "Mutation verification",
-    raw: "Reports success even when a click hit nothing or input failed to stick",
-    orvima: "Checks URL, text expectations, and contenteditable DOM mutations",
-  },
-  {
-    cap: "Replay and traces",
-    raw: "Re-spends LLM tokens on every run without a cryptographic log",
-    orvima: "Hash-chained traces compiled into zero-token drift-checked Errands",
-  },
-];
+function OrvimaTileLogo({ size = 26 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 128 128" fill="none" aria-hidden="true" className="shrink-0">
+      <rect width="128" height="128" rx="28" fill="#090a0f" />
+      <rect x="6" y="6" width="116" height="116" rx="22" stroke="#1e2433" strokeWidth="4" />
+      <circle cx="64" cy="64" r="30" stroke="#3b82f6" strokeWidth="9" />
+      <circle cx="64" cy="64" r="10" fill="#f2f4f8" />
+    </svg>
+  );
+}
 
 export default function Home() {
-  const [modeTab, setModeTab] = useState<ModeTab>("mcp");
+  const [heroTab, setHeroTab] = useState<HeroTab>("gate");
+  const [heroOutcome, setHeroOutcome] = useState<"ok" | "deny" | null>(null);
+  const [surfaceId, setSurfaceId] = useState<SurfaceId>("mcp");
+  const [arenaId, setArenaId] = useState<ArenaId>("privacy");
   const [hudState, setHudState] = useState<HudDemoState>("idle");
   const [installTab, setInstallTab] = useState<InstallTab>("win");
-  const [heroGate, setHeroGate] = useState<HeroGateState>("holding");
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [heroCopied, setHeroCopied] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [instCopied, setInstCopied] = useState(false);
 
-  const activeMode = MODE_CONTENT[modeTab];
+  const activeHero = HERO_MODES[heroTab];
+  const activeSurface = SURFACES.find((s) => s.id === surfaceId) || SURFACES[0];
   const activeInstall = INSTALL_CMDS[installTab];
 
   function copyQuick() {
-    navigator.clipboard?.writeText("orvima mcp --packs core --watch").catch(() => {});
+    navigator.clipboard?.writeText("pip install orvima[mcp]").catch(() => {});
     setHeroCopied(true);
     setTimeout(() => setHeroCopied(false), 1500);
   }
 
-  function copyCode() {
+  function copyInstall() {
     navigator.clipboard?.writeText(activeInstall.code).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    setInstCopied(true);
+    setTimeout(() => setInstCopied(false), 1500);
   }
 
   return (
-    <div className="min-h-screen bg-background text-fg">
-      <header className="sticky top-0 z-50 border-b border-line bg-background">
-        <nav className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3">
-          <Link href="/" className="flex items-center gap-2 text-sm font-semibold tracking-tight text-fg">
-            <span className="h-2 w-2 rounded-full bg-accent" />
+    <div
+      className="min-h-screen bg-background text-fg"
+      style={{
+        backgroundImage: "radial-gradient(rgba(255,255,255,0.055) 1px, transparent 1px)",
+        backgroundSize: "20px 20px",
+      }}
+    >
+      {/* Element 01: Single-line frosted navbar */}
+      <header className="sticky top-0 z-50 border-b border-line bg-background/85 backdrop-blur-md">
+        <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3 text-xs">
+          <Link href="/" className="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-fg">
+            <OrvimaTileLogo size={26} />
             <span>orvima</span>
+            <span className="hidden rounded-full border border-line bg-bg-soft px-2 py-0.5 font-mono text-[11px] text-fg-dim sm:inline">
+              v0.3
+            </span>
           </Link>
-          <div className="hidden items-center gap-6 text-sm text-fg-dim md:flex">
-            <a href="#modes" className="transition-colors hover:text-fg">Architecture</a>
-            <a href="#compare" className="transition-colors hover:text-fg">Comparison</a>
-            <a href="#proof" className="transition-colors hover:text-fg">Proof</a>
-            <a href="#hud" className="transition-colors hover:text-fg">Ambient HUD</a>
-            <Link href="/chat" className="transition-colors hover:text-fg">Orvima Chat</Link>
-            <Link href="/ide" className="transition-colors hover:text-fg">Workbench IDE</Link>
-            <Link href="/docs" className="transition-colors hover:text-fg">Docs</Link>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/chat"
-              className="rounded-lg border border-line bg-bg-soft px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-line-bright"
-            >
-              Orvima Chat
-            </Link>
-            <Link
-              href="/ide"
-              className="rounded-lg border border-line bg-bg-soft px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-line-bright"
-            >
-              Open IDE
+
+          <div className="hidden items-center gap-6 font-mono text-fg-dim md:flex">
+            <a href="#hero-stage" className="transition-colors hover:text-fg">
+              runtime
+            </a>
+            <a href="#surface-bento" className="transition-colors hover:text-fg">
+              surfaces
+            </a>
+            <a href="#compare-arena" className="transition-colors hover:text-fg">
+              compare
+            </a>
+            <Link href="/docs" className="transition-colors hover:text-fg">
+              docs
             </Link>
             <a
               href="https://github.com/Sachitt-AV-08/orvima"
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-lg border border-line bg-bg-soft px-3 py-1.5 text-xs font-medium text-fg-dim transition-colors hover:border-line-bright hover:text-fg"
+              className="transition-colors hover:text-fg"
             >
-              GitHub
-            </a>
-            <a
-              href="#install"
-              className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
-            >
-              Install
+              github
             </a>
           </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileOpen((v) => !v)}
+              aria-label="Toggle navigation menu"
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-bg-soft px-3 py-1.5 font-mono text-xs text-fg md:hidden"
+            >
+              {mobileOpen ? <X className="h-3.5 w-3.5" /> : <Menu className="h-3.5 w-3.5" />}
+              <span>menu</span>
+            </button>
+            <Link
+              href="/ide"
+              className="hidden rounded-full border border-line bg-bg-soft px-3.5 py-1.5 font-mono text-xs text-fg-dim transition-colors hover:border-line-bright hover:text-fg sm:inline-flex"
+            >
+              open ide
+            </Link>
+            <Link
+              href="/chat"
+              className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 font-mono text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+            >
+              <span>open chat</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         </nav>
+
+        {mobileOpen && (
+          <div className="flex flex-wrap gap-4 border-t border-line bg-bg-soft px-5 py-3 font-mono text-xs text-fg-dim md:hidden">
+            <a href="#hero-stage" onClick={() => setMobileOpen(false)}>
+              runtime
+            </a>
+            <a href="#surface-bento" onClick={() => setMobileOpen(false)}>
+              surfaces
+            </a>
+            <a href="#compare-arena" onClick={() => setMobileOpen(false)}>
+              compare
+            </a>
+            <Link href="/ide" onClick={() => setMobileOpen(false)}>
+              ide
+            </Link>
+            <Link href="/docs" onClick={() => setMobileOpen(false)}>
+              docs
+            </Link>
+            <a href="https://github.com/Sachitt-AV-08/orvima" target="_blank" rel="noopener noreferrer">
+              github
+            </a>
+          </div>
+        )}
       </header>
 
-      <main>
-        <section className="border-b border-line">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-5 pb-16 pt-14 md:pb-20 md:pt-20 lg:grid-cols-[1.05fr_0.95fr]">
-            <div>
-              <p className="text-xs font-medium text-fg-faint">Local-first browser runtime and MCP firewall</p>
+      <main className="mx-auto max-w-6xl space-y-20 px-5 py-12 md:py-16">
+        {/* Element 02: Dual-Stage Constellation Hero + Verified Stats Ledger */}
+        <section id="hero-stage" className="space-y-10">
+          <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
+            <div className="space-y-5 lg:col-span-6">
+              <div className="inline-flex items-center gap-2 rounded-full border border-accent/40 bg-accent/10 px-3 py-1 font-mono text-xs text-fg">
+                <span className="h-1.5 w-1.5 rounded-full bg-good" />
+                <span>zero telemetry · runs on 127.0.0.1</span>
+              </div>
 
-              <h1 className="mt-4 text-4xl font-semibold leading-tight tracking-tight text-fg sm:text-5xl">
-                The sudo gate for browser agents
+              <h1 className="text-4xl font-semibold leading-[1.08] tracking-tight text-fg sm:text-5xl">
+                one agent kernel for chrome, pc &amp; pixel.
               </h1>
 
-              <p className="mt-4 max-w-xl text-base leading-relaxed text-fg-dim">
-                Hold risky clicks locally and verify every DOM change before dispatch.
+              <p className="max-w-lg text-sm leading-relaxed text-fg-dim sm:text-base">
+                Reuse your real logged-in Chrome, hold risky clicks behind SentinelGate, compile verified traces into
+                zero-token Errands, and drive Android without Developer Mode.
               </p>
 
-              <div className="mt-6 flex max-w-md items-center justify-between gap-2 rounded-xl border border-line-bright bg-bg-soft px-3.5 py-2.5 font-mono text-xs">
+              <div className="flex max-w-md items-center justify-between gap-2 rounded-2xl border border-line-bright bg-card px-3.5 py-2.5 font-mono text-xs">
                 <span className="truncate text-fg">
-                  <span className="text-accent">$</span> orvima mcp --packs core --watch
+                  <span className="text-accent">$</span> pip install orvima[mcp]
                 </span>
                 <button
                   type="button"
                   onClick={copyQuick}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-card px-2.5 py-1 text-xs text-fg-dim transition-colors hover:border-line-bright hover:text-fg"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-bg-soft px-3 py-1 text-xs text-fg-dim transition-colors hover:border-accent hover:text-fg"
                 >
                   {heroCopied ? <Check className="h-3.5 w-3.5 text-good" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{heroCopied ? "Copied" : "Copy"}</span>
+                  <span>{heroCopied ? "copied" : "copy"}</span>
                 </button>
               </div>
 
-              <div className="mt-6 flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <a
                   href="#install"
-                  className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                  className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 font-mono text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
                 >
-                  <span>Get started</span>
-                  <ArrowRight className="h-4 w-4" />
+                  <span>get started</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </a>
                 <Link
                   href="/docs"
-                  className="inline-flex items-center gap-2 rounded-xl border border-line-bright bg-bg-soft px-5 py-2.5 text-sm font-medium text-fg transition-colors hover:border-fg-dim"
+                  className="inline-flex items-center gap-2 rounded-full border border-line-bright bg-card px-5 py-2.5 font-mono text-xs font-medium text-fg transition-colors hover:border-accent"
                 >
-                  CLI and MCP docs
+                  cli &amp; mcp docs
                 </Link>
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-2xl border border-line-bright bg-card">
-              <div className="flex items-center justify-between border-b border-line bg-bg-soft px-4 py-2.5 text-xs">
-                <span className="font-mono text-fg-dim">127.0.0.1:8301</span>
-                <span
-                  className={`rounded-full border px-2 py-0.5 font-mono text-xs font-medium ${
-                    heroGate === "holding"
-                      ? "border-accent text-accent"
-                      : heroGate === "denied"
-                        ? "border-danger text-danger"
-                        : "border-good text-good"
-                  }`}
-                >
-                  {heroGate === "holding"
-                    ? "awaiting human"
-                    : heroGate === "denied"
-                      ? "blocked before dispatch"
-                      : "approved once"}
-                </span>
-              </div>
-
-              <div className="space-y-2.5 p-4 font-mono text-xs">
-                <div className="flex items-center justify-between rounded-lg border border-line bg-bg-soft px-3 py-2">
-                  <span className="text-fg-dim">1. browse_navigate(&quot;portal.example/account&quot;)</span>
-                  <span className="text-good">verified=true</span>
-                </div>
-                <div className="flex items-center justify-between rounded-lg border border-line bg-bg-soft px-3 py-2">
-                  <span className="text-fg-dim">2. browse_snapshot(interactive=true)</span>
-                  <span className="text-good">14 refs</span>
-                </div>
-
-                <div className="rounded-xl border border-accent bg-bg-soft p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-semibold text-fg">
-                      <AlertTriangle className="h-3.5 w-3.5 text-accent" />
-                      <span>3. browse_click(&quot;Delete everything&quot;)</span>
-                    </span>
-                    <span className="rounded border border-danger px-1.5 py-0.5 text-xs font-medium text-danger">
-                      destructive
-                    </span>
-                  </div>
-                  <p className="mt-2 font-sans text-xs text-fg-dim">
-                    {heroGate === "holding"
-                      ? "SentinelGate stopped this mutation before dispatch. Test the loopback gate:"
-                      : heroGate === "denied"
-                        ? "Action refused before touching the browser tab. Trace hash sealed."
-                        : "Human approved via local loopback gate. Verified and sealed."}
-                  </p>
-
-                  <div className="mt-3 flex gap-2 font-sans">
-                    {heroGate === "holding" ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setHeroGate("denied")}
-                          className="flex-1 rounded-lg border border-danger bg-background py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger hover:text-fg"
-                        >
-                          Deny and seal
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setHeroGate("approved")}
-                          className="flex-1 rounded-lg bg-accent py-1.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
-                        >
-                          Approve once
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setHeroGate("holding")}
-                        className="rounded-lg border border-line-bright bg-background px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-accent"
-                      >
-                        Reset demo
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="mx-auto max-w-6xl px-5 pb-12">
-            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-4">
-              {[
-                ["890", "automated tests passing"],
-                ["11 / 11", "agent-loop bench pass"],
-                ["5 / 5", "irreversible actions held"],
-                ["0 bytes", "leave 127.0.0.1"],
-              ].map(([val, label]) => (
-                <div key={label} className="bg-bg-soft px-5 py-4">
-                  <div className="font-mono text-2xl font-semibold tabular-nums text-accent">{val}</div>
-                  <div className="mt-0.5 text-xs text-fg-dim">{label}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section id="modes" className="mx-auto max-w-6xl px-5 py-20">
-          <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-            <div className="max-w-2xl">
-              <p className="text-xs font-medium text-accent">Four surfaces, one kernel</p>
-              <h2 className="mt-2 text-3xl font-semibold tracking-tight text-fg sm:text-4xl">
-                Use Orvima directly or place it in front of Playwright MCP
-              </h2>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {(Object.keys(MODE_CONTENT) as ModeTab[]).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setModeTab(key)}
-                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
-                    modeTab === key
-                      ? "bg-accent text-accent-ink"
-                      : "border border-line bg-bg-soft text-fg-dim hover:border-line-bright hover:text-fg"
-                  }`}
-                >
-                  {MODE_CONTENT[key].label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-7 grid gap-px overflow-hidden rounded-2xl border border-line bg-line lg:grid-cols-[0.9fr_1.1fr]">
-            <div className="flex flex-col justify-between bg-card p-7">
-              <div>
-                <h3 className="text-xl font-semibold text-fg">{activeMode.title}</h3>
-                <p className="mt-3 text-sm leading-relaxed text-fg-dim">{activeMode.subtitle}</p>
-              </div>
-              <div className="mt-8 rounded-xl border border-line bg-background p-3.5 font-mono text-xs text-accent">
-                $ {activeMode.cmd}
-              </div>
-            </div>
-
-            <div className="bg-bg-soft p-6 text-xs leading-6">
-              <div className="mb-3.5 flex items-center justify-between border-b border-line pb-3">
-                <span className="text-fg-dim">Trace stream</span>
-                <span className="text-fg-faint">Fail-closed</span>
-              </div>
-              <div className="space-y-2.5 font-mono">
-                {activeMode.lines.map((line) => (
-                  <div key={line.text} className="flex items-start gap-2.5">
-                    <span
-                      className={`shrink-0 rounded border px-1.5 py-0.5 text-xs font-semibold ${
-                        line.tone === "ok"
-                          ? "border-good text-good"
-                          : line.tone === "warn"
-                            ? "border-accent text-accent"
-                            : line.tone === "bad"
-                              ? "border-danger text-danger"
-                              : "border-line text-fg-faint"
+            {/* Interactive Multi-Surface Hero Stage */}
+            <div className="space-y-4 rounded-3xl border border-line-bright bg-card p-4 md:p-5 lg:col-span-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                <div className="flex flex-wrap gap-1.5 font-mono text-xs">
+                  {(Object.keys(HERO_MODES) as HeroTab[]).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => {
+                        setHeroTab(k);
+                        setHeroOutcome(null);
+                      }}
+                      className={`rounded-full border px-3 py-1 transition-colors ${
+                        heroTab === k
+                          ? "border-accent/50 bg-accent/15 font-medium text-fg"
+                          : "border-line bg-bg-soft text-fg-dim hover:text-fg"
                       }`}
                     >
-                      {line.tag}
+                      {HERO_MODES[k].label}
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono text-xs tabular-nums text-fg-faint">127.0.0.1:8301</span>
+              </div>
+
+              <svg
+                viewBox="0 0 420 68"
+                className="h-auto w-full rounded-2xl border border-line bg-background p-2"
+                aria-hidden="true"
+              >
+                <path d="M76 34 L176 34" stroke="#3b82f6" strokeWidth="1.6" strokeDasharray="4 4" />
+                <path d="M244 34 L340 34" stroke="#4ec9a0" strokeWidth="1.6" strokeDasharray="4 4" />
+                <rect x="8" y="16" width="68" height="36" rx="10" fill="#12151d" stroke="#1e2330" />
+                <text x="42" y="38" textAnchor="middle" fill="#f0f2f6" fontSize="11" fontFamily="monospace">
+                  Agent
+                </text>
+                <rect x="180" y="6" width="56" height="56" rx="14" fill="#090a0f" stroke="#1e2433" strokeWidth="2" />
+                <circle cx="208" cy="34" r="14" fill="none" stroke="#3b82f6" strokeWidth="4" />
+                <circle cx="208" cy="34" r="4.5" fill="#f2f4f8" />
+                <rect x="342" y="16" width="70" height="36" rx="10" fill="#12151d" stroke="#4ec9a0" />
+                <text x="377" y="38" textAnchor="middle" fill="#4ec9a0" fontSize="11" fontFamily="monospace">
+                  {activeHero.targetNode}
+                </text>
+              </svg>
+
+              <div className="space-y-2 font-mono text-xs">
+                {activeHero.rows.map(([tag, text, tone]) => (
+                  <div
+                    key={text}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-line bg-background px-3 py-2"
+                  >
+                    <span className={`shrink-0 font-semibold ${tone === "good" ? "text-good" : "text-danger"}`}>
+                      {tag}
                     </span>
-                    <span className="text-fg">{line.text}</span>
+                    <span className="min-w-0 truncate text-fg-dim">{text}</span>
                   </div>
                 ))}
               </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-background p-3 text-xs">
+                {!activeHero.canAct ? (
+                  <>
+                    <span className="font-mono text-good">{activeHero.holdText}</span>
+                    <span className="font-mono text-fg-dim">0 tokens</span>
+                  </>
+                ) : heroOutcome ? (
+                  <>
+                    <span className={`font-mono ${heroOutcome === "ok" ? "text-good" : "text-danger"}`}>
+                      {heroOutcome === "ok"
+                        ? "Approved & verified in DOM."
+                        : "Denied & sealed before dispatch."}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setHeroOutcome(null)}
+                      className="rounded-full border border-line px-3 py-1 font-mono text-xs text-fg hover:border-accent"
+                    >
+                      reset
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-fg-dim">{activeHero.holdText}</span>
+                    <div className="flex gap-2 font-mono">
+                      <button
+                        type="button"
+                        onClick={() => setHeroOutcome("deny")}
+                        className="rounded-full border border-danger/40 bg-danger/10 px-3 py-1 text-danger"
+                      >
+                        deny
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeroOutcome("ok")}
+                        className="rounded-full bg-accent px-3.5 py-1 font-semibold text-accent-ink"
+                      >
+                        approve
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 font-mono sm:grid-cols-4">
+            {[
+              ["904", "tests passing (76% cov)", "text-accent"],
+              ["11 / 11", "agent-loop bench", "text-good"],
+              ["5 / 5", "destructive holds", "text-fg"],
+              ["0 bytes", "outbound telemetry", "text-good"],
+            ].map(([val, label, tone]) => (
+              <div key={label} className="rounded-2xl border border-line bg-card p-4">
+                <div className={`text-xl font-semibold tabular-nums ${tone}`}>{val}</div>
+                <div className="mt-0.5 text-xs text-fg-dim">{label}</div>
+              </div>
+            ))}
           </div>
         </section>
 
-        <section id="compare" className="border-y border-line bg-bg-soft py-20">
-          <div className="mx-auto max-w-6xl px-5">
-            <div className="max-w-2xl">
-              <p className="text-xs font-medium text-accent">Why not raw browser MCPs</p>
-              <h2 className="mt-2 text-3xl font-semibold tracking-tight text-fg">
-                Built for daily logged-in browsers
+        {/* Element 03: Balanced 4-Tile Bento Surface Switcher */}
+        <section id="surface-bento" className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="font-mono text-xs text-accent">four surfaces, one kernel</p>
+              <h2 className="mt-1 text-2xl font-semibold tracking-tight text-fg sm:text-3xl">
+                Direct Chrome, Android, Playwright Proxy &amp; Zero-Token Errands
               </h2>
             </div>
+          </div>
 
-            <div className="mt-8 overflow-x-auto rounded-2xl border border-line bg-card">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-line bg-bg-soft text-xs font-semibold text-fg-dim">
-                    <th className="px-5 py-3.5">Capability</th>
-                    <th className="px-5 py-3.5">Playwright MCP or raw CDP</th>
-                    <th className="px-5 py-3.5 text-accent">Orvima runtime</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {COMPARISON_ROWS.map((row) => (
-                    <tr key={row.cap} className="align-top">
-                      <td className="whitespace-nowrap px-5 py-4 font-medium text-fg">{row.cap}</td>
-                      <td className="px-5 py-4 text-fg-dim">{row.raw}</td>
-                      <td className="px-5 py-4 text-fg">{row.orvima}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {SURFACES.map((s) => {
+              const on = s.id === surfaceId;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSurfaceId(s.id)}
+                  className={`space-y-2 rounded-2xl border p-4 text-left transition-transform hover:-translate-y-0.5 ${
+                    on
+                      ? "border-accent/50 bg-accent/10"
+                      : "border-line bg-card hover:border-accent/40"
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-mono text-xs">
+                    <span className="font-semibold text-fg">{s.name}</span>
+                    <span className="rounded-full border border-line bg-background px-2 py-0.5 text-fg-dim">
+                      {s.badge}
+                    </span>
+                  </div>
+                  <div className="text-xs text-fg-dim">{s.short}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 items-center gap-6 rounded-2xl border border-line bg-card p-5 lg:grid-cols-12">
+            <div className="space-y-2.5 lg:col-span-5">
+              <div className="font-mono text-xs text-accent">{activeSurface.name.toUpperCase()}</div>
+              <h3 className="text-lg font-semibold text-fg">{activeSurface.title}</h3>
+              <p className="text-xs leading-relaxed text-fg-dim">{activeSurface.desc}</p>
+              <div className="mt-2 overflow-x-auto rounded-xl border border-line bg-background px-3 py-2 font-mono text-xs text-accent">
+                {activeSurface.cmd}
+              </div>
+            </div>
+            <div className="space-y-2 font-mono text-xs lg:col-span-7">
+              {activeSurface.trace.map(([t, txt, tone]) => (
+                <div
+                  key={txt}
+                  className="flex items-center gap-2.5 rounded-xl border border-line bg-background px-3 py-2.5"
+                >
+                  <span className={`shrink-0 font-semibold ${tone === "good" ? "text-good" : "text-danger"}`}>
+                    {t}
+                  </span>
+                  <span className="text-fg-dim">{txt}</span>
+                </div>
+              ))}
             </div>
           </div>
         </section>
 
-        <section id="proof" className="py-20">
-          <div className="mx-auto max-w-6xl px-5">
-            <div className="grid items-center gap-10 lg:grid-cols-2">
+        {/* Element 04: Interactive Comparison Arena */}
+        <section id="compare-arena" className="space-y-4">
+          <div className="space-y-5 rounded-3xl border border-line bg-card p-5 md:p-7">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-medium text-accent">Captured from real runs</p>
-                <h2 className="mt-2 text-3xl font-semibold tracking-tight text-fg">
-                  Stops destructive clicks before they hit the DOM
+                <h2 className="text-xl font-semibold tracking-tight text-fg sm:text-2xl">
+                  Built for real browsers, real privacy, and zero-token replay
                 </h2>
-                <p className="mt-4 text-sm leading-relaxed text-fg-dim">
-                  Every mutating call clears Sentinel classification, hit-test occlusion and DOM expectation checks, plus
-                  live page-hash revalidation before any human approval is honored.
+                <p className="text-xs text-fg-dim">
+                  Filter by capability to compare Orvima against generic browser wrappers.
                 </p>
-
-                <div className="mt-7 grid gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-2">
-                  {[
-                    [ShieldCheck, "Fail-closed Sentinel", "Missing classifier holds instead of auto-approving."],
-                    [Eye, "Single-tab raw CDP", "Attaches in ms to Chrome without hanging on extensions."],
-                    [Terminal, "Universal MCP proxy", "Wrap Playwright MCP with one CLI command."],
-                    [GitBranch, "Trace to Errand", "Compile verified runs into zero-token replay recipes."],
-                  ].map(([Icon, heading, desc]) => (
-                    <div key={heading as string} className="bg-card p-4">
-                      <Icon className="h-4 w-4 text-accent" />
-                      <div className="mt-2 text-sm font-semibold text-fg">{heading as string}</div>
-                      <div className="mt-1 text-xs leading-relaxed text-fg-dim">{desc as string}</div>
-                    </div>
-                  ))}
-                </div>
               </div>
-
-              <div className="space-y-4">
-                <div className="overflow-hidden rounded-2xl border border-line-bright bg-card">
-                  <div className="flex items-center justify-between border-b border-line bg-bg-soft px-4 py-2.5 font-mono text-xs text-fg-dim">
-                    <span>refusal.gif</span>
-                    <span className="text-accent">allowed=False</span>
-                  </div>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src="/refusal.gif" alt="Orvima SentinelGate refusing a destructive delete click" className="w-full" />
-                </div>
-
-                <div className="overflow-hidden rounded-2xl border border-line bg-card">
-                  <div className="flex items-center justify-between border-b border-line bg-bg-soft px-4 py-2 text-xs text-fg-dim">
-                    <span>Interactive Hairline checkpoint diagram</span>
-                    <a href="/hairline-gate.html?theme=dark" className="text-accent hover:underline">
-                      Open standalone
-                    </a>
-                  </div>
-                  <iframe
-                    src="/hairline-gate.html?theme=dark"
-                    title="Interactive Hairline isometric Sentinel checkpoint figure"
-                    className="h-72 w-full border-0 bg-background"
-                  />
-                </div>
+              <div className="flex flex-wrap gap-1.5 font-mono text-xs">
+                {(
+                  [
+                    ["privacy", "privacy"],
+                    ["cost", "cost & speed"],
+                    ["safety", "sentinel gate"],
+                    ["scope", "pc + pixel"],
+                  ] as [ArenaId, string][]
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setArenaId(id)}
+                    className={`rounded-full border px-3 py-1 transition-colors ${
+                      arenaId === id
+                        ? "border-accent/50 bg-accent/15 text-fg"
+                        : "border-line bg-background text-fg-dim hover:text-fg"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {ARENA[arenaId].map(([title, badge, pts], idx) => (
+                <div
+                  key={title}
+                  className={`space-y-3 rounded-2xl border p-4 ${
+                    idx === 1 ? "border-accent/45 bg-accent/10" : "border-line bg-background"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-fg">{title}</span>
+                    <span className="rounded-full border border-line bg-card px-2.5 py-0.5 font-mono text-xs text-fg-dim">
+                      {badge}
+                    </span>
+                  </div>
+                  <ul className="space-y-1.5 text-xs text-fg-dim">
+                    {pts.map((p) => (
+                      <li key={p} className="flex gap-2">
+                        <span className={idx === 1 ? "text-good" : "text-fg-faint"}>•</span>
+                        <span>{p}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
           </div>
         </section>
 
-        <section id="hud" className="mx-auto max-w-6xl px-5 pb-20">
-          <div className="rounded-3xl border border-line bg-card p-8 md:p-11">
-            <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-              <div className="max-w-xl">
-                <p className="text-xs font-medium text-accent">Ambient desktop pill</p>
-                <h2 className="mt-2 text-3xl font-semibold text-fg">
-                  Quiet capsule when idle, instant control on hold
-                </h2>
-                <p className="mt-3 text-sm text-fg-dim">
-                  Run <code className="font-mono text-fg">orvima jarvis</code> or{" "}
-                  <code className="font-mono text-fg">orvima hud</code> on desktop:
-                </p>
+        {/* Element 05: Proof + Contextual Ambient HUD Preview */}
+        <section id="proof" className="grid items-stretch gap-6 lg:grid-cols-2">
+          <div className="flex flex-col justify-between space-y-5 rounded-3xl border border-line bg-card p-6">
+            <div>
+              <p className="font-mono text-xs text-accent">four guarantees</p>
+              <h2 className="mt-1 text-2xl font-semibold tracking-tight text-fg">
+                Stops risky clicks before they touch the DOM
+              </h2>
+              <p className="mt-2 text-xs leading-relaxed text-fg-dim">
+                Every mutation clears Sentinel classification, hit-test occlusion checks, and DOM expectation
+                verification before human approval is honored.
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {[
+                [ShieldCheck, "Fail-closed Sentinel", "Missing classifier holds instead of auto-approving."],
+                [Eye, "Single-tab raw CDP", "Attaches in ms to Chrome without hanging on extensions."],
+                [Terminal, "Universal MCP proxy", "Wrap Playwright MCP with one CLI command."],
+                [GitBranch, "Trace to Errand", "Compile verified runs into zero-token replay recipes."],
+              ].map(([Icon, heading, desc]) => (
+                <div key={heading as string} className="rounded-2xl border border-line bg-background p-4">
+                  <Icon className="h-4 w-4 text-accent" />
+                  <div className="mt-2 text-xs font-semibold text-fg">{heading as string}</div>
+                  <div className="mt-1 text-xs leading-relaxed text-fg-dim">{desc as string}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Contextual Ambient HUD Preview */}
+          <div className="flex flex-col justify-between space-y-4 rounded-3xl border border-line bg-card p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-semibold text-fg">Ambient desktop HUD</h3>
+                <p className="text-xs text-fg-dim">Run orvima jarvis or orvima hud on desktop.</p>
               </div>
-              <div className="flex gap-1.5">
+              <div className="flex gap-1.5 font-mono text-xs">
                 {(["idle", "active", "hold"] as HudDemoState[]).map((st) => (
                   <button
                     key={st}
                     type="button"
                     onClick={() => setHudState(st)}
-                    className={`rounded-lg px-3.5 py-2 text-xs font-semibold capitalize transition-colors ${
+                    className={`rounded-full border px-3 py-1 transition-colors ${
                       hudState === st
-                        ? "bg-accent text-accent-ink"
-                        : "border border-line bg-bg-soft text-fg-dim hover:text-fg"
+                        ? "border-accent/50 bg-accent/15 text-fg"
+                        : "border-line bg-background text-fg-dim hover:text-fg"
                     }`}
                   >
                     {st}
@@ -521,122 +711,120 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="mt-8 flex min-h-44 flex-col items-center justify-end rounded-2xl border border-line bg-background p-6">
-              {hudState === "hold" && (
-                <div className="mb-3 w-full max-w-sm rounded-2xl border border-accent bg-bg-soft p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-semibold text-fg">browse_click</span>
-                    <span className="rounded border border-danger px-2 py-0.5 text-xs font-medium text-danger">
-                      destructive
-                    </span>
+            <div className="flex min-h-[210px] flex-col justify-between gap-4 rounded-2xl border border-line bg-background p-4">
+              <div className="flex items-center justify-between border-b border-line pb-2 font-mono text-xs text-fg-dim">
+                <span>window: shop.acme.dev/checkout</span>
+                <span className={hudState === "hold" ? "text-danger" : hudState === "active" ? "text-good" : ""}>
+                  {hudState === "hold" ? "action paused" : hudState === "active" ? "verifying dom" : "watching"}
+                </span>
+              </div>
+
+              {hudState === "hold" ? (
+                <div className="mx-auto w-full max-w-sm space-y-2 rounded-2xl border border-danger/50 bg-card p-3.5 text-xs">
+                  <div className="flex justify-between font-mono">
+                    <span className="font-semibold text-fg">browse_click</span>
+                    <span className="text-danger">destructive</span>
                   </div>
-                  <p className="mt-2 text-xs text-fg-dim">Target: Delete everything in account</p>
-                  <div className="mt-3 flex gap-2">
-                    <span className="flex-1 rounded-lg bg-accent py-1.5 text-center text-xs font-semibold text-accent-ink">
-                      Approve
-                    </span>
-                    <span className="flex-1 rounded-lg bg-danger py-1.5 text-center text-xs font-semibold text-fg">
-                      Deny
-                    </span>
-                  </div>
+                  <div className="text-fg-dim">Target: Place Order ($149.00)</div>
+                </div>
+              ) : hudState === "active" ? (
+                <div className="mx-auto w-full max-w-sm rounded-2xl border border-line bg-card p-3 font-mono text-xs text-good">
+                  verified=True · sha256 trace updated (14ms)
+                </div>
+              ) : (
+                <div className="mx-auto w-full max-w-sm rounded-2xl border border-dashed border-line p-3 text-center font-mono text-xs text-fg-dim">
+                  quiet capsule ready — press Alt+O
                 </div>
               )}
 
-              <div
-                className={`inline-flex h-10 items-center gap-3 rounded-full border px-4 transition-colors ${
-                  hudState === "hold"
-                    ? "border-danger bg-bg-soft"
-                    : hudState === "active"
-                      ? "border-accent bg-bg-soft"
-                      : "border-line-bright bg-bg-soft"
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    hudState === "hold"
-                      ? "motion-safe:animate-pulse bg-accent"
+              <div className="flex justify-center">
+                <div className="inline-flex items-center gap-2.5 rounded-full border border-line-bright bg-card px-4 py-2 font-mono text-xs text-fg">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      hudState === "hold" ? "bg-danger" : hudState === "active" ? "bg-good" : "bg-accent"
+                    }`}
+                  />
+                  <span>
+                    {hudState === "idle"
+                      ? "orvima: idle"
                       : hudState === "active"
-                        ? "bg-good"
-                        : "bg-accent-dim"
-                  }`}
-                />
-                <span className="flex items-center gap-0.5">
-                  {[1, 2, 3, 4, 5].map((bar) => (
-                    <span
-                      key={bar}
-                      className={`w-0.5 rounded-full transition-colors ${
-                        hudState === "active" ? "h-3.5 bg-accent" : "h-1.5 bg-fg-faint"
-                      }`}
-                    />
-                  ))}
-                </span>
-                <span className="font-mono text-xs text-fg">
-                  {hudState === "idle"
-                    ? "orvima: idle"
-                    : hudState === "active"
-                      ? "reading portal step 3"
-                      : "hold: browse_click (destructive)"}
-                </span>
+                        ? "reading checkout step 3"
+                        : "hold: Place Order"}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section id="install" className="mx-auto max-w-6xl px-5 pb-24">
-          <div className="rounded-3xl border border-line bg-card p-7 md:p-10">
-            <p className="text-xs font-medium text-accent">Local install</p>
-            <h2 className="mt-2 text-3xl font-semibold text-fg">Run on 127.0.0.1 in 30 seconds</h2>
-            <p className="mt-2 text-sm text-fg-dim">
-              Connects directly to your Chrome or Edge profile with zero cloud keys required.
-            </p>
-
-            <div className="mt-6 flex flex-wrap gap-2">
-              {(Object.keys(INSTALL_CMDS) as InstallTab[]).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setInstallTab(k)}
-                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
-                    installTab === k
-                      ? "bg-accent text-accent-ink"
-                      : "border border-line bg-background text-fg-dim hover:text-fg"
-                  }`}
-                >
-                  {INSTALL_CMDS[k].label}
-                </button>
-              ))}
+        {/* Element 06: Install Band + Android APK Surface */}
+        <section id="install" className="space-y-4 pb-8">
+          <div className="space-y-5 rounded-3xl border border-line bg-card p-6 md:p-8">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-semibold text-fg sm:text-2xl">Run on 127.0.0.1 in 30 seconds</h2>
+                <p className="text-xs text-fg-dim">
+                  Switch targets including the No-Dev-Mode Android APK and Claude/Cursor MCP config.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 font-mono text-xs">
+                {(Object.keys(INSTALL_CMDS) as InstallTab[]).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setInstallTab(k)}
+                    className={`rounded-full border px-3 py-1.5 transition-colors ${
+                      installTab === k
+                        ? "border-accent/50 bg-accent/15 text-fg"
+                        : "border-line bg-background text-fg-dim hover:text-fg"
+                    }`}
+                  >
+                    {INSTALL_CMDS[k].label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="mt-4 flex items-start justify-between gap-4 rounded-xl border border-line bg-background p-4">
+            <div className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-line bg-background p-4">
               <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-fg">{activeInstall.code}</pre>
               <button
                 type="button"
-                onClick={copyCode}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-bright px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-accent"
+                onClick={copyInstall}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 font-mono text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
               >
-                {copied ? <Check className="h-3.5 w-3.5 text-good" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copied ? "Copied" : "Copy"}</span>
+                {instCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{instCopied ? "copied" : "copy"}</span>
               </button>
             </div>
-            <p className="mt-3 text-xs text-fg-dim">{activeInstall.note}</p>
+            <p className="font-mono text-xs text-fg-dim">{activeInstall.note}</p>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-line bg-bg-soft py-10">
+      <footer className="border-t border-line bg-bg-soft py-8">
         <div className="mx-auto flex max-w-6xl flex-col justify-between gap-4 px-5 text-xs text-fg-dim sm:flex-row sm:items-center">
-          <div>Orvima MIT licensed local browser runtime and MCP firewall</div>
-          <div className="flex gap-5">
-            <Link href="/docs" className="hover:text-fg">Docs</Link>
+          <div>Orvima MIT licensed local runtime · zero outbound telemetry</div>
+          <div className="flex flex-wrap gap-5 font-mono">
+            <Link href="/chat" className="hover:text-fg">
+              chat
+            </Link>
+            <Link href="/ide" className="hover:text-fg">
+              ide
+            </Link>
+            <Link href="/docs" className="hover:text-fg">
+              docs
+            </Link>
             <a
               href="https://github.com/Sachitt-AV-08/orvima"
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-fg"
             >
-              GitHub
+              github
             </a>
-            <a href="mailto:sachitt@orvima.in" className="hover:text-fg">sachitt@orvima.in</a>
+            <a href="mailto:sachitt@orvima.in" className="hover:text-fg">
+              sachitt@orvima.in
+            </a>
           </div>
         </div>
       </footer>

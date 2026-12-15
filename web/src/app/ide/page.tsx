@@ -653,7 +653,7 @@ export default function OrvimaWorkbenchPage() {
       <header className="flex h-9 shrink-0 items-center justify-between border-b border-[#1c202e] bg-[#11131c] px-3 text-xs select-none">
         <div className="flex items-center gap-3">
           <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight text-[#f2f4f8]">
-            <span className={`h-2.5 w-2.5 rounded-full ${healthOk ? "bg-[#3fb950]" : "bg-[#f5a524]"}`} />
+            <span className={`h-2.5 w-2.5 rounded-full ${healthOk ? "bg-[#3fb950]" : "bg-[#3b82f6]"}`} />
             <span>orvima workbench</span>
           </Link>
           <span className="hidden rounded border border-[#242938] bg-[#0c0e15] px-2 py-0.5 font-mono text-[11px] text-[#9aa3b4] sm:inline">
@@ -679,7 +679,7 @@ export default function OrvimaWorkbenchPage() {
           </div>
           <Link
             href="/chat"
-            className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#161a26] px-2.5 py-1 text-[11px] font-medium text-[#d8deeb] hover:border-[#f5a524]/45"
+            className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#161a26] px-2.5 py-1 text-[11px] font-medium text-[#d8deeb] hover:border-[#3b82f6]/45"
           >
             <span>Orvima Chat</span>
           </Link>
@@ -703,7 +703,7 @@ export default function OrvimaWorkbenchPage() {
           <button
             type="button"
             onClick={triggerInstall}
-            className="inline-flex items-center gap-1 rounded bg-[#f5a524] px-2.5 py-1 text-[11px] font-semibold text-[#090a0f] hover:opacity-90"
+            className="inline-flex items-center gap-1 rounded bg-[#3b82f6] px-2.5 py-1 text-[11px] font-semibold text-[#f8fafc] hover:opacity-90"
           >
             <Download className="h-3 w-3" />
             <span>{isInstalled ? "Installed" : "Install IDE"}</span>
@@ -728,7 +728,7 @@ export default function OrvimaWorkbenchPage() {
                     active ? "bg-[#1a1f2e] text-[#f2f4f8]" : "text-[#7a8499] hover:text-[#c8d0de]"
                   }`}
                 >
-                  {active && <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r bg-[#f5a524]" />}
+                  {active && <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r bg-[#3b82f6]" />}
                   {renderIcon(item.id)}
                 </button>
               );
@@ -824,7 +824,7 @@ export default function OrvimaWorkbenchPage() {
           onPointerDown={startSidebarResize}
           onDoubleClick={() => setSidebarWidth(268)}
           title="Drag to resize · double-click to reset"
-          className="hidden w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-[#f5a524]/60 md:block"
+          className="hidden w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-[#3b82f6]/60 md:block"
         />
 
         {/* Center Workbench + Bottom Console */}
@@ -912,7 +912,7 @@ export default function OrvimaWorkbenchPage() {
                         setRemoteFrameTick((t) => t + 1);
                       }}
                       className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                        remoteStreaming ? "bg-[#3fb950] text-[#090a0f]" : "bg-[#f5a524] text-[#090a0f]"
+                        remoteStreaming ? "bg-[#3fb950] text-[#090a0f]" : "bg-[#3b82f6] text-[#f8fafc]"
                       }`}
                     >
                       {remoteStreaming ? "Live Stream ON" : "Start Live View"}
@@ -942,7 +942,7 @@ export default function OrvimaWorkbenchPage() {
                       type="button"
                       onClick={runRemoteBrain}
                       disabled={remoteBusy}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#f5a524] px-4 py-2 text-xs font-semibold text-[#090a0f] disabled:opacity-60"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#3b82f6] px-4 py-2 text-xs font-semibold text-[#f8fafc] disabled:opacity-60"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>{remoteBusy ? "Brain Driving..." : "Let Brain Drive"}</span>
@@ -999,7 +999,7 @@ export default function OrvimaWorkbenchPage() {
                           key={k}
                           type="button"
                           onClick={() => sendRemoteInput("key", { key: k })}
-                          className="rounded border border-[#242938] bg-[#141824] px-2 py-1 font-mono text-[#c8d0de] hover:border-[#f5a524]"
+                          className="rounded border border-[#242938] bg-[#141824] px-2 py-1 font-mono text-[#c8d0de] hover:border-[#3b82f6]"
                         >
                           {k}
                         </button>
@@ -1078,7 +1078,7 @@ export default function OrvimaWorkbenchPage() {
                           For a phone (no Developer Mode): install Orvima Daemon APK, allow restricted settings in App Info, enable Accessibility Service, and point WS URL at this server.
                         </p>
                         <p className="font-mono text-[11px] text-[#7c8599]">
-                          For another PC/Pi desktop: run `orvima node --server ws://HOST:8301 --id my-pc`
+                          For another PC/Pi desktop: run <code className="rounded bg-[#090a0f] px-1.5 py-0.5 font-mono text-[#60a5fa]">orvima node --server ws://HOST:8301 --id my-pc</code>
                         </p>
                       </div>
                     )}
@@ -1099,7 +1099,7 @@ export default function OrvimaWorkbenchPage() {
                   <div>
                     <h1 className="text-lg font-semibold text-[#f2f4f8]">User account and per-user API keys</h1>
                     <p className="text-xs text-[#8e97aa]">
-                      Small-userbase multi-tenant keys (`orv_...`) with daily request and media quota enforcement.
+                      Small-userbase multi-tenant keys (<code className="rounded bg-[#090a0f] px-1 py-0.5 font-mono text-[#60a5fa]">orv_...</code>) with daily request and media quota enforcement.
                     </p>
                   </div>
                   <div className="flex rounded-md border border-[#242938] bg-[#11141d] p-0.5 text-xs">
@@ -1133,7 +1133,7 @@ export default function OrvimaWorkbenchPage() {
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
                         placeholder="Display name"
-                        className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 text-xs text-[#f2f4f8] focus:border-[#f5a524] focus:outline-none"
+                        className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 text-xs text-[#f2f4f8] focus:border-[#3b82f6] focus:outline-none"
                       />
                     )}
                     <input
@@ -1142,7 +1142,7 @@ export default function OrvimaWorkbenchPage() {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@orvima.in"
-                      className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 text-xs text-[#f2f4f8] focus:border-[#f5a524] focus:outline-none"
+                      className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 text-xs text-[#f2f4f8] focus:border-[#3b82f6] focus:outline-none"
                     />
                     <input
                       type="password"
@@ -1151,13 +1151,13 @@ export default function OrvimaWorkbenchPage() {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Password (min 6 chars)"
-                      className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 text-xs text-[#f2f4f8] focus:border-[#f5a524] focus:outline-none"
+                      className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 text-xs text-[#f2f4f8] focus:border-[#3b82f6] focus:outline-none"
                     />
                     {authError && <p className="text-xs text-[#f85149]">{authError}</p>}
                     <button
                       type="submit"
                       disabled={authBusy}
-                      className="w-full rounded-md bg-[#f5a524] px-3 py-2 text-xs font-semibold text-[#090a0f] hover:opacity-90 disabled:opacity-60"
+                      className="w-full rounded-md bg-[#3b82f6] px-3 py-2 text-xs font-semibold text-[#f8fafc] hover:opacity-90 disabled:opacity-60"
                     >
                       {authBusy ? "Working..." : authMode === "register" ? "Create account + mint key" : "Sign in"}
                     </button>
@@ -1184,7 +1184,7 @@ export default function OrvimaWorkbenchPage() {
                         localStorage.setItem("orvima_ide_api_key", e.target.value);
                       }}
                       placeholder="orv_... (paste existing or mint on left)"
-                      className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 font-mono text-xs text-[#f2f4f8] focus:border-[#f5a524] focus:outline-none"
+                      className="w-full rounded-md border border-[#242938] bg-[#090a0f] px-3 py-2 font-mono text-xs text-[#f2f4f8] focus:border-[#3b82f6] focus:outline-none"
                     />
                     <div className="flex gap-2">
                       <input
@@ -1378,7 +1378,7 @@ export default function OrvimaWorkbenchPage() {
                       type="button"
                       onClick={runAndroidGoal}
                       disabled={androidBusy}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[#f5a524] px-4 py-1.5 text-xs font-semibold text-[#090a0f] disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#3b82f6] px-4 py-1.5 text-xs font-semibold text-[#f8fafc] disabled:opacity-60"
                     >
                       <Play className="h-3.5 w-3.5" />
                       <span>{androidBusy ? "Running on phone..." : "Run on phone"}</span>
@@ -1395,7 +1395,7 @@ export default function OrvimaWorkbenchPage() {
                           key={el.ref}
                           type="button"
                           onClick={() => tapAndroidRef(el.ref)}
-                          className="rounded border border-[#242938] bg-[#090a0f] px-2 py-1 font-mono text-[11px] text-[#c8d0de] hover:border-[#f5a524]"
+                          className="rounded border border-[#242938] bg-[#090a0f] px-2 py-1 font-mono text-[11px] text-[#c8d0de] hover:border-[#3b82f6]"
                         >
                           {el.ref}: {el.label.slice(0, 28)}
                         </button>
@@ -1429,7 +1429,7 @@ export default function OrvimaWorkbenchPage() {
                       onClick={() => setStudioKind(k)}
                       className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
                         studioKind === k
-                          ? "border-[#f5a524] bg-[#f5a524]/15 text-[#f2f4f8]"
+                          ? "border-[#3b82f6] bg-[#3b82f6]/15 text-[#f2f4f8]"
                           : "border-[#242938] bg-[#10131c] text-[#8e97aa]"
                       }`}
                     >
@@ -1443,7 +1443,7 @@ export default function OrvimaWorkbenchPage() {
                     rows={3}
                     value={studioPrompt}
                     onChange={(e) => setStudioPrompt(e.target.value)}
-                    className="w-full rounded-md border border-[#242938] bg-[#090a0f] p-3 text-xs text-[#f2f4f8] focus:border-[#f5a524] focus:outline-none"
+                    className="w-full rounded-md border border-[#242938] bg-[#090a0f] p-3 text-xs text-[#f2f4f8] focus:border-[#3b82f6] focus:outline-none"
                   />
                   {studioKind === "3d" && (
                     <div>
@@ -1463,7 +1463,7 @@ export default function OrvimaWorkbenchPage() {
                       type="button"
                       onClick={runStudio}
                       disabled={studioBusy}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[#f5a524] px-4 py-1.5 text-xs font-semibold text-[#090a0f] disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#3b82f6] px-4 py-1.5 text-xs font-semibold text-[#f8fafc] disabled:opacity-60"
                     >
                       <Play className="h-3.5 w-3.5" />
                       <span>{studioBusy ? "Running..." : "Run generation"}</span>
@@ -1503,7 +1503,7 @@ export default function OrvimaWorkbenchPage() {
                   <button
                     type="button"
                     onClick={startSession}
-                    className="self-end rounded-md bg-[#f5a524] px-4 py-2 text-xs font-semibold text-[#090a0f]"
+                    className="self-end rounded-md bg-[#3b82f6] px-4 py-2 text-xs font-semibold text-[#f8fafc]"
                   >
                     Create session
                   </button>
@@ -1548,7 +1548,7 @@ export default function OrvimaWorkbenchPage() {
                   <button
                     type="button"
                     onClick={dryRunSentinel}
-                    className="rounded-md bg-[#f5a524] px-4 py-1.5 text-xs font-semibold text-[#090a0f]"
+                    className="rounded-md bg-[#3b82f6] px-4 py-1.5 text-xs font-semibold text-[#f8fafc]"
                   >
                     Evaluate action
                   </button>
@@ -1572,7 +1572,7 @@ export default function OrvimaWorkbenchPage() {
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-3 rounded-xl border border-[#1d2231] bg-[#10131c] p-4">
                     <div className="flex items-center gap-2 text-xs font-semibold text-[#f2f4f8]">
-                      <Box className="h-4 w-4 text-[#f5a524]" />
+                      <Box className="h-4 w-4 text-[#3b82f6]" />
                       <span>Desktop / Mobile App (PWA)</span>
                     </div>
                     <p className="text-xs text-[#8e97aa]">
@@ -1581,18 +1581,18 @@ export default function OrvimaWorkbenchPage() {
                     <button
                       type="button"
                       onClick={triggerInstall}
-                      className="rounded-md bg-[#f5a524] px-3.5 py-2 text-xs font-semibold text-[#090a0f]"
+                      className="rounded-md bg-[#3b82f6] px-3.5 py-2 text-xs font-semibold text-[#090a0f]"
                     >
                       {installPrompt ? "Install app window now" : isInstalled ? "Already running installed" : "Use browser menu -> Install Orvima IDE"}
                     </button>
                   </div>
                   <div className="space-y-3 rounded-xl border border-[#1d2231] bg-[#10131c] p-4">
                     <div className="flex items-center gap-2 text-xs font-semibold text-[#f2f4f8]">
-                      <Terminal className="h-4 w-4 text-[#f5a524]" />
-                      <span>Local Runtime + `orvima app`</span>
+                      <Terminal className="h-4 w-4 text-[#3b82f6]" />
+                      <span>Local Runtime + orvima app</span>
                     </div>
                     <p className="text-xs text-[#8e97aa]">
-                      Installs Chrome/Edge CDP control, Sentinel gate, Pi/CUDA Bhaasm support, and native `orvima app` window launcher.
+                      Installs Chrome/Edge CDP control, Sentinel gate, Pi/CUDA Bhaasm support, and native <code className="rounded bg-[#090a0f] px-1 py-0.5 font-mono text-[#60a5fa]">orvima app</code> window launcher.
                     </p>
                     <pre className="overflow-x-auto rounded bg-[#090a0f] p-2.5 font-mono text-[11px] text-[#c8d0de]">
                       irm https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.ps1 | iex{"\n"}orvima app --hud
@@ -1642,7 +1642,7 @@ export default function OrvimaWorkbenchPage() {
                   consoleLogs.map((log) => (
                     <div key={log.id} className="flex gap-3 border-b border-[#141722] py-0.5 text-[#b4bdd0]">
                       <span className="text-[#687287]">{log.ts}</span>
-                      <span className="w-10 text-[#f5a524]">{log.method}</span>
+                      <span className="w-10 text-[#3b82f6]">{log.method}</span>
                       <span className="w-10">{String(log.status)}</span>
                       <span className="w-12 text-[#7a8499]">{log.ms}ms</span>
                       <span className="min-w-0 flex-1 truncate">{log.path}</span>
