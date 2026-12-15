@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import PreviewWindow, { GeneratedArtifact, LiveApproval } from "./PreviewWindow";
+import { WisprPill } from "./WisprPill";
 
 type ChatMode = "chat" | "agent" | "media";
 type MediaKind = "3d" | "image" | "video" | "voice";
@@ -1440,6 +1441,70 @@ export default function OrvimaChatPage() {
                   })}
                 </div>
               )}
+
+              {/* Wispr-style Voice Pill (Talk / Dictate) */}
+              <WisprPill
+                backendUrl={normalizedBackend}
+                onDictation={(text) => {
+                  setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+                  setTimeout(() => composerRef.current?.focus(), 20);
+                }}
+                onConversationTurn={({ transcript, reply, audioUrl, sttMs, llmMs, ttsMs }) => {
+                  const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                  const threadId = activeThread.id;
+                  updateThread(threadId, (t) => ({
+                    ...t,
+                    title: t.messages.length === 0 && transcript ? transcript.slice(0, 42) : t.title,
+                    updatedAt: Date.now(),
+                    messages: [
+                      ...t.messages,
+                      ...(transcript
+                        ? [
+                            {
+                              id: `m-${Date.now()}-u`,
+                              role: "user" as const,
+                              content: transcript,
+                              ts,
+                            },
+                          ]
+                        : []),
+                      {
+                        id: `m-${Date.now()}-a`,
+                        role: "assistant" as const,
+                        content: reply || "I heard you, but didn't get a reply.",
+                        provider: "orvima-voice",
+                        model: `stt ${Math.round(sttMs || 0)}ms · llm ${Math.round(llmMs || 0)}ms · tts ${Math.round(ttsMs || 0)}ms`,
+                        ts,
+                      },
+                    ],
+                  }));
+                  if (audioUrl) {
+                    setArtifact({
+                      id: `voice-${Date.now()}`,
+                      kind: "voice",
+                      title: transcript ? `Voice · ${transcript.slice(0, 32)}` : "Orvima Voice Reply",
+                      url: audioUrl,
+                    });
+                  }
+                }}
+                onError={(msg) => {
+                  const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                  updateThread(activeThread.id, (t) => ({
+                    ...t,
+                    updatedAt: Date.now(),
+                    messages: [
+                      ...t.messages,
+                      {
+                        id: `m-${Date.now()}-err`,
+                        role: "assistant",
+                        content: `Voice pill error: ${msg}`,
+                        error: true,
+                        ts,
+                      },
+                    ],
+                  }));
+                }}
+              />
 
               {/* Clean Translucent Capsule Input */}
               <div className="rounded-3xl border border-white/10 bg-[#0e111a]/45 p-3.5 shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl focus-within:border-[#3b82f6]/60">

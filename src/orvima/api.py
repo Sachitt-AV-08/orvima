@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -993,6 +993,93 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             caller_capabilities=body.caller_capabilities,
             prefer=body.prefer,
         )
+
+    def _resolve_media_worker_url() -> str:
+        return (os.environ.get("ORVIMA_MEDIA_WORKER_URL") or "http://127.0.0.1:8766").strip().rstrip("/")
+
+    @app.post("/api/voice/transcribe", dependencies=[Depends(_require_token)])
+    async def voice_transcribe_proxy(
+        file: UploadFile = File(...),
+        language: str = Form("en"),
+    ) -> dict:
+        import httpx  # noqa: PLC0415
+
+        worker = _resolve_media_worker_url()
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="empty audio upload")
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(
+                    f"{worker}/voice/transcribe",
+                    files={"file": (file.filename or "audio.webm", raw, file.content_type or "audio/webm")},
+                    data={"language": language},
+                )
+            if resp.status_code >= 400:
+                raise HTTPException(status_code=resp.status_code, detail=resp.text)
+            return resp.json()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
+
+    @app.post("/api/voice/converse", dependencies=[Depends(_require_token)])
+    async def voice_converse_proxy(
+        file: UploadFile = File(...),
+        language: str = Form("en"),
+        speaker_profile: str = Form("orvima_core"),
+    ) -> dict:
+        import httpx  # noqa: PLC0415
+
+        worker = _resolve_media_worker_url()
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="empty audio upload")
+        bhaasm_url = os.environ.get("ORVIMA_BHAASM_URL") or "http://192.168.31.32:8765/v1"
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                resp = await client.post(
+                    f"{worker}/voice/converse",
+                    files={"file": (file.filename or "audio.webm", raw, file.content_type or "audio/webm")},
+                    data={
+                        "language": language,
+                        "bhaasm_url": bhaasm_url,
+                        "speaker_profile": speaker_profile,
+                    },
+                )
+            if resp.status_code >= 400:
+                raise HTTPException(status_code=resp.status_code, detail=resp.text)
+            data = resp.json()
+            audio_url = data.get("audio_url")
+            if isinstance(audio_url, str) and audio_url.startswith("/artifacts/"):
+                fname = audio_url.split("/artifacts/", 1)[1]
+                data["audio_url"] = f"/api/voice/artifacts/{fname}"
+            return data
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
+
+    @app.get("/api/voice/artifacts/{filename}")
+    async def voice_artifact_proxy(filename: str) -> Response:
+        import httpx  # noqa: PLC0415
+
+        if "/" in filename or "\\" in filename or ".." in filename:
+            raise HTTPException(status_code=400, detail="invalid filename")
+        worker = _resolve_media_worker_url()
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.get(f"{worker}/artifacts/{filename}")
+            if resp.status_code >= 400:
+                raise HTTPException(status_code=resp.status_code, detail="artifact not found")
+            return Response(
+                content=resp.content,
+                media_type=resp.headers.get("content-type", "audio/mpeg"),
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"voice artifact fetch failed: {exc}") from exc
 
     @app.get("/manifest.webmanifest")
     def web_manifest() -> Response:

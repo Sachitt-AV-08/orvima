@@ -1,0 +1,363 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Mic, Square, Volume2, Sparkles } from "lucide-react";
+
+type PillState = "idle" | "listening" | "processing" | "speaking";
+type VoicePillMode = "converse" | "dictate";
+
+interface WisprPillProps {
+  backendUrl: string;
+  onDictation: (text: string) => void;
+  onConversationTurn: (turn: {
+    transcript: string;
+    reply: string;
+    audioUrl?: string | null;
+    sttMs?: number;
+    llmMs?: number;
+    ttsMs?: number;
+  }) => void;
+  onError: (msg: string) => void;
+}
+
+const BAR_COUNT = 14;
+
+export function WisprPill({
+  backendUrl,
+  onDictation,
+  onConversationTurn,
+  onError,
+}: WisprPillProps) {
+  const [state, setState] = useState<PillState>("idle");
+  const [pillMode, setPillMode] = useState<VoicePillMode>("converse");
+  const [elapsed, setElapsed] = useState(0);
+  const [bars, setBars] = useState<number[]>(() => Array(BAR_COUNT).fill(0.18));
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const replyAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const cleanupAudioGraph = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (timerRef.current !== null) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setBars(Array(BAR_COUNT).fill(0.18));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupAudioGraph();
+      if (replyAudioRef.current) {
+        replyAudioRef.current.pause();
+        replyAudioRef.current = null;
+      }
+    };
+  }, [cleanupAudioGraph]);
+
+  const resolveEndpointBase = useCallback(async (): Promise<string> => {
+    const clean = backendUrl.replace(/\/+$/, "");
+    if (clean.includes("127.0.0.1") || clean.includes("localhost")) {
+      return clean;
+    }
+    try {
+      const probe = await fetch("http://127.0.0.1:8301/api/health", {
+        signal: AbortSignal.timeout(800),
+      });
+      if (probe.ok) return "http://127.0.0.1:8301";
+    } catch {
+      // fall back to configured backendUrl
+    }
+    return clean;
+  }, [backendUrl]);
+
+  const stopSpeaking = useCallback(() => {
+    if (replyAudioRef.current) {
+      replyAudioRef.current.pause();
+      replyAudioRef.current = null;
+    }
+    setState("idle");
+  }, []);
+
+  const uploadRecording = useCallback(
+    async (blob: Blob) => {
+      setState("processing");
+      try {
+        const base = await resolveEndpointBase();
+        const form = new FormData();
+        form.append("file", blob, "wispr_mic.webm");
+        form.append("language", "en");
+
+        if (pillMode === "dictate") {
+          const res = await fetch(`${base}/api/voice/transcribe`, {
+            method: "POST",
+            body: form,
+          });
+          if (!res.ok) {
+            const errTxt = await res.text();
+            throw new Error(errTxt || `HTTP ${res.status}`);
+          }
+          const data = await res.json();
+          const txt = (data?.text || "").trim();
+          if (txt) onDictation(txt);
+          setState("idle");
+          return;
+        }
+
+        form.append("speaker_profile", "orvima_core");
+        const res = await fetch(`${base}/api/voice/converse`, {
+          method: "POST",
+          body: form,
+        });
+        if (!res.ok) {
+          const errTxt = await res.text();
+          throw new Error(errTxt || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        const transcript = (data?.transcript || "").trim();
+        const reply = (data?.reply || "").trim();
+        const rawAudioUrl = data?.audio_url as string | null | undefined;
+        const fullAudioUrl = rawAudioUrl
+          ? rawAudioUrl.startsWith("http")
+            ? rawAudioUrl
+            : `${base}${rawAudioUrl}`
+          : null;
+
+        if (transcript || reply) {
+          onConversationTurn({
+            transcript,
+            reply,
+            audioUrl: fullAudioUrl,
+            sttMs: data?.stt_ms,
+            llmMs: data?.llm_ms,
+            ttsMs: data?.tts_ms,
+          });
+        }
+
+        if (fullAudioUrl) {
+          setState("speaking");
+          const audio = new Audio(fullAudioUrl);
+          replyAudioRef.current = audio;
+          audio.onended = () => {
+            replyAudioRef.current = null;
+            setState("idle");
+          };
+          audio.onerror = () => {
+            replyAudioRef.current = null;
+            setState("idle");
+          };
+          await audio.play().catch(() => {
+            setState("idle");
+          });
+        } else {
+          setState("idle");
+        }
+      } catch (err) {
+        onError(err instanceof Error ? err.message : String(err));
+        setState("idle");
+      }
+    },
+    [onConversationTurn, onDictation, onError, pillMode, resolveEndpointBase]
+  );
+
+  const startListening = useCallback(async () => {
+    if (state !== "idle") return;
+    try {
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Microphone access is not available in this browser context.");
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      source.connect(analyser);
+
+      const freqData = new Uint8Array(analyser.frequencyBinCount);
+      const tickWave = () => {
+        analyser.getByteFrequencyData(freqData);
+        const nextBars: number[] = [];
+        for (let i = 0; i < BAR_COUNT; i++) {
+          const idx = Math.min(freqData.length - 1, Math.floor((i / BAR_COUNT) * (freqData.length * 0.7)));
+          const norm = Math.max(0.15, Math.min(1, freqData[idx] / 190));
+          nextBars.push(norm);
+        }
+        setBars(nextBars);
+        rafRef.current = requestAnimationFrame(tickWave);
+      };
+      rafRef.current = requestAnimationFrame(tickWave);
+
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : "audio/webm";
+      const recorder = new MediaRecorder(stream, { mimeType });
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: mimeType });
+        cleanupAudioGraph();
+        if (blob.size > 0) {
+          void uploadRecording(blob);
+        } else {
+          setState("idle");
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(120);
+      setElapsed(0);
+      setState("listening");
+      timerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
+    } catch (err) {
+      cleanupAudioGraph();
+      onError(err instanceof Error ? err.message : String(err));
+      setState("idle");
+    }
+  }, [cleanupAudioGraph, onError, state, uploadRecording]);
+
+  const stopListening = useCallback(() => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+  }, []);
+
+  // Alt+V global shortcut like Wispr Flow
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        if (state === "idle") void startListening();
+        else if (state === "listening") stopListening();
+        else if (state === "speaking") stopSpeaking();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [startListening, state, stopListening, stopSpeaking]);
+
+  const fmtTime = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
+
+  return (
+    <div className="mb-2 flex justify-center">
+      <div
+        className={`inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 backdrop-blur-2xl transition-all duration-200 ${
+          state === "listening"
+            ? "border-[#3b82f6]/75 bg-[#0b1326]/90 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
+            : state === "speaking"
+              ? "border-[#4ec9a0]/65 bg-[#0b1c1c]/85 shadow-[0_0_24px_rgba(78,201,160,0.28)]"
+              : state === "processing"
+                ? "border-[#818cf8]/60 bg-[#0e1120]/85 shadow-[0_8px_28px_rgba(0,0,0,0.45)]"
+                : "border-white/12 bg-[#0b0f1a]/75 shadow-[0_8px_28px_rgba(0,0,0,0.45)] hover:border-white/25"
+        }`}
+      >
+        {state === "idle" && (
+          <>
+            <button
+              type="button"
+              onClick={() => void startListening()}
+              title="Click or press Alt+V to talk"
+              className="inline-flex items-center gap-2 rounded-full bg-[#3b82f6]/18 px-2.5 py-1 text-xs font-medium text-[#e6edf8] transition hover:bg-[#3b82f6]/30"
+            >
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#60a5fa] opacity-60" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#3b82f6]" />
+              </span>
+              <Mic className="h-3.5 w-3.5 text-[#60a5fa]" />
+              <span>{pillMode === "converse" ? "Talk to Orvima" : "Dictate"}</span>
+            </button>
+
+            <div className="h-3.5 w-px bg-white/10" />
+
+            <button
+              type="button"
+              onClick={() => setPillMode((m) => (m === "converse" ? "dictate" : "converse"))}
+              className="rounded-full px-2 py-0.5 font-mono text-[10px] text-[#9aa4b8] hover:bg-white/10 hover:text-[#f4f6fa]"
+              title="Switch between full Talk mode and Dictate-to-box mode"
+            >
+              {pillMode === "converse" ? "Talk" : "Dictate"}
+            </button>
+            <span className="hidden pr-1 font-mono text-[10px] text-[#5c667a] sm:inline">
+              Alt+V
+            </span>
+          </>
+        )}
+
+        {state === "listening" && (
+          <>
+            <span className="inline-flex items-center gap-1.5 pl-1 font-mono text-[11px] text-[#93c5fd]">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#ef4444]" />
+              <span>{fmtTime}</span>
+            </span>
+
+            <div className="flex h-5 items-center gap-[3px] px-1" aria-label="Live microphone waveform">
+              {bars.map((val, idx) => (
+                <span
+                  key={idx}
+                  className="w-[3px] rounded-full bg-gradient-to-t from-[#3b82f6] to-[#7dd3fc] transition-[height] duration-75"
+                  style={{ height: `${Math.round(4 + val * 16)}px` }}
+                />
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={stopListening}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#3b82f6] px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+              <span>Done</span>
+            </button>
+          </>
+        )}
+
+        {state === "processing" && (
+          <div className="inline-flex items-center gap-2 px-2 py-0.5 text-xs text-[#c7d2fe]">
+            <Sparkles className="h-3.5 w-3.5 animate-spin text-[#818cf8]" />
+            <span className="font-mono text-[11px]">
+              {pillMode === "converse" ? "Listening -> Thinking -> Speaking..." : "Transcribing..."}
+            </span>
+          </div>
+        )}
+
+        {state === "speaking" && (
+          <>
+            <div className="inline-flex items-center gap-2 pl-1 text-xs text-[#a7f3d0]">
+              <Volume2 className="h-3.5 w-3.5 animate-pulse text-[#4ec9a0]" />
+              <span className="font-mono text-[11px]">Orvima speaking</span>
+            </div>
+            <button
+              type="button"
+              onClick={stopSpeaking}
+              className="inline-flex items-center gap-1 rounded-full border border-[#4ec9a0]/40 bg-[#4ec9a0]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#a7f3d0] hover:bg-[#4ec9a0]/25"
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+              <span>Stop</span>
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
