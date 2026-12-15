@@ -55,7 +55,7 @@ interface ChatThread {
   updatedAt: number;
 }
 
-const PI_TUNNEL_BACKEND = "https://fd275e09da077f.app.lhr.life";
+const PI_TUNNEL_BACKEND = "https://2834754695669c51-152-59-32-136.serveousercontent.com";
 
 const DEFAULT_BACKEND =
   typeof process !== "undefined" && process.env.NEXT_PUBLIC_ORVIMA_API_URL
@@ -407,11 +407,16 @@ export default function OrvimaChatPage() {
         window.location.hostname !== "127.0.0.1" &&
         window.location.hostname !== "localhost";
       const isStaleLocal = savedBackend && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(savedBackend);
-      const isStaleTunnel = savedBackend && savedBackend.includes(".lhr.life") && savedBackend !== PI_TUNNEL_BACKEND;
-      if (savedBackend && !(isRemoteHost && (isStaleLocal || isStaleTunnel))) {
+      const isStaleTunnel =
+        savedBackend &&
+        (savedBackend.includes(".lhr.life") || savedBackend.includes(".serveousercontent.com")) &&
+        savedBackend !== PI_TUNNEL_BACKEND;
+      if (savedBackend && !isStaleTunnel && !(isRemoteHost && isStaleLocal)) {
         setBackendUrl(savedBackend);
       } else if (isRemoteHost) {
         setBackendUrl(PI_TUNNEL_BACKEND);
+      } else {
+        setBackendUrl("http://127.0.0.1:8301");
       }
       if (savedKey) setProviderKey(savedKey);
       if (savedOrv) setOrvimaApiKey(savedOrv);
