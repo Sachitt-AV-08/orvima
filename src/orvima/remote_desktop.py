@@ -66,6 +66,8 @@ _DESKTOP_BRAIN_PROMPT = (
     '{"tool": "<name>", "args": {...}} or {"done": true, "summary": "..."}. '
     "Use desktop_open(target=...) to launch apps (notepad, calc, chrome, msedge, explorer, settings) "
     "or open websites (https://www.youtube.com, https://google.com). "
+    "Once desktop_open returns ok=true (or a single-step action succeeds and no further action is needed), "
+    "immediately return {\"done\": true, \"summary\": \"...\"} without repeating the same tool call. "
     "Other tools (desktop_click, desktop_type, desktop_hotkey, desktop_scroll) operate on the current screen."
 )
 
