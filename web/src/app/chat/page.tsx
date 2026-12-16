@@ -648,23 +648,12 @@ export default function OrvimaChatPage() {
       if (providerKey.trim()) headers["X-Provider-Key"] = providerKey.trim();
 
       if (targetMode === "media") {
-        // Route image/video/3D/voice to the user's local device GPU/worker first, falling back to normalizedBackend.
-        let res: Response;
-        try {
-          res = await fetch("http://127.0.0.1:8301/api/media/generate", {
-            method: "POST",
-            headers,
-            signal: controller.signal,
-            body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto" }),
-          });
-        } catch {
-          res = await fetch(`${normalizedBackend}/api/media/generate`, {
-            method: "POST",
-            headers,
-            signal: controller.signal,
-            body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto" }),
-          });
-        }
+        const res = await fetch(`${normalizedBackend}/api/media/generate`, {
+          method: "POST",
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto" }),
+        });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.ok === false) {
           throw new Error(data.detail || data.error || `HTTP ${res.status}`);
@@ -709,22 +698,12 @@ export default function OrvimaChatPage() {
           model: selectedModel,
           max_steps: 8,
         });
-        let res: Response;
-        try {
-          res = await fetch("http://127.0.0.1:8301/api/remote/brain", {
-            method: "POST",
-            headers,
-            signal: controller.signal,
-            body: bodyJson,
-          });
-        } catch {
-          res = await fetch(`${normalizedBackend}/api/remote/brain`, {
-            method: "POST",
-            headers,
-            signal: controller.signal,
-            body: bodyJson,
-          });
-        }
+        const res = await fetch(`${normalizedBackend}/api/remote/brain`, {
+          method: "POST",
+          headers,
+          signal: controller.signal,
+          body: bodyJson,
+        });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.detail || data.error || `HTTP ${res.status}`);

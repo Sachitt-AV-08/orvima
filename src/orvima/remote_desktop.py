@@ -561,10 +561,18 @@ def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
         pass
     w = int(frame.get("width") or 1920)
     h = int(frame.get("height") or 1080)
+    sw = int(frame.get("stream_width") or w)
+    sh = int(frame.get("stream_height") or h)
     return {
         "ok": True,
         "device": peer_id,
         "window": f"{w}x{h}",
+        "width": w,
+        "height": h,
+        "stream_width": sw,
+        "stream_height": sh,
+        "scale_x": (w / sw) if sw > 0 else 1.0,
+        "scale_y": (h / sh) if sh > 0 else 1.0,
         "items": [f"screen {w}x{h}"],
         "screen_text": ocr_text or f"Desktop frame {w}x{h} ready.",
         "screenshot_b64": frame.get("b64", ""),
@@ -767,6 +775,13 @@ def run_remote_brain_goal(
             args["target"] = args.get("app") or args.get("url") or args.get("name") or args.get("application") or ""
         sig = inspect.signature(fn)
         clean_args = {k: v for k, v in args.items() if k in sig.parameters}
+        if tool_name in ("desktop_click", "desktop_scroll") and snap.get("ok"):
+            sx = float(snap.get("scale_x") or 1.0)
+            sy = float(snap.get("scale_y") or 1.0)
+            if sx != 1.0 and clean_args.get("x") is not None:
+                clean_args["x"] = int(round(float(clean_args["x"]) * sx))
+            if sy != 1.0 and clean_args.get("y") is not None:
+                clean_args["y"] = int(round(float(clean_args["y"]) * sy))
         clean_args.setdefault("peer_id", pid)
         try:
             res = fn(**clean_args)
