@@ -534,6 +534,46 @@ export default function OrvimaChatPage() {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeThread.messages.length, streaming]);
 
+  const wisprHistory = useMemo(
+    () =>
+      activeThread.messages
+        .filter(
+          (m): m is typeof m & { role: "user" | "assistant" } =>
+            (m.role === "user" || m.role === "assistant") && Boolean(m.content?.trim())
+        )
+        .slice(-12)
+        .map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+    [activeThread.messages]
+  );
+
+  const handleDictation = useCallback((text: string) => {
+    setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+    setTimeout(() => composerRef.current?.focus(), 20);
+  }, []);
+
+  const handleVoiceError = useCallback(
+    (msg: string) => {
+      const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      updateThread(activeThread.id, (t) => ({
+        ...t,
+        updatedAt: Date.now(),
+        messages: [
+          ...t.messages,
+          {
+            id: `m-${Date.now()}-err`,
+            role: "error" as const,
+            content: `Voice pill error: ${msg}`,
+            ts,
+          },
+        ],
+      }));
+    },
+    [activeThread.id]
+  );
+
   function updateThread(id: string, fn: (t: ChatThread) => ChatThread) {
     setThreads((prev) => prev.map((t) => (t.id === id ? fn(t) : t)));
   }
@@ -1343,13 +1383,32 @@ export default function OrvimaChatPage() {
                       {(m.artifactUrl || m.artifactHtmlUrl) && (
                         <div className="mt-2.5 flex flex-wrap items-center gap-2">
                           {m.artifactUrl && (
-                            <a
-                              href={`${m.artifactUrl}${m.artifactUrl.includes("?") ? "&" : "?"}download=1`}
-                              download
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const dlUrl = `${m.artifactUrl}${m.artifactUrl!.includes("?") ? "&" : "?"}download=1`;
+                                  const hdrs: Record<string, string> = {};
+                                  if (orvimaApiKey.trim()) hdrs["X-API-Key"] = orvimaApiKey.trim();
+                                  const res = await fetch(dlUrl, { headers: hdrs });
+                                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                                  const blob = await res.blob();
+                                  const objUrl = URL.createObjectURL(blob);
+                                  const a = document.createElement("a");
+                                  a.href = objUrl;
+                                  a.download = m.artifactUrl!.split("/").pop()?.split("?")[0] || "orvima_document.pdf";
+                                  document.body.appendChild(a);
+                                  a.click();
+                                  a.remove();
+                                  URL.revokeObjectURL(objUrl);
+                                } catch {
+                                  window.open(m.artifactUrl, "_blank", "noopener,noreferrer");
+                                }
+                              }}
                               className="inline-flex items-center gap-1.5 rounded-full bg-[#3b82f6] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90"
                             >
                               Download PDF
-                            </a>
+                            </button>
                           )}
                           {m.artifactHtmlUrl && (
                             <a
@@ -1463,20 +1522,8 @@ export default function OrvimaChatPage() {
                 provider={provider}
                 providerKey={providerKey}
                 orvimaApiKey={orvimaApiKey}
-                history={activeThread.messages
-                  .filter(
-                    (m): m is typeof m & { role: "user" | "assistant" } =>
-                      (m.role === "user" || m.role === "assistant") && Boolean(m.content?.trim())
-                  )
-                  .slice(-12)
-                  .map((m) => ({
-                    role: m.role,
-                    content: m.content,
-                  }))}
-                onDictation={(text) => {
-                  setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
-                  setTimeout(() => composerRef.current?.focus(), 20);
-                }}
+                history={wisprHistory}
+                onDictation={handleDictation}
                 onConversationTurn={({
                   transcript,
                   reply,
@@ -1544,22 +1591,7 @@ export default function OrvimaChatPage() {
                     });
                   }
                 }}
-                onError={(msg) => {
-                  const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-                  updateThread(activeThread.id, (t) => ({
-                    ...t,
-                    updatedAt: Date.now(),
-                    messages: [
-                      ...t.messages,
-                      {
-                        id: `m-${Date.now()}-err`,
-                        role: "error" as const,
-                        content: `Voice pill error: ${msg}`,
-                        ts,
-                      },
-                    ],
-                  }));
-                }}
+                onError={handleVoiceError}
               />
 
               {/* Clean Translucent Capsule Input */}

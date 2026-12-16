@@ -233,13 +233,32 @@ export default function PreviewWindow({
                   <span className="truncate font-medium text-[#e8ecf4]">{artifact.title}</span>
                   <div className="flex items-center gap-1.5">
                     {artifact.downloadUrl && (
-                      <a
-                        href={`${artifact.downloadUrl}${artifact.downloadUrl.includes("?") ? "&" : "?"}download=1`}
-                        download
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const dlUrl = `${artifact.downloadUrl}${artifact.downloadUrl!.includes("?") ? "&" : "?"}download=1`;
+                            const headers: Record<string, string> = {};
+                            if (orvimaApiKey.trim()) headers["X-API-Key"] = orvimaApiKey.trim();
+                            const res = await fetch(dlUrl, { headers });
+                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                            const blob = await res.blob();
+                            const objUrl = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = objUrl;
+                            a.download = artifact.downloadUrl!.split("/").pop()?.split("?")[0] || "orvima_artifact.pdf";
+                            document.body.appendChild(a);
+                            a.click();
+                            a.remove();
+                            URL.revokeObjectURL(objUrl);
+                          } catch {
+                            window.open(artifact.downloadUrl, "_blank", "noopener,noreferrer");
+                          }
+                        }}
                         className="inline-flex items-center gap-1 rounded-full bg-[#3b82f6] px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
                       >
                         Download PDF
-                      </a>
+                      </button>
                     )}
                     {artifact.openUrl && (
                       <a
