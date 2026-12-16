@@ -165,18 +165,35 @@ def _win32_scroll(delta: int, x: int | None = None, y: int | None = None) -> Non
 
 
 def _win32_type_text(text: str) -> None:
-    # Use SendInput KEYEVENTF_UNICODE for reliable arbitrary characters
+    # Use SendInput KEYEVENTF_UNICODE with full MOUSEINPUT/KEYBDINPUT union (40 bytes on 64-bit Windows)
+    class _MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", ctypes.c_long),
+            ("dy", ctypes.c_long),
+            ("mouseData", ctypes.c_ulong),
+            ("dwFlags", ctypes.c_ulong),
+            ("time", ctypes.c_ulong),
+            ("dwExtraInfo", ctypes.c_void_p),
+        ]
+
     class _KEYBDINPUT(ctypes.Structure):
         _fields_ = [
             ("wVk", ctypes.c_ushort),
             ("wScan", ctypes.c_ushort),
             ("dwFlags", ctypes.c_ulong),
             ("time", ctypes.c_ulong),
-            ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ("dwExtraInfo", ctypes.c_void_p),
+        ]
+
+    class _HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [
+            ("uMsg", ctypes.c_ulong),
+            ("wParamL", ctypes.c_ushort),
+            ("wParamH", ctypes.c_ushort),
         ]
 
     class _INPUT_UNION(ctypes.Union):
-        _fields_ = [("ki", _KEYBDINPUT)]
+        _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
 
     class _INPUT(ctypes.Structure):
         _fields_ = [("type", ctypes.c_ulong), ("union", _INPUT_UNION)]
@@ -668,9 +685,18 @@ def run_remote_brain_goal(
     for step in range(1, max_steps + 1):
         img_b64 = snap.get("screenshot_b64") or None
         try:
-            decision = active_planner.decide(goal, history, image_b64=img_b64)
-        except TypeError:
-            decision = active_planner.decide(goal, history)
+            try:
+                decision = active_planner.decide(goal, history, image_b64=img_b64)
+            except TypeError:
+                decision = active_planner.decide(goal, history)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "peer_id": pid,
+                "error": f"planner failed: {exc}",
+                "steps": step - 1,
+                "history": steps_log,
+            }
 
         if decision.get("done"):
             return {
@@ -706,13 +732,21 @@ def run_remote_brain_goal(
                 "steps": step - 1,
                 "history": steps_log,
             }
-        args.setdefault("peer_id", pid)
-        res = fn(**args)
-        entry = {"step": step, "tool": tool_name, "args": args, "result": res}
+        import inspect  # noqa: PLC0415
+
+        sig = inspect.signature(fn)
+        clean_args = {k: v for k, v in args.items() if k in sig.parameters}
+        clean_args.setdefault("peer_id", pid)
+        try:
+            res = fn(**clean_args)
+        except Exception as exc:
+            res = {"ok": False, "error": f"{tool_name} failed: {exc}"}
+        entry = {"step": step, "tool": tool_name, "args": clean_args, "result": res}
         steps_log.append(entry)
-        history.append({"kind": "tool", "tool": tool_name, "args": args, "result": res})
+        history.append({"kind": "tool", "tool": tool_name, "args": clean_args, "result": res})
         snap = desktop_snapshot(pid)
-        history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
+        if snap.get("ok"):
+            history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
 
     return {
         "ok": False,

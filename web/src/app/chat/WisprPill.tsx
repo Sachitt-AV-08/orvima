@@ -10,6 +10,9 @@ interface WisprPillProps {
   backendUrl: string;
   mode?: "chat" | "agent" | "media";
   activePeer?: string;
+  provider?: string;
+  providerKey?: string;
+  orvimaApiKey?: string;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
   onDictation: (text: string) => void;
   onConversationTurn: (turn: {
@@ -30,10 +33,29 @@ interface WisprPillProps {
 
 const BAR_COUNT = 14;
 
+function pickSupportedMime(): { mimeType?: string; ext: string } {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return { mimeType: undefined, ext: "webm" };
+  }
+  if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
+    return { mimeType: "audio/webm;codecs=opus", ext: "webm" };
+  }
+  if (MediaRecorder.isTypeSupported("audio/webm")) {
+    return { mimeType: "audio/webm", ext: "webm" };
+  }
+  if (MediaRecorder.isTypeSupported("audio/mp4")) {
+    return { mimeType: "audio/mp4", ext: "m4a" };
+  }
+  return { mimeType: undefined, ext: "webm" };
+}
+
 export function WisprPill({
   backendUrl,
   mode = "chat",
   activePeer = "local:desktop",
+  provider = "auto",
+  providerKey = "",
+  orvimaApiKey = "",
   history = [],
   onDictation,
   onConversationTurn,
@@ -51,6 +73,18 @@ export function WisprPill({
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const replyAudioRef = useRef<HTMLAudioElement | null>(null);
+  const startingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  const disposeReplyAudio = useCallback(() => {
+    const audio = replyAudioRef.current;
+    if (!audio) return;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    audio.src = "";
+    replyAudioRef.current = null;
+  }, []);
 
   const cleanupAudioGraph = useCallback(() => {
     if (rafRef.current !== null) {
@@ -69,55 +103,56 @@ export function WisprPill({
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
-    setBars(Array(BAR_COUNT).fill(0.18));
+    if (mountedRef.current) {
+      setBars(Array(BAR_COUNT).fill(0.18));
+    }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      cleanupAudioGraph();
-      if (replyAudioRef.current) {
-        replyAudioRef.current.pause();
-        replyAudioRef.current = null;
+      mountedRef.current = false;
+      const rec = mediaRecorderRef.current;
+      if (rec) {
+        rec.onstop = null;
+        rec.onerror = null;
+        if (rec.state !== "inactive") {
+          try {
+            rec.stop();
+          } catch {
+            // ignore
+          }
+        }
+        mediaRecorderRef.current = null;
       }
+      cleanupAudioGraph();
+      disposeReplyAudio();
     };
-  }, [cleanupAudioGraph]);
-
-  const resolveEndpointBase = useCallback(async (): Promise<string> => {
-    const clean = backendUrl.replace(/\/+$/, "");
-    if (clean.includes("127.0.0.1") || clean.includes("localhost")) {
-      return clean;
-    }
-    try {
-      const probe = await fetch("http://127.0.0.1:8301/api/health", {
-        signal: AbortSignal.timeout(800),
-      });
-      if (probe.ok) return "http://127.0.0.1:8301";
-    } catch {
-      // fall back to configured backendUrl
-    }
-    return clean;
-  }, [backendUrl]);
+  }, [cleanupAudioGraph, disposeReplyAudio]);
 
   const stopSpeaking = useCallback(() => {
-    if (replyAudioRef.current) {
-      replyAudioRef.current.pause();
-      replyAudioRef.current = null;
-    }
-    setState("idle");
-  }, []);
+    disposeReplyAudio();
+    if (mountedRef.current) setState("idle");
+  }, [disposeReplyAudio]);
 
   const uploadRecording = useCallback(
-    async (blob: Blob) => {
+    async (blob: Blob, ext: string) => {
+      if (!mountedRef.current) return;
       setState("processing");
       try {
-        const base = await resolveEndpointBase();
+        const base = backendUrl.replace(/\/+$/, "");
+        const headers: Record<string, string> = {};
+        if (orvimaApiKey.trim()) headers["X-API-Key"] = orvimaApiKey.trim();
+        if (providerKey.trim()) headers["X-Provider-Key"] = providerKey.trim();
+
         const form = new FormData();
-        form.append("file", blob, "wispr_mic.webm");
+        form.append("file", blob, `wispr_mic.${ext}`);
         form.append("language", "en");
 
         if (pillMode === "dictate") {
           const res = await fetch(`${base}/api/voice/transcribe`, {
             method: "POST",
+            headers,
             body: form,
           });
           if (!res.ok) {
@@ -126,7 +161,12 @@ export function WisprPill({
           }
           const data = await res.json();
           const txt = (data?.text || "").trim();
-          if (txt) onDictation(txt);
+          if (!mountedRef.current) return;
+          if (txt) {
+            onDictation(txt);
+          } else {
+            onError("No speech detected in microphone recording.");
+          }
           setState("idle");
           return;
         }
@@ -135,8 +175,12 @@ export function WisprPill({
         form.append("history", JSON.stringify(history.slice(-12)));
         form.append("mode", mode);
         form.append("peer_id", activePeer);
+        form.append("provider", provider);
+        if (providerKey.trim()) form.append("api_key", providerKey.trim());
+
         const res = await fetch(`${base}/api/voice/converse`, {
           method: "POST",
+          headers,
           body: form,
         });
         if (!res.ok) {
@@ -144,6 +188,8 @@ export function WisprPill({
           throw new Error(errTxt || `HTTP ${res.status}`);
         }
         const data = await res.json();
+        if (!mountedRef.current) return;
+
         const transcript = (data?.transcript || "").trim();
         const reply = (data?.reply || "").trim();
         const resolveUrl = (u: string | null | undefined) =>
@@ -152,58 +198,86 @@ export function WisprPill({
         const fullArtifactUrl = resolveUrl(data?.artifact_url as string | null | undefined);
         const fullArtifactHtmlUrl = resolveUrl(data?.artifact_html_url as string | null | undefined);
 
-        if (transcript || reply) {
-          onConversationTurn({
-            transcript,
-            reply,
-            audioUrl: fullAudioUrl,
-            artifactUrl: fullArtifactUrl,
-            artifactHtmlUrl: fullArtifactHtmlUrl,
-            artifactHtml: (data?.artifact_html as string | null | undefined) || null,
-            artifactTitle: (data?.artifact_title as string | null | undefined) || null,
-            deviceAction: Boolean(data?.device_action),
-            sttMs: data?.stt_ms,
-            llmMs: data?.llm_ms,
-            ttsMs: data?.tts_ms,
-          });
+        if (!transcript && !reply) {
+          onError("No speech detected in microphone recording.");
+          setState("idle");
+          return;
         }
 
+        onConversationTurn({
+          transcript,
+          reply,
+          audioUrl: fullAudioUrl,
+          artifactUrl: fullArtifactUrl,
+          artifactHtmlUrl: fullArtifactHtmlUrl,
+          artifactHtml: (data?.artifact_html as string | null | undefined) || null,
+          artifactTitle: (data?.artifact_title as string | null | undefined) || null,
+          deviceAction: Boolean(data?.device_action),
+          sttMs: data?.stt_ms,
+          llmMs: data?.llm_ms,
+          ttsMs: data?.tts_ms,
+        });
+
         if (fullAudioUrl) {
+          disposeReplyAudio();
           setState("speaking");
           const audio = new Audio(fullAudioUrl);
           replyAudioRef.current = audio;
           audio.onended = () => {
-            replyAudioRef.current = null;
-            setState("idle");
+            disposeReplyAudio();
+            if (mountedRef.current) setState("idle");
           };
           audio.onerror = () => {
-            replyAudioRef.current = null;
-            setState("idle");
+            disposeReplyAudio();
+            if (mountedRef.current) setState("idle");
           };
           await audio.play().catch(() => {
-            setState("idle");
+            disposeReplyAudio();
+            if (mountedRef.current) setState("idle");
           });
         } else {
           setState("idle");
         }
       } catch (err) {
-        onError(err instanceof Error ? err.message : String(err));
-        setState("idle");
+        if (mountedRef.current) {
+          onError(err instanceof Error ? err.message : String(err));
+          setState("idle");
+        }
       }
     },
-    [activePeer, history, mode, onConversationTurn, onDictation, onError, pillMode, resolveEndpointBase]
+    [
+      activePeer,
+      backendUrl,
+      disposeReplyAudio,
+      history,
+      mode,
+      onConversationTurn,
+      onDictation,
+      onError,
+      orvimaApiKey,
+      pillMode,
+      provider,
+      providerKey,
+    ]
   );
 
   const startListening = useCallback(async () => {
-    if (state !== "idle") return;
+    if (state !== "idle" || startingRef.current) return;
+    startingRef.current = true;
     try {
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         throw new Error("Microphone access is not available in this browser context.");
       }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       audioCtxRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
@@ -225,19 +299,28 @@ export function WisprPill({
       };
       rafRef.current = requestAnimationFrame(tickWave);
 
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : "audio/webm";
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const { mimeType, ext } = pickSupportedMime();
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
       };
-      recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: mimeType });
+      recorder.onerror = () => {
+        mediaRecorderRef.current = null;
         cleanupAudioGraph();
+        if (mountedRef.current) {
+          onError("Microphone recording failed.");
+          setState("idle");
+        }
+      };
+      recorder.onstop = () => {
+        const blobType = recorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: blobType });
+        mediaRecorderRef.current = null;
+        cleanupAudioGraph();
+        if (!mountedRef.current) return;
         if (blob.size > 0) {
-          void uploadRecording(blob);
+          void uploadRecording(blob, ext);
         } else {
           setState("idle");
         }
@@ -250,26 +333,34 @@ export function WisprPill({
       timerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
     } catch (err) {
       cleanupAudioGraph();
-      onError(err instanceof Error ? err.message : String(err));
-      setState("idle");
+      if (mountedRef.current) {
+        onError(err instanceof Error ? err.message : String(err));
+        setState("idle");
+      }
+    } finally {
+      startingRef.current = false;
     }
   }, [cleanupAudioGraph, onError, state, uploadRecording]);
 
   const stopListening = useCallback(() => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== "inactive") {
+      rec.stop();
     }
   }, []);
 
-  // Alt+V global shortcut like Wispr Flow
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey && e.key.toLowerCase() === "v") {
-        e.preventDefault();
-        if (state === "idle") void startListening();
-        else if (state === "listening") stopListening();
-        else if (state === "speaking") stopSpeaking();
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== "v") return;
+      if (state === "processing") return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
       }
+      e.preventDefault();
+      if (state === "idle") void startListening();
+      else if (state === "listening") stopListening();
+      else if (state === "speaking") stopSpeaking();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

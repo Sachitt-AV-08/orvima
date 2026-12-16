@@ -240,15 +240,18 @@ def _restore_a11y(serial: str, state: tuple[str | None, str | None]) -> None:
     prev_enabled, prev_services = state
     if prev_enabled is None and prev_services is None:
         return
-    if prev_services in (None, "", "null"):
-        _adb("shell", "settings", "delete", "secure", "enabled_accessibility_services", device=serial, check=False)
-    else:
-        _adb(
-            "shell", "settings", "put", "secure", "enabled_accessibility_services",
-            prev_services, device=serial, check=False,
-        )
-    if prev_enabled in ("0", "1"):
-        _adb("shell", "settings", "put", "secure", "accessibility_enabled", prev_enabled, device=serial, check=False)
+    try:
+        if prev_services in (None, "", "null"):
+            _adb("shell", "settings", "delete", "secure", "enabled_accessibility_services", device=serial, check=False)
+        else:
+            _adb(
+                "shell", "settings", "put", "secure", "enabled_accessibility_services",
+                prev_services, device=serial, check=False,
+            )
+        if prev_enabled in ("0", "1"):
+            _adb("shell", "settings", "put", "secure", "accessibility_enabled", prev_enabled, device=serial, check=False)
+    except Exception:
+        pass
 
 
 def parse_ui_xml(xml_text: str, *, tappable: bool = False) -> list[dict[str, Any]]:
@@ -717,13 +720,19 @@ ANDROID_TOOL_NAMES = frozenset(fn.__name__ for fn in ANDROID_TOOLS)
 
 
 def call_android_tool(name: str, args: dict[str, Any], *, device: str = "") -> dict:
+    import inspect  # noqa: PLC0415
+
     fn = next((f for f in ANDROID_TOOLS if f.__name__ == name), None)
     if fn is None:
         return {"ok": False, "error": f"unknown android tool {name!r}"}
-    clean_args = dict(args or {})
-    if device and "device" not in clean_args and name not in ("android_devices", "android_connect"):
+    sig = inspect.signature(fn)
+    clean_args = {k: v for k, v in (args or {}).items() if k in sig.parameters}
+    if device and "device" in sig.parameters and "device" not in clean_args:
         clean_args["device"] = device
-    return fn(**clean_args)
+    try:
+        return fn(**clean_args)
+    except Exception as exc:
+        return {"ok": False, "error": f"{name} failed: {exc}"}
 
 
 def run_android_goal(
@@ -770,9 +779,18 @@ def run_android_goal(
                 img_b64 = sc.get("screenshot_b64")
 
         try:
-            decision = active_planner.decide(goal, history, image_b64=img_b64)
-        except TypeError:
-            decision = active_planner.decide(goal, history)
+            try:
+                decision = active_planner.decide(goal, history, image_b64=img_b64)
+            except TypeError:
+                decision = active_planner.decide(goal, history)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "device": serial,
+                "error": f"planner failed: {exc}",
+                "steps": step - 1,
+                "history": steps_log,
+            }
 
         if decision.get("done"):
             return {
@@ -808,6 +826,13 @@ def run_android_goal(
                 }
 
         res = call_android_tool(tool_name, args, device=serial)
+        entry = {"step": step, "tool": tool_name, "args": args, "result": res}
+        steps_log.append(entry)
+        history.append({"kind": "tool", "tool": tool_name, "args": args, "result": res})
+        if tool_name != "android_snapshot" and serial:
+            refreshed = android_snapshot(device=serial)
+            if refreshed.get("ok"):
+                history.append({"kind": "tool", "tool": "android_snapshot", "args": {"device": serial}, "result": refreshed})
         entry = {"step": step, "tool": tool_name, "args": args, "result": res}
         steps_log.append(entry)
         history.append({"kind": "tool", "tool": tool_name, "args": args, "result": res})

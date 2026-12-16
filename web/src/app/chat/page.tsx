@@ -854,7 +854,15 @@ export default function OrvimaChatPage() {
         ),
       }));
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        updateThread(threadId, (t) => ({
+          ...t,
+          messages: t.messages.map((m) =>
+            m.id === asstId ? { ...m, content: m.content.trim() || "(Stopped)" } : m
+          ),
+        }));
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       updateThread(threadId, (t) => ({
         ...t,
@@ -1473,8 +1481,14 @@ export default function OrvimaChatPage() {
                 backendUrl={normalizedBackend}
                 mode={mode}
                 activePeer={activePeer}
+                provider={provider}
+                providerKey={providerKey}
+                orvimaApiKey={orvimaApiKey}
                 history={activeThread.messages
-                  .filter((m): m is typeof m & { role: "user" | "assistant" } => m.role === "user" || m.role === "assistant")
+                  .filter(
+                    (m): m is typeof m & { role: "user" | "assistant" } =>
+                      (m.role === "user" || m.role === "assistant") && Boolean(m.content?.trim())
+                  )
                   .slice(-12)
                   .map((m) => ({
                     role: m.role,
@@ -1520,7 +1534,6 @@ export default function OrvimaChatPage() {
                         id: `m-${Date.now()}-a`,
                         role: "assistant" as const,
                         content: fullReply,
-                        provider: "orvima-voice",
                         model: `stt ${Math.round(sttMs || 0)}ms · llm ${Math.round(llmMs || 0)}ms · tts ${Math.round(ttsMs || 0)}ms`,
                         artifactUrl: artifactUrl || undefined,
                         artifactHtmlUrl: artifactHtmlUrl || undefined,
@@ -1528,20 +1541,21 @@ export default function OrvimaChatPage() {
                       },
                     ],
                   }));
+                  if (deviceAction) {
+                    void syncBackend();
+                  }
                   if (artifactHtml || artifactHtmlUrl || artifactUrl) {
                     setArtifact({
                       id: `doc-${Date.now()}`,
                       kind: "html",
                       title: artifactTitle || "Orvima Flow Diagram & PDF",
                       html: artifactHtml || undefined,
-                      url: artifactUrl || artifactHtmlUrl || undefined,
+                      url: artifactHtmlUrl || artifactUrl || undefined,
                       downloadUrl: artifactUrl || undefined,
                       openUrl: artifactHtmlUrl || artifactUrl || undefined,
                     });
                     setDrawerTab("artifact");
                     setDrawerOpen(true);
-                  } else if (deviceAction) {
-                    void syncBackend();
                   } else if (audioUrl) {
                     setArtifact({
                       id: `voice-${Date.now()}`,
@@ -1560,9 +1574,8 @@ export default function OrvimaChatPage() {
                       ...t.messages,
                       {
                         id: `m-${Date.now()}-err`,
-                        role: "assistant",
+                        role: "error" as const,
                         content: `Voice pill error: ${msg}`,
-                        error: true,
                         ts,
                       },
                     ],
@@ -1653,6 +1666,8 @@ export default function OrvimaChatPage() {
                           {om}
                         </option>
                       ))}
+                      {ollamaModels.length === 0 && <option value="ollama">Local Ollama</option>}
+                      <option value="bhaasm">Bhaasm</option>
                       <option value="pi">Bhaasm · Raspberry Pi</option>
                       <option value="gemini">Gemini 3 Flash</option>
                       <option value="claude">Claude Sonnet</option>

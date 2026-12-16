@@ -1048,9 +1048,8 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         ctype = file.content_type or "audio/webm"
         bhaasm_url = os.environ.get("ORVIMA_VOICE_LLM_URL") or ""
 
-        # Check if we should route to device control (explicit Device mode OR clear device command)
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            if mode == "agent":
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
                 stt_resp = await client.post(
                     f"{worker}/voice/transcribe",
                     files={"file": (fname, raw, ctype)},
@@ -1063,77 +1062,74 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 stt_ms = float(stt_data.get("latency_ms") or 0.0)
                 if not transcript:
                     return {"ok": True, "transcript": "", "reply": "", "audio_url": None, "stt_ms": stt_ms, "llm_ms": 0.0, "tts_ms": 0.0}
-                is_device_cmd = True
-            else:
-                # Peek STT first so we can auto-route spoken device commands even in Chat mode
-                stt_resp = await client.post(
-                    f"{worker}/voice/transcribe",
-                    files={"file": (fname, raw, ctype)},
-                    data={"language": language},
-                )
-                if stt_resp.status_code >= 400:
-                    raise HTTPException(status_code=stt_resp.status_code, detail=stt_resp.text)
-                stt_data = stt_resp.json()
-                transcript = (stt_data.get("text") or "").strip()
-                stt_ms = float(stt_data.get("latency_ms") or 0.0)
-                if not transcript:
-                    return {"ok": True, "transcript": "", "reply": "", "audio_url": None, "stt_ms": stt_ms, "llm_ms": 0.0, "tts_ms": 0.0}
-                is_device_cmd = bool(
-                    re.search(
-                        r"\b(open\s+(?:youtube|chrome|edge|notepad|calculator|terminal|settings|spotify|discord)|"
-                        r"take\s+a?\s*screenshot|capture\s+screen|click\s+on|tap\s+on|scroll\s+(?:up|down)|"
-                        r"minimize|maximize|close\s+(?:window|tab|app)|volume\s+(?:up|down)|mute)\b",
-                        transcript,
-                        re.I,
-                    )
-                )
 
-            if is_device_cmd:
-                from .remote_desktop import run_remote_brain_goal  # noqa: PLC0415
-
-                t_dev = time.perf_counter()
-                provider_key = api_key or request.headers.get("X-Provider-Key", "").strip()
-                eff_provider = provider if provider != "auto" else ("ollama" if not provider_key else "auto")
-                eff_model = "qwen2.5:3b" if eff_provider == "ollama" else ""
-                eff_base = "http://127.0.0.1:11434/v1" if eff_provider == "ollama" else ""
-                dev_res = await asyncio.to_thread(
-                    run_remote_brain_goal,
-                    peer_id or "local:desktop",
-                    transcript,
-                    api_key=provider_key,
-                    provider=eff_provider,
-                    model=eff_model,
-                    base_url=eff_base,
-                    max_steps=6,
-                    gate=get_gate(),
-                )
-                llm_ms = (time.perf_counter() - t_dev) * 1000.0
-                if dev_res.get("blocked_by_sentinel"):
-                    reply_text = f"Held by Sentinel Gate: {dev_res.get('reason', 'approval required')}."
-                elif dev_res.get("ok"):
-                    reply_text = str(dev_res.get("summary") or "Done on your device.").strip()
+                if mode == "agent":
+                    is_device_cmd = True
                 else:
-                    reply_text = f"Couldn't complete that on your device: {dev_res.get('error', 'unknown error')}."
+                    is_device_cmd = bool(
+                        re.search(
+                            r"\b(open\s+(?:youtube|chrome|edge|notepad|calculator|terminal|settings|spotify|discord)|"
+                            r"take\s+a?\s*screenshot|capture\s+screen|click\s+on|tap\s+on|scroll\s+(?:up|down)|"
+                            r"minimize|maximize|close\s+(?:window|tab|app)|volume\s+(?:up|down)|mute)\b",
+                            transcript,
+                            re.I,
+                        )
+                    )
 
-                tts_resp = await client.post(
-                    f"{worker}/voice/speak",
-                    data={"text": reply_text[:280], "speaker_profile": speaker_profile},
-                )
-                tts_data = tts_resp.json() if tts_resp.status_code < 400 else {}
-                audio_url = tts_data.get("audio_url")
-                if isinstance(audio_url, str) and audio_url.startswith("/artifacts/"):
-                    audio_url = f"/api/voice/artifacts/{audio_url.split('/artifacts/', 1)[1]}"
-                return {
-                    "ok": True,
-                    "transcript": transcript,
-                    "reply": reply_text,
-                    "audio_url": audio_url,
-                    "device_action": True,
-                    "device_result": dev_res,
-                    "stt_ms": round(stt_ms, 1),
-                    "llm_ms": round(llm_ms, 1),
-                    "tts_ms": round(float(tts_data.get("tts_ms") or 0.0), 1),
-                }
+                if is_device_cmd:
+                    from .remote_desktop import run_remote_brain_goal  # noqa: PLC0415
+
+                    t_dev = time.perf_counter()
+                    provider_key = api_key or request.headers.get("X-Provider-Key", "").strip()
+                    eff_provider = provider if provider != "auto" else ("ollama" if not provider_key else "auto")
+                    try:
+                        dev_res = await asyncio.to_thread(
+                            run_remote_brain_goal,
+                            peer_id or "local:desktop",
+                            transcript,
+                            api_key=provider_key,
+                            provider=eff_provider,
+                            max_steps=6,
+                            gate=get_gate(),
+                        )
+                    except Exception as exc:
+                        dev_res = {"ok": False, "error": str(exc)}
+                    llm_ms = (time.perf_counter() - t_dev) * 1000.0
+                    if dev_res.get("blocked_by_sentinel"):
+                        reply_text = f"Held by Sentinel Gate: {dev_res.get('reason', 'approval required')}."
+                    elif dev_res.get("ok"):
+                        reply_text = str(dev_res.get("summary") or "Done on your device.").strip()
+                    else:
+                        reply_text = f"Couldn't complete that on your device: {dev_res.get('error', 'unknown error')}."
+
+                    tts_data: dict[str, Any] = {}
+                    try:
+                        tts_resp = await client.post(
+                            f"{worker}/voice/speak",
+                            data={"text": reply_text[:280], "speaker_profile": speaker_profile},
+                        )
+                        if tts_resp.status_code < 400:
+                            tts_data = tts_resp.json()
+                    except Exception:
+                        tts_data = {}
+                    audio_url = tts_data.get("audio_url")
+                    if isinstance(audio_url, str) and audio_url.startswith("/artifacts/"):
+                        audio_url = f"/api/voice/artifacts/{audio_url.split('/artifacts/', 1)[1]}"
+                    return {
+                        "ok": True,
+                        "transcript": transcript,
+                        "reply": reply_text,
+                        "audio_url": audio_url,
+                        "device_action": True,
+                        "device_result": dev_res,
+                        "stt_ms": round(stt_ms, 1),
+                        "llm_ms": round(llm_ms, 1),
+                        "tts_ms": round(float(tts_data.get("tts_ms") or 0.0), 1),
+                    }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
 
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
@@ -1323,10 +1319,17 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             if proto == "gemini":
                 import urllib.error  # noqa: PLC0415
 
-                parts = [{"text": m["content"]} for m in msgs if m["role"] != "system"]
+                contents = [
+                    {
+                        "role": "model" if m["role"] == "assistant" else "user",
+                        "parts": [{"text": m["content"]}],
+                    }
+                    for m in msgs
+                    if m["role"] != "system"
+                ]
                 sys_txt = "\n".join(m["content"] for m in msgs if m["role"] == "system")
                 payload_dict: dict[str, Any] = {
-                    "contents": [{"role": "user", "parts": parts}],
+                    "contents": contents,
                     "generationConfig": {"temperature": body.temperature, "maxOutputTokens": body.max_tokens},
                 }
                 if sys_txt:
@@ -1364,6 +1367,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                     data=json.dumps({
                         "model": model_name,
                         "max_tokens": body.max_tokens,
+                        "temperature": body.temperature,
                         "system": sys_txt,
                         "messages": non_sys,
                     }).encode("utf-8"),
@@ -1391,7 +1395,10 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 req = urllib.request.Request(f"{base.rstrip('/')}/chat/completions", data=payload, headers=headers)
                 with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
                     data = json.loads(r.read().decode())
-                msg_obj = data["choices"][0]["message"]
+                choices = data.get("choices") or []
+                if not choices:
+                    raise RuntimeError(f"empty choices from {base}")
+                msg_obj = choices[0]["message"]
                 raw_reply = msg_obj.get("content") or msg_obj.get("reasoning") or msg_obj.get("reasoning_content") or ""
                 reply = re.sub(r"<think>[\s\S]*?</think>", "", str(raw_reply)).strip() or str(raw_reply).strip()
         except Exception as exc:

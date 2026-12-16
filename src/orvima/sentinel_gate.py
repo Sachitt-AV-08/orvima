@@ -137,6 +137,7 @@ _FIRST_PARTY_POLICY_MAP: dict[str, str] = {
     "android_volume": "browse_select",
     "android_key": "browse_press",
     "desktop_peers": "browse_list_tabs",
+    "desktop_open": "browse_navigate",
     "desktop_snapshot": "browse_snapshot",
     "desktop_screenshot": "browse_screenshot",
     "desktop_scroll": "browse_scroll",
@@ -165,9 +166,10 @@ def _map_tool_for_policy(tool: str, args: Mapping[str, Any] | None) -> tuple[str
     elif tool in ("android_type", "android_clipboard", "desktop_type") and not normalized.get("selector"):
         label = normalized.get("target_label") or normalized.get("target") or "input"
         normalized["selector"] = str(label)
-    elif tool in ("android_open_app", "android_open_settings", "android_open_url"):
+    elif tool in ("android_open_app", "android_open_settings", "android_open_url", "desktop_open"):
         app = str(
             normalized.get("url")
+            or normalized.get("target")
             or normalized.get("panel")
             or normalized.get("package_or_name")
             or normalized.get("app")

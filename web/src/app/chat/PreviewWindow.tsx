@@ -76,23 +76,10 @@ export default function PreviewWindow({
   useEffect(() => {
     if (!open || tab !== "screen") return;
     let cancelled = false;
-    let createdUrl: string | null = null;
     const controller = new AbortController();
 
     const path = `/api/remote/frame/${encodeURIComponent(activePeer)}?t=${frameTick}`;
-    const fetchFrame = async () => {
-      try {
-        const localRes = await fetch(`http://127.0.0.1:8301${path}`, { signal: controller.signal });
-        if (localRes.ok && (localRes.headers.get("content-type") || "").startsWith("image/")) {
-          return localRes;
-        }
-      } catch {
-        // fall through to configured backend
-      }
-      return fetch(`${base}${path}`, { signal: controller.signal });
-    };
-
-    fetchFrame()
+    fetch(`${base}${path}`, { signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const ct = res.headers.get("content-type") || "";
@@ -101,11 +88,11 @@ export default function PreviewWindow({
       })
       .then((blob) => {
         if (cancelled) return;
-        createdUrl = URL.createObjectURL(blob);
+        const nextUrl = URL.createObjectURL(blob);
         setFrameError(false);
         setFrameBlobUrl((prev) => {
           if (prev) URL.revokeObjectURL(prev);
-          return createdUrl;
+          return nextUrl;
         });
       })
       .catch((err) => {
@@ -120,7 +107,6 @@ export default function PreviewWindow({
     return () => {
       cancelled = true;
       controller.abort();
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
   }, [open, tab, base, activePeer, frameTick]);
 
@@ -259,13 +245,32 @@ export default function PreviewWindow({
                 </div>
 
                 {artifact.kind === "html" && (artifact.html || artifact.url) && (
-                  <iframe
-                    title={artifact.title}
-                    sandbox="allow-scripts"
-                    srcDoc={artifact.html || undefined}
-                    src={artifact.html ? undefined : artifact.url}
-                    className="min-h-[380px] w-full flex-1 rounded-xl border border-[#22283a] bg-white"
-                  />
+                  artifact.url && !artifact.html && artifact.url.toLowerCase().includes(".pdf") ? (
+                    <object
+                      data={artifact.url}
+                      type="application/pdf"
+                      className="min-h-[420px] w-full flex-1 rounded-xl border border-[#22283a] bg-white"
+                    >
+                      <div className="flex flex-col items-center justify-center gap-2 p-6 text-center text-xs text-[#9aa4b8]">
+                        <span>PDF preview unavailable in this browser pane.</span>
+                        <a
+                          href={`${artifact.url}${artifact.url.includes("?") ? "&" : "?"}download=1`}
+                          download
+                          className="rounded-full bg-[#3b82f6] px-3 py-1.5 font-semibold text-white"
+                        >
+                          Download PDF
+                        </a>
+                      </div>
+                    </object>
+                  ) : (
+                    <iframe
+                      title={artifact.title}
+                      sandbox="allow-scripts"
+                      srcDoc={artifact.html || undefined}
+                      src={artifact.html ? undefined : artifact.url}
+                      className="min-h-[380px] w-full flex-1 rounded-xl border border-[#22283a] bg-white"
+                    />
+                  )
                 )}
 
                 {artifact.kind === "image" && artifact.url && (
@@ -288,7 +293,7 @@ export default function PreviewWindow({
                 )}
 
                 {artifact.kind === "voice" && artifact.url && (
-                  <audio src={artifact.url} controls className="w-full" />
+                  <audio key={artifact.id} src={artifact.url} controls className="w-full" />
                 )}
 
                 {artifact.content && (

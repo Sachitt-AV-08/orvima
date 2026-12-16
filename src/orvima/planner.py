@@ -136,6 +136,10 @@ def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = 
         return "openai", base or "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"
     if p in ("openai", "openai_compatible"):
         return "openai", base or "https://api.openai.com/v1", "gpt-4o-mini"
+    if p in ("ollama", "local", "gpu"):
+        return "openai", base or "http://127.0.0.1:11434/v1", "qwen2.5:3b"
+    if p in ("bhaasm", "pi", "pi_bhaasm"):
+        return "openai", base or "http://127.0.0.1:8765/v1", "bhaasm"
 
     if base:
         if "generativelanguage.googleapis.com" in base:
@@ -189,12 +193,12 @@ def resolve_chat_backend(
             return "openai", o_url, "", (m or o_model or "bhaasm:v2.1")
 
     if p in ("auto", "bhaasm"):
-        b_url, b_model = _bhaasm_available()
-        if b_url:
-            return "openai", b_url, "", (m or b_model or "bhaasm-v2")
         o_url, o_model = _ollama_available()
         if o_url and (m or "bhaasm" in o_model.lower()):
             return "openai", o_url, "", (m or o_model)
+        b_url, b_model = _bhaasm_available()
+        if b_url:
+            return "openai", b_url, "", (m or b_model or "bhaasm-v2")
         if o_url:
             return "openai", o_url, "", (m or o_model)
 
@@ -240,6 +244,36 @@ def make_planner(
             allowed_tools=allowed_tools,
             system_prompt=system_prompt,
         )
+
+    req_prov = (provider or "auto").strip().lower()
+    req_base = (base_url or "").strip().rstrip("/")
+    req_model = (model or "").strip()
+    if req_prov in ("ollama", "local", "gpu") or (req_base and "11434" in req_base):
+        ollama_base, ollama_model = _ollama_available()
+        eff_base = req_base or ollama_base or "http://127.0.0.1:11434/v1"
+        eff_model = req_model or ollama_model or "qwen2.5:3b"
+        return LLMPlanner(
+            base=eff_base,
+            key="ollama",
+            model=eff_model,
+            provider="openai",
+            structured_json=True,
+            allowed_tools=allowed_tools,
+            system_prompt=system_prompt,
+        )
+    if req_prov in ("bhaasm", "pi", "pi_bhaasm"):
+        b_base, b_model = _bhaasm_available()
+        eff_base = req_base or b_base
+        if eff_base:
+            return LLMPlanner(
+                base=eff_base,
+                key="bhaasm-local",
+                model=req_model or b_model or "bhaasm",
+                provider="openai",
+                structured_json=True,
+                allowed_tools=allowed_tools,
+                system_prompt=system_prompt,
+            )
 
     env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
     env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
@@ -322,8 +356,9 @@ def make_planner(
         return LLMPlanner(
             base=ollama_base,
             key="ollama",
-            model=ollama_model,
+            model=req_model or ollama_model,
             provider="openai",
+            structured_json=True,
             allowed_tools=allowed_tools,
             system_prompt=system_prompt,
         )
@@ -378,8 +413,9 @@ class LLMPlanner(Planner):
     def _call_openai(self, sys_text: str, user_text: str, image_b64: str | None) -> str:
         import httpx
 
+        is_local = self._key in ("bhaasm-local", "ollama") or "127.0.0.1:11434" in self._url or "localhost:11434" in self._url
         user_content: str | list[dict]
-        if image_b64 and self._key != "bhaasm-local":
+        if image_b64 and not is_local:
             user_content = [
                 {"type": "text", "text": user_text},
                 {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
@@ -394,6 +430,10 @@ class LLMPlanner(Planner):
                 {"role": "user", "content": user_content},
             ],
         }
+        if self._key == "ollama" or ":11434/" in self._url:
+            payload["think"] = False
+            payload["keep_alive"] = "30m"
+            payload["options"] = {"num_ctx": 2048}
         if self._structured_json:
             payload["response_format"] = {"type": "json_object"}
         resp = httpx.post(
@@ -403,7 +443,13 @@ class LLMPlanner(Planner):
             timeout=120,
         )
         resp.raise_for_status()
-        return str(resp.json()["choices"][0]["message"]["content"])
+        data = resp.json()
+        choices = data.get("choices") or []
+        if not choices or not isinstance(choices, list):
+            raise RuntimeError(f"planner returned no choices: {str(data)[:200]}")
+        msg = choices[0].get("message") or {}
+        raw = msg.get("content") or msg.get("reasoning") or msg.get("reasoning_content") or ""
+        return re.sub(r"<think>[\s\S]*?</think>", "", str(raw)).strip()
 
     def _call_gemini(self, sys_text: str, user_text: str, image_b64: str | None) -> str:
         import time
@@ -498,13 +544,23 @@ class LLMPlanner(Planner):
     @classmethod
     def _parse(cls, content: str, allowed_tools: frozenset[str] | set[str] | None = None) -> dict:
         valid = allowed_tools if allowed_tools is not None else tools.TOOL_NAMES
+        text = (content or "").strip()
         try:
-            parsed = json.loads(content)
+            parsed = json.loads(text)
         except json.JSONDecodeError:
-            match = re.search(r"\{.*\}", content, re.S)
-            if not match:
-                raise RuntimeError(f"planner returned no JSON: {content[:200]!r}") from None
-            parsed = json.loads(match.group(0))
+            parsed = None
+            idx = text.find("{")
+            while idx != -1:
+                try:
+                    cand, _ = json.JSONDecoder().raw_decode(text, idx)
+                    if isinstance(cand, dict):
+                        parsed = cand
+                        break
+                except json.JSONDecodeError:
+                    pass
+                idx = text.find("{", idx + 1)
+            if parsed is None:
+                raise RuntimeError(f"planner returned no JSON: {text[:200]!r}") from None
         if not isinstance(parsed, dict):
             raise RuntimeError("planner did not return a JSON object")
         if parsed.get("done"):
@@ -512,7 +568,10 @@ class LLMPlanner(Planner):
         tool = parsed.get("tool")
         if not tool or tool not in valid:
             raise RuntimeError(f"planner named unknown tool {tool!r}")
-        return {"tool": tool, "args": parsed.get("args") or {}}
+        raw_args = parsed.get("args") or {}
+        if not isinstance(raw_args, dict):
+            raise RuntimeError("planner args must be a JSON object")
+        return {"tool": tool, "args": raw_args}
 
     @staticmethod
     def _render(history: list[dict]) -> tuple[str, str]:
