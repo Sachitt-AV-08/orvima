@@ -54,6 +54,26 @@ _VK_MAP = {
     "win": 0x5B,
     "super": 0x5B,
     "cmd": 0x5B,
+    "insert": 0x2D,
+    "printscreen": 0x2C,
+    "-": 0xBD,
+    "minus": 0xBD,
+    "=": 0xBB,
+    "equals": 0xBB,
+    "plus": 0xBB,
+    "[": 0xDB,
+    "]": 0xDD,
+    "\\": 0xDC,
+    "backslash": 0xDC,
+    ";": 0xBA,
+    "'": 0xDE,
+    ",": 0xBC,
+    "comma": 0xBC,
+    ".": 0xBE,
+    "period": 0xBE,
+    "/": 0xBF,
+    "slash": 0xBF,
+    "`": 0xC0,
     **{f"f{i}": 0x6F + i for i in range(1, 13)},
     **{chr(c): c for c in range(ord("A"), ord("Z") + 1)},
     **{str(d): ord(str(d)) for d in range(10)},
@@ -220,7 +240,7 @@ def _win32_hotkey(keys: list[str]) -> None:
     for k in keys:
         norm = k.strip().lower()
         vk = _VK_MAP.get(norm)
-        if vk is None and len(norm) == 1:
+        if vk is None and len(norm) == 1 and norm.isalnum():
             vk = ord(norm.upper())
         if vk is None:
             raise ValueError(f"Unsupported key {k!r}")
@@ -572,12 +592,19 @@ def desktop_scroll(delta: int = -3, x: int | None = None, y: int | None = None, 
     return peer_input(peer_id, "scroll", {"delta": delta, "x": x, "y": y})
 
 
-def desktop_open(target: str, peer_id: str = "local:desktop") -> dict[str, Any]:
+def desktop_open(
+    target: str = "",
+    peer_id: str = "local:desktop",
+    *,
+    app: str = "",
+    url: str = "",
+    name: str = "",
+) -> dict[str, Any]:
     """Open an application (e.g. notepad, calc, chrome) or URL (e.g. https://youtube.com) on the desktop."""
     pid = (peer_id or "local:desktop").strip()
     if pid not in ("local", "local:desktop"):
         return {"ok": False, "error": f"desktop_open only supported on local:desktop (got {pid!r})"}
-    raw = (target or "").strip()
+    raw = (target or app or url or name or "").strip()
     if not raw:
         return {"ok": False, "error": "target is required"}
     low = raw.lower()
@@ -736,6 +763,8 @@ def run_remote_brain_goal(
             }
         import inspect  # noqa: PLC0415
 
+        if tool_name == "desktop_open" and not args.get("target"):
+            args["target"] = args.get("app") or args.get("url") or args.get("name") or args.get("application") or ""
         sig = inspect.signature(fn)
         clean_args = {k: v for k, v in args.items() if k in sig.parameters}
         clean_args.setdefault("peer_id", pid)

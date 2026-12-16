@@ -1740,6 +1740,7 @@ export default function OrvimaChatPage() {
         tab={drawerTab}
         onTabChange={setDrawerTab}
         backendUrl={normalizedBackend}
+        orvimaApiKey={orvimaApiKey}
         remotePeers={remotePeers}
         activePeer={activePeer}
         onPeerChange={setActivePeer}

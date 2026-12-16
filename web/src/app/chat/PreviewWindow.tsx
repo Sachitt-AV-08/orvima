@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Box,
   CheckCircle2,
@@ -40,6 +40,7 @@ interface InspectorDrawerProps {
   tab: "screen" | "artifact" | "gate";
   onTabChange: (tab: "screen" | "artifact" | "gate") => void;
   backendUrl: string;
+  orvimaApiKey?: string;
   remotePeers: { id: string; kind: string; hostname: string; screen: string }[];
   activePeer: string;
   onPeerChange: (peerId: string) => void;
@@ -56,6 +57,7 @@ export default function PreviewWindow({
   tab,
   onTabChange,
   backendUrl,
+  orvimaApiKey = "",
   remotePeers,
   activePeer,
   onPeerChange,
@@ -68,7 +70,18 @@ export default function PreviewWindow({
   const [expanded, setExpanded] = useState(false);
   const [frameTick, setFrameTick] = useState(0);
   const [frameBlobUrl, setFrameBlobUrl] = useState<string | null>(null);
+  const frameBlobUrlRef = useRef<string | null>(null);
   const [frameError, setFrameError] = useState(false);
+
+  useEffect(() => {
+    frameBlobUrlRef.current = frameBlobUrl;
+  }, [frameBlobUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (frameBlobUrlRef.current) URL.revokeObjectURL(frameBlobUrlRef.current);
+    };
+  }, []);
 
   const base = backendUrl.replace(/\/+$/, "");
 
@@ -79,7 +92,9 @@ export default function PreviewWindow({
     const controller = new AbortController();
 
     const path = `/api/remote/frame/${encodeURIComponent(activePeer)}?t=${frameTick}`;
-    fetch(`${base}${path}`, { signal: controller.signal })
+    const headers: Record<string, string> = {};
+    if (orvimaApiKey.trim()) headers["X-API-Key"] = orvimaApiKey.trim();
+    fetch(`${base}${path}`, { signal: controller.signal, headers })
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const ct = res.headers.get("content-type") || "";
@@ -108,7 +123,7 @@ export default function PreviewWindow({
       cancelled = true;
       controller.abort();
     };
-  }, [open, tab, base, activePeer, frameTick]);
+  }, [open, tab, base, activePeer, frameTick, orvimaApiKey]);
 
   if (!open) return null;
 

@@ -482,7 +482,9 @@ def android_type(text: str, target: str = "", submit: bool = False, device: str 
                 return tapped
         if kind == "daemon":
             return DAEMON_HUB.call(target_id, "type", {"text": text, "target": target, "submit": submit})
-        escaped = text.replace(" ", "%s").replace("&", "\\&").replace("'", "\\'").replace('"', '\\"')
+        import shlex  # noqa: PLC0415
+
+        escaped = shlex.quote(text.replace(" ", "%s"))
         _adb("shell", "input", "text", escaped, device=target_id)
         if submit:
             _adb("shell", "input", "keyevent", "KEYCODE_ENTER", device=target_id)
@@ -650,8 +652,11 @@ def android_volume(stream: str = "media", percent: int = 50, device: str = "") -
         kind, target_id = _resolve_backend(device)
         if kind == "daemon":
             return DAEMON_HUB.call(target_id, "set_volume", {"stream": stream, "percent": int(percent)})
-        idx = int(max(0, min(15, round((int(percent) / 100.0) * 15))))
-        _adb("shell", "cmd", "media_session", "volume", "--set", str(idx), device=target_id, check=False)
+        stream_map = {"media": 3, "music": 3, "ring": 2, "alarm": 4, "call": 0, "voice": 0, "notification": 5}
+        stream_id = stream_map.get((stream or "media").strip().lower(), 3)
+        max_idx = 15 if stream_id == 3 else 7
+        idx = int(max(0, min(max_idx, round((int(percent) / 100.0) * max_idx))))
+        _adb("shell", "cmd", "media_session", "volume", "--stream", str(stream_id), "--set", str(idx), device=target_id)
         return {"ok": True, "device": target_id, "stream": stream, "percent": int(percent)}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
@@ -676,8 +681,17 @@ def android_open_settings(panel: str = "main", device: str = "") -> dict:
         kind, target_id = _resolve_backend(device)
         if kind == "daemon":
             return DAEMON_HUB.call(target_id, "open_settings", {"panel": panel})
-        _adb("shell", "am", "start", "-a", "android.settings.SETTINGS", device=target_id)
-        return {"ok": True, "device": target_id, "panel": panel}
+        panel_map = {
+            "wifi": "android.settings.WIFI_SETTINGS",
+            "bluetooth": "android.settings.BLUETOOTH_SETTINGS",
+            "display": "android.settings.DISPLAY_SETTINGS",
+            "sound": "android.settings.SOUND_SETTINGS",
+            "battery": "android.intent.action.POWER_USAGE_SUMMARY",
+            "apps": "android.settings.APPLICATION_SETTINGS",
+        }
+        action = panel_map.get((panel or "main").strip().lower(), "android.settings.SETTINGS")
+        _adb("shell", "am", "start", "-a", action, device=target_id)
+        return {"ok": True, "device": target_id, "panel": panel, "action": action}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
@@ -833,9 +847,6 @@ def run_android_goal(
             refreshed = android_snapshot(device=serial)
             if refreshed.get("ok"):
                 history.append({"kind": "tool", "tool": "android_snapshot", "args": {"device": serial}, "result": refreshed})
-        entry = {"step": step, "tool": tool_name, "args": args, "result": res}
-        steps_log.append(entry)
-        history.append({"kind": "tool", "tool": tool_name, "args": args, "result": res})
 
     return {
         "ok": False,

@@ -81,9 +81,17 @@ export function WisprPill({
   const mountedRef = useRef(true);
   const callActiveRef = useRef(false);
   const hasSpeechRef = useRef(false);
+  const speechStreakRef = useRef(0);
   const lastSpeechAtRef = useRef(0);
   const turnStartedAtRef = useRef(0);
   const startListeningRef = useRef<() => Promise<void>>(async () => {});
+  const uploadRecordingRef = useRef<(blob: Blob, ext: string) => Promise<void>>(async () => {});
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const historyRef = useRef(history);
+
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
 
   const disposeReplyAudio = useCallback(() => {
     const audio = replyAudioRef.current;
@@ -120,6 +128,8 @@ export function WisprPill({
 
   const endCall = useCallback(() => {
     callActiveRef.current = false;
+    fetchAbortRef.current?.abort();
+    fetchAbortRef.current = null;
     const rec = mediaRecorderRef.current;
     if (rec) {
       rec.onstop = null;
@@ -143,6 +153,8 @@ export function WisprPill({
     return () => {
       mountedRef.current = false;
       callActiveRef.current = false;
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = null;
       const rec = mediaRecorderRef.current;
       if (rec) {
         rec.onstop = null;
@@ -182,6 +194,9 @@ export function WisprPill({
       setState("processing");
       try {
         const base = backendUrl.replace(/\/+$/, "");
+        fetchAbortRef.current?.abort();
+        const controller = new AbortController();
+        fetchAbortRef.current = controller;
         const headers: Record<string, string> = {};
         if (orvimaApiKey.trim()) headers["X-API-Key"] = orvimaApiKey.trim();
         if (providerKey.trim()) headers["X-Provider-Key"] = providerKey.trim();
@@ -194,6 +209,7 @@ export function WisprPill({
           const res = await fetch(`${base}/api/voice/transcribe`, {
             method: "POST",
             headers,
+            signal: controller.signal,
             body: form,
           });
           if (!res.ok) {
@@ -213,7 +229,7 @@ export function WisprPill({
         }
 
         form.append("speaker_profile", "orvima_core");
-        form.append("history", JSON.stringify(history.slice(-12)));
+        form.append("history", JSON.stringify(historyRef.current.slice(-12)));
         form.append("mode", mode);
         form.append("peer_id", activePeer);
         form.append("provider", provider);
@@ -222,6 +238,7 @@ export function WisprPill({
         const res = await fetch(`${base}/api/voice/converse`, {
           method: "POST",
           headers,
+          signal: controller.signal,
           body: form,
         });
         if (!res.ok) {
@@ -291,18 +308,20 @@ export function WisprPill({
           }
         }
       } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         if (mountedRef.current) {
           callActiveRef.current = false;
           onError(err instanceof Error ? err.message : String(err));
           setState("idle");
         }
+      } finally {
+        fetchAbortRef.current = null;
       }
     },
     [
       activePeer,
       backendUrl,
       disposeReplyAudio,
-      history,
       mode,
       onConversationTurn,
       onDictation,
@@ -313,6 +332,10 @@ export function WisprPill({
       providerKey,
     ]
   );
+
+  useEffect(() => {
+    uploadRecordingRef.current = uploadRecording;
+  }, [uploadRecording]);
 
   const stopListening = useCallback(() => {
     const rec = mediaRecorderRef.current;
@@ -332,7 +355,13 @@ export function WisprPill({
       if (pillMode === "call") {
         callActiveRef.current = true;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       if (!mountedRef.current || (pillMode === "call" && !callActiveRef.current)) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -343,6 +372,9 @@ export function WisprPill({
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
+      if (ctx.state === "suspended") {
+        await ctx.resume();
+      }
       audioCtxRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
@@ -352,6 +384,7 @@ export function WisprPill({
       const freqData = new Uint8Array(analyser.frequencyBinCount);
       const timeData = new Uint8Array(analyser.fftSize);
       hasSpeechRef.current = false;
+      speechStreakRef.current = 0;
       turnStartedAtRef.current = performance.now();
       lastSpeechAtRef.current = turnStartedAtRef.current;
 
@@ -381,7 +414,7 @@ export function WisprPill({
           return;
         }
         if (blob.size > 0) {
-          void uploadRecording(blob, ext);
+          void uploadRecordingRef.current(blob, ext);
         } else if (callActiveRef.current) {
           void startListeningRef.current();
         } else {
@@ -409,27 +442,34 @@ export function WisprPill({
           const rms = Math.sqrt(sumSq / timeData.length);
           const now = performance.now();
           if (rms >= SPEECH_RMS_THRESHOLD) {
-            if (!hasSpeechRef.current) {
+            speechStreakRef.current += 1;
+            if (!hasSpeechRef.current && speechStreakRef.current >= 3) {
               hasSpeechRef.current = true;
               setSpeechDetected(true);
             }
-            lastSpeechAtRef.current = now;
-          } else if (
-            hasSpeechRef.current &&
-            now - turnStartedAtRef.current >= MIN_TURN_MS &&
-            now - lastSpeechAtRef.current >= SILENCE_HANGOVER_MS
-          ) {
-            stopListening();
-            return;
+            if (hasSpeechRef.current) {
+              lastSpeechAtRef.current = now;
+            }
+          } else {
+            speechStreakRef.current = 0;
+            if (
+              hasSpeechRef.current &&
+              now - turnStartedAtRef.current >= MIN_TURN_MS &&
+              now - lastSpeechAtRef.current >= SILENCE_HANGOVER_MS
+            ) {
+              stopListening();
+              return;
+            }
           }
         }
 
         rafRef.current = requestAnimationFrame(tickWave);
       };
-      rafRef.current = requestAnimationFrame(tickWave);
-
       mediaRecorderRef.current = recorder;
+      turnStartedAtRef.current = performance.now();
+      lastSpeechAtRef.current = turnStartedAtRef.current;
       recorder.start(120);
+      rafRef.current = requestAnimationFrame(tickWave);
       setElapsed(0);
       setState("listening");
       timerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
@@ -443,7 +483,7 @@ export function WisprPill({
     } finally {
       startingRef.current = false;
     }
-  }, [cleanupAudioGraph, onError, pillMode, stopListening, uploadRecording]);
+  }, [cleanupAudioGraph, onError, pillMode, stopListening]);
 
   useEffect(() => {
     startListeningRef.current = startListening;
@@ -522,7 +562,10 @@ export function WisprPill({
 
             <button
               type="button"
-              onClick={() => setPillMode(nextMode())}
+              onClick={() => {
+                callActiveRef.current = false;
+                setPillMode(nextMode());
+              }}
               className="rounded-full px-2 py-0.5 font-mono text-[10px] text-[#9aa4b8] hover:bg-white/10 hover:text-[#f4f6fa]"
               title="Switch between Call (hands-free), Talk (manual), and Dictate"
             >
