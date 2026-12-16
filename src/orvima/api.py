@@ -1050,7 +1050,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         bhaasm_url = os.environ.get("ORVIMA_VOICE_LLM_URL") or ""
 
         async def _stream_ndjson():
-            # If Device mode, delegate to standard /api/voice/converse logic and emit NDJSON events
+            # Route Device mode (or spoken device commands) through voice_converse_proxy and emit NDJSON events
             if mode == "agent":
                 res_dict = await voice_converse_proxy(
                     request=request,
@@ -1086,6 +1086,59 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 return
 
             async with httpx.AsyncClient(timeout=120.0) as client:
+                # If Chat mode has a spoken device command or PDF request, delegate cleanly
+                stt_probe = await client.post(
+                    f"{worker}/voice/transcribe",
+                    files={"file": (fname, raw, ctype)},
+                    data={"language": language},
+                )
+                if stt_probe.status_code < 400:
+                    probe_txt = (stt_probe.json().get("text") or "").strip()
+                    import re  # noqa: PLC0415
+                    from .instant_grammar import match_instant_command  # noqa: PLC0415
+
+                    if match_instant_command(probe_txt, peer_id=peer_id) is not None or re.search(
+                        r"\b(pdf|flow\s*diagram|flowchart|study\s*guide|study\s*material)\b",
+                        probe_txt,
+                        re.I,
+                    ):
+                        res_dict = await voice_converse_proxy(
+                            request=request,
+                            file=UploadFile(filename=fname, file=io.BytesIO(raw)),
+                            language=language,
+                            speaker_profile=speaker_profile,
+                            history=history,
+                            mode=mode,
+                            peer_id=peer_id,
+                            provider=provider,
+                            api_key=api_key,
+                        )
+                        yield json.dumps(
+                            {
+                                "type": "text",
+                                "transcript": res_dict.get("transcript", ""),
+                                "reply": res_dict.get("reply", ""),
+                                "artifact_url": res_dict.get("artifact_url"),
+                                "artifact_html_url": res_dict.get("artifact_html_url"),
+                                "artifact_html": res_dict.get("artifact_html"),
+                                "artifact_title": res_dict.get("artifact_title"),
+                                "device_action": res_dict.get("device_action", False),
+                                "stt_ms": res_dict.get("stt_ms", 0.0),
+                                "llm_ms": res_dict.get("llm_ms", 0.0),
+                            }
+                        ) + "\n"
+                        if res_dict.get("audio_url"):
+                            yield json.dumps(
+                                {
+                                    "type": "audio",
+                                    "index": 0,
+                                    "audio_url": res_dict["audio_url"],
+                                    "tts_ms": res_dict.get("tts_ms", 0.0),
+                                }
+                            ) + "\n"
+                        yield json.dumps({"type": "done", "tts_ms": res_dict.get("tts_ms", 0.0)}) + "\n"
+                        return
+
                 async with client.stream(
                     "POST",
                     f"{worker}/voice/converse/stream",
@@ -1250,7 +1303,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         bhaasm_url = os.environ.get("ORVIMA_VOICE_LLM_URL") or ""
 
         async def _stream_ndjson():
-            # If Device mode, delegate to standard /api/voice/converse logic and emit NDJSON events
+            # Route Device mode (or spoken device commands) through voice_converse_proxy and emit NDJSON events
             if mode == "agent":
                 res_dict = await voice_converse_proxy(
                     request=request,
@@ -1286,6 +1339,59 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 return
 
             async with httpx.AsyncClient(timeout=120.0) as client:
+                # If Chat mode has a spoken device command or PDF request, delegate cleanly
+                stt_probe = await client.post(
+                    f"{worker}/voice/transcribe",
+                    files={"file": (fname, raw, ctype)},
+                    data={"language": language},
+                )
+                if stt_probe.status_code < 400:
+                    probe_txt = (stt_probe.json().get("text") or "").strip()
+                    import re  # noqa: PLC0415
+                    from .instant_grammar import match_instant_command  # noqa: PLC0415
+
+                    if match_instant_command(probe_txt, peer_id=peer_id) is not None or re.search(
+                        r"\b(pdf|flow\s*diagram|flowchart|study\s*guide|study\s*material)\b",
+                        probe_txt,
+                        re.I,
+                    ):
+                        res_dict = await voice_converse_proxy(
+                            request=request,
+                            file=UploadFile(filename=fname, file=io.BytesIO(raw)),
+                            language=language,
+                            speaker_profile=speaker_profile,
+                            history=history,
+                            mode=mode,
+                            peer_id=peer_id,
+                            provider=provider,
+                            api_key=api_key,
+                        )
+                        yield json.dumps(
+                            {
+                                "type": "text",
+                                "transcript": res_dict.get("transcript", ""),
+                                "reply": res_dict.get("reply", ""),
+                                "artifact_url": res_dict.get("artifact_url"),
+                                "artifact_html_url": res_dict.get("artifact_html_url"),
+                                "artifact_html": res_dict.get("artifact_html"),
+                                "artifact_title": res_dict.get("artifact_title"),
+                                "device_action": res_dict.get("device_action", False),
+                                "stt_ms": res_dict.get("stt_ms", 0.0),
+                                "llm_ms": res_dict.get("llm_ms", 0.0),
+                            }
+                        ) + "\n"
+                        if res_dict.get("audio_url"):
+                            yield json.dumps(
+                                {
+                                    "type": "audio",
+                                    "index": 0,
+                                    "audio_url": res_dict["audio_url"],
+                                    "tts_ms": res_dict.get("tts_ms", 0.0),
+                                }
+                            ) + "\n"
+                        yield json.dumps({"type": "done", "tts_ms": res_dict.get("tts_ms", 0.0)}) + "\n"
+                        return
+
                 async with client.stream(
                     "POST",
                     f"{worker}/voice/converse/stream",
@@ -1367,7 +1473,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         bhaasm_url = os.environ.get("ORVIMA_VOICE_LLM_URL") or ""
 
         async def _stream_ndjson():
-            # If Device mode, delegate to standard /api/voice/converse logic and emit NDJSON events
+            # Route Device mode (or spoken device commands) through voice_converse_proxy and emit NDJSON events
             if mode == "agent":
                 res_dict = await voice_converse_proxy(
                     request=request,
@@ -1403,6 +1509,59 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 return
 
             async with httpx.AsyncClient(timeout=120.0) as client:
+                # If Chat mode has a spoken device command or PDF request, delegate cleanly
+                stt_probe = await client.post(
+                    f"{worker}/voice/transcribe",
+                    files={"file": (fname, raw, ctype)},
+                    data={"language": language},
+                )
+                if stt_probe.status_code < 400:
+                    probe_txt = (stt_probe.json().get("text") or "").strip()
+                    import re  # noqa: PLC0415
+                    from .instant_grammar import match_instant_command  # noqa: PLC0415
+
+                    if match_instant_command(probe_txt, peer_id=peer_id) is not None or re.search(
+                        r"\b(pdf|flow\s*diagram|flowchart|study\s*guide|study\s*material)\b",
+                        probe_txt,
+                        re.I,
+                    ):
+                        res_dict = await voice_converse_proxy(
+                            request=request,
+                            file=UploadFile(filename=fname, file=io.BytesIO(raw)),
+                            language=language,
+                            speaker_profile=speaker_profile,
+                            history=history,
+                            mode=mode,
+                            peer_id=peer_id,
+                            provider=provider,
+                            api_key=api_key,
+                        )
+                        yield json.dumps(
+                            {
+                                "type": "text",
+                                "transcript": res_dict.get("transcript", ""),
+                                "reply": res_dict.get("reply", ""),
+                                "artifact_url": res_dict.get("artifact_url"),
+                                "artifact_html_url": res_dict.get("artifact_html_url"),
+                                "artifact_html": res_dict.get("artifact_html"),
+                                "artifact_title": res_dict.get("artifact_title"),
+                                "device_action": res_dict.get("device_action", False),
+                                "stt_ms": res_dict.get("stt_ms", 0.0),
+                                "llm_ms": res_dict.get("llm_ms", 0.0),
+                            }
+                        ) + "\n"
+                        if res_dict.get("audio_url"):
+                            yield json.dumps(
+                                {
+                                    "type": "audio",
+                                    "index": 0,
+                                    "audio_url": res_dict["audio_url"],
+                                    "tts_ms": res_dict.get("tts_ms", 0.0),
+                                }
+                            ) + "\n"
+                        yield json.dumps({"type": "done", "tts_ms": res_dict.get("tts_ms", 0.0)}) + "\n"
+                        return
+
                 async with client.stream(
                     "POST",
                     f"{worker}/voice/converse/stream",
