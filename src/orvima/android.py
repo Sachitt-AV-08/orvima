@@ -763,6 +763,36 @@ def run_android_goal(
     planner: Any = None,
 ) -> dict:
     """Drive an Android phone towards `goal` using any Gemini, Claude, OpenAI, or Bhaasm key."""
+    if planner is None:
+        from .instant_grammar import match_instant_android_command  # noqa: PLC0415
+
+        matched = match_instant_android_command(goal, device=device)
+        if matched is not None:
+            tool_name, args = matched
+            if gate is not None:
+                verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
+                if not getattr(verdict, "allowed", True):
+                    return {
+                        "ok": False,
+                        "blocked_by_sentinel": True,
+                        "device": device,
+                        "tool": tool_name,
+                        "args": args,
+                        "risk": str(getattr(verdict, "risk", "high")),
+                        "reason": str(getattr(verdict, "reason", "blocked by SentinelGate")),
+                        "steps": 0,
+                        "history": [],
+                    }
+            res = call_android_tool(tool_name, args, device=device)
+            return {
+                "ok": bool(res.get("ok", True)),
+                "instant": True,
+                "device": res.get("device", device),
+                "steps": 1,
+                "summary": res.get("error") or f"Executed {tool_name} instantly.",
+                "history": [{"step": 1, "tool": tool_name, "args": args, "result": res}],
+            }
+
     from .planner import make_planner  # noqa: PLC0415
 
     active_planner = planner or make_planner(

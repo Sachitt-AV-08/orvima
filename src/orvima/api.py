@@ -370,6 +370,7 @@ class RemoteBrainRequest(BaseModel):
     model: str = ""
     base_url: str = ""
     max_steps: int = Field(default=10, ge=1, le=30)
+    dry_run: bool = False
 
 
 class SaveRecipeRequest(BaseModel):
@@ -1735,6 +1736,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 base_url=body.base_url,
                 max_steps=body.max_steps,
                 gate=get_gate(),
+                dry_run=body.dry_run,
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

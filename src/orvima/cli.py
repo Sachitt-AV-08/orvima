@@ -731,8 +731,14 @@ def main(argv: list[str] | None = None) -> int:
     p_node = sub.add_parser("node", help="join this PC/Pi to an Orvima server for Remote Desk & Brain control")
     p_node.add_argument("--server", default="ws://127.0.0.1:8301", help="Orvima server URL (ws:// or https://)")
     p_node.add_argument("--id", default="", help="Peer ID shown in Remote Desk (default: hostname)")
-    p_node.add_argument("--api-key", default="", help="Optional Orvima orv_... API key")
+    p_node.add_argument("--api-key", default="", help="Optional OrVima orv_... API key")
     p_node.add_argument("--token", default="", help="Optional ORVIMA_TOKEN if bound remotely")
+
+    p_start = sub.add_parser("start", help="launch Orvima API (:8301) and Media/Voice Worker (:8766) together")
+    p_start.add_argument("--host", default="127.0.0.1")
+    p_start.add_argument("--port", type=int, default=8301)
+    p_start.add_argument("--media-port", type=int, default=8766)
+    p_start.add_argument("--mode", choices=["real", "demo"], default="real")
 
     args = parser.parse_args(argv)
 
@@ -795,6 +801,26 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_jarvis(host=args.host, port=args.port, mode=mode)
         if args.command == "app":
             return cmd_app(host=args.host, port=args.port, mode=mode, with_hud=getattr(args, "hud", False))
+        if args.command == "start":
+            import subprocess  # noqa: PLC0415
+            from pathlib import Path  # noqa: PLC0415
+
+            media_proc = None
+            bhaasm_dir = Path(__file__).resolve().parents[3] / "bhaasm-transformer"
+            cuda_py = bhaasm_dir / ".venv-cuda" / "Scripts" / "python.exe"
+            if not cuda_py.exists():
+                cuda_py = bhaasm_dir / ".venv-cuda" / "bin" / "python"
+            if cuda_py.exists():
+                os.environ.setdefault("ORVIMA_MEDIA_WORKER_URL", f"http://127.0.0.1:{args.media_port}")
+                media_proc = subprocess.Popen(
+                    [str(cuda_py), "-m", "bhaasm.media.server", "--host", "0.0.0.0", "--port", str(args.media_port)],
+                    cwd=str(bhaasm_dir),
+                )
+            try:
+                return cmd_serve(args.host, args.port, mode)
+            finally:
+                if media_proc is not None and media_proc.poll() is None:
+                    media_proc.terminate()
         if args.command == "node":
             from .remote_desktop import run_remote_node
 

@@ -725,6 +725,7 @@ def run_remote_brain_goal(
     max_steps: int = 10,
     gate: Any = None,
     planner: Any = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Let Orvima's own Brain drive either an Android peer OR a Desktop PC behind SentinelGate."""
     pid = (peer_id or "local:desktop").strip()
@@ -771,6 +772,17 @@ def run_remote_brain_goal(
                     }
             fn = fn_map.get(tool_name)
             if fn is not None:
+                if dry_run:
+                    return {
+                        "ok": True,
+                        "instant": True,
+                        "dry_run": True,
+                        "peer_id": pid,
+                        "steps": 1,
+                        "summary": f"Dry-run: would run {tool_name}({args}).",
+                        "would_run": {"tool": tool_name, "args": args},
+                        "history": [],
+                    }
                 res = fn(**args)
                 entry = {"step": 1, "tool": tool_name, "args": args, "result": res}
                 summary = (
@@ -894,6 +906,16 @@ def run_remote_brain_goal(
             if sy != 1.0 and clean_args.get("y") is not None:
                 clean_args["y"] = int(round(float(clean_args["y"]) * sy))
         clean_args.setdefault("peer_id", pid)
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "peer_id": pid,
+                "steps": step,
+                "summary": f"Dry-run: would run {tool_name}({clean_args}).",
+                "would_run": {"tool": tool_name, "args": clean_args},
+                "history": steps_log,
+            }
         try:
             res = fn(**clean_args)
         except Exception as exc:

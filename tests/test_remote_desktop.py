@@ -161,6 +161,23 @@ def test_instant_grammar_and_safety_interrupts(monkeypatch) -> None:
     assert mon.check_interrupted(now=1.1) is None
     assert "Esc pressed twice" in (mon.check_interrupted(now=1.2) or "")
 
+    # Verify dry_run does not invoke desktop_open
+    called = []
+    monkeypatch.setattr(remote_desktop, "desktop_open", lambda target="", peer_id="local:desktop": called.append(target) or {"ok": True})
+    dry = remote_desktop.run_remote_brain_goal("local:desktop", "open notepad", dry_run=True)
+    assert dry["ok"] is True
+    assert dry["dry_run"] is True
+    assert dry["would_run"]["tool"] == "desktop_open"
+    assert called == []
+
+    # Verify Android instant command grammar
+    from orvima.instant_grammar import match_instant_android_command
+
+    assert match_instant_android_command("go back", device="emu-1") == ("android_key", {"key": "back", "device": "emu-1"})
+    assert match_instant_android_command("open wifi settings") == ("android_open_settings", {"panel": "wifi"})
+    assert match_instant_android_command("open WhatsApp") == ("android_open_app", {"package_or_name": "whatsapp"})
+    assert match_instant_android_command("volume up") == ("android_volume", {"stream": "media", "percent": 75})
+
 
 def test_real_sentinel_gate_on_android_and_desktop_tools() -> None:
     from orvima.sentinel_gate import make_gate
