@@ -19,6 +19,7 @@ import ctypes
 import io
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -63,8 +64,9 @@ _DESKTOP_BRAIN_PROMPT = (
     "You see the current screen size, OCR/UI text, and optionally a screenshot image. "
     "Return ONLY one JSON object: either "
     '{"tool": "<name>", "args": {...}} or {"done": true, "summary": "..."}. '
-    "Tools operate on pixel coordinates in the current screen resolution shown. "
-    "Verify after each click/type with desktop_snapshot before finishing."
+    "Use desktop_open(target=...) to launch apps (notepad, calc, chrome, msedge, explorer, settings) "
+    "or open websites (https://www.youtube.com, https://google.com). "
+    "Other tools (desktop_click, desktop_type, desktop_hotkey, desktop_scroll) operate on the current screen."
 )
 
 
@@ -551,7 +553,44 @@ def desktop_scroll(delta: int = -3, x: int | None = None, y: int | None = None, 
     return peer_input(peer_id, "scroll", {"delta": delta, "x": x, "y": y})
 
 
+def desktop_open(target: str, peer_id: str = "local:desktop") -> dict[str, Any]:
+    """Open an application (e.g. notepad, calc, chrome) or URL (e.g. https://youtube.com) on the desktop."""
+    pid = (peer_id or "local:desktop").strip()
+    if pid not in ("local", "local:desktop"):
+        return {"ok": False, "error": f"desktop_open only supported on local:desktop (got {pid!r})"}
+    raw = (target or "").strip()
+    if not raw:
+        return {"ok": False, "error": "target is required"}
+    low = raw.lower()
+    shortcuts = {
+        "youtube": "https://www.youtube.com",
+        "google": "https://www.google.com",
+        "github": "https://github.com",
+        "calculator": "calc.exe",
+        "calc": "calc.exe",
+        "notepad": "notepad.exe",
+        "settings": "ms-settings:",
+        "explorer": "explorer.exe",
+        "files": "explorer.exe",
+        "edge": "msedge.exe",
+        "chrome": "chrome.exe",
+        "terminal": "wt.exe",
+    }
+    resolved = shortcuts.get(low, raw)
+    if re.match(r"^[a-z0-9.-]+\.(com|org|net|io|in|dev|ai)(/.*)?$", resolved, re.I):
+        resolved = f"https://{resolved}"
+    try:
+        if os.name == "nt":
+            os.startfile(resolved)  # noqa: S606
+        else:
+            subprocess.Popen(["xdg-open", resolved])
+        return {"ok": True, "opened": resolved, "peer_id": pid}
+    except Exception as exc:
+        return {"ok": False, "error": f"failed to open {resolved!r}: {exc}"}
+
+
 REMOTE_TOOLS = (
+    desktop_open,
     desktop_snapshot,
     desktop_click,
     desktop_type,
@@ -607,9 +646,23 @@ def run_remote_brain_goal(
     history: list[dict[str, Any]] = []
     steps_log: list[dict[str, Any]] = []
     snap = desktop_snapshot(pid)
-    history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
-    if not snap.get("ok") and not planner:
-        return {"ok": False, "error": snap.get("error", "desktop snapshot failed"), "steps": steps_log}
+    if not snap.get("ok"):
+        w, h = desktop_screen_size()
+        history.append(
+            {
+                "kind": "tool",
+                "tool": "desktop_snapshot",
+                "args": {"peer_id": pid},
+                "result": {
+                    "ok": False,
+                    "screen_size": f"{w}x{h}",
+                    "note": "Screenshot unavailable (desktop BitBlt blocked in background/locked session); non-vision tools like desktop_open, desktop_type, desktop_hotkey still work.",
+                    "error": snap.get("error", "screen grab failed"),
+                },
+            }
+        )
+    else:
+        history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
 
     fn_map = {fn.__name__: fn for fn in REMOTE_TOOLS}
     for step in range(1, max_steps + 1):
