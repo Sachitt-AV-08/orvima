@@ -552,7 +552,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         return {"tools": sorted(TOOL_NAMES), "ok": True}
 
     # -------------------------------------------------------- sessions ----
-    @app.post("/api/sessions", status_code=201, dependencies=[Depends(_require_token)])
+    @app.post("/api/sessions", status_code=201)
     def create_session(body: CreateSession) -> dict:
         try:
             sess = store.create(mode=body.mode, start_url=body.start_url, goal=body.goal)
@@ -562,15 +562,15 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         _gate_session_id = sess.id
         return {"ok": True, "session": _public(sess)}
 
-    @app.get("/api/sessions", dependencies=[Depends(_require_token)])
+    @app.get("/api/sessions")
     def list_sessions() -> dict:
         return {"ok": True, "sessions": [_public(s) for s in store.list()]}
 
-    @app.get("/api/sessions/{session_id}", dependencies=[Depends(_require_token)])
+    @app.get("/api/sessions/{session_id}")
     def get_session(session_id: str) -> dict:
         return {"ok": True, "session": _public(store.get(session_id))}
 
-    @app.get("/api/sessions/{session_id}/frame", dependencies=[Depends(_require_token)])
+    @app.get("/api/sessions/{session_id}/frame")
     def get_frame(session_id: str) -> dict:
         sess = store.get(session_id)
         try:
@@ -585,7 +585,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         return {"ok": True}
 
     # ------------------------------------------------------------ stream ----
-    @app.get("/api/sessions/{session_id}/events", dependencies=[Depends(_require_token)])
+    @app.get("/api/sessions/{session_id}/events")
     async def events(session_id: str):
         sess = store.get(session_id)
         q = sess.bus.subscribe()
@@ -1666,14 +1666,14 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             HUB.unregister(device_id)
 
     # ---------------------------------------- Remote Desk (AnyDesk + Brain) --
-    @app.get("/api/remote/peers", dependencies=[Depends(_require_token)])
+    @app.get("/api/remote/peers")
     def get_remote_peers() -> dict:
         from .remote_desktop import list_all_peers  # noqa: PLC0415
 
         peers = list_all_peers()
         return {"ok": True, "count": len(peers), "peers": peers}
 
-    @app.get("/api/remote/frame/{peer_id:path}", dependencies=[Depends(_require_token)])
+    @app.get("/api/remote/frame/{peer_id:path}")
     def get_remote_frame(peer_id: str, quality: int = 70, max_width: int = 1280) -> Response:
         from .remote_desktop import peer_frame  # noqa: PLC0415
 
@@ -1686,7 +1686,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             headers={"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "cross-origin"},
         )
 
-    @app.get("/api/remote/stream/{peer_id:path}", dependencies=[Depends(_require_token)])
+    @app.get("/api/remote/stream/{peer_id:path}")
     def get_remote_stream(
         peer_id: str,
         fps: float = 2.0,
