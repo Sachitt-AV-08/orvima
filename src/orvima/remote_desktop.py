@@ -746,6 +746,14 @@ def run_remote_brain_goal(
         entry = {"step": step, "tool": tool_name, "args": clean_args, "result": res}
         steps_log.append(entry)
         history.append({"kind": "tool", "tool": tool_name, "args": clean_args, "result": res})
+        if tool_name == "desktop_open" and res.get("ok") and len(goal.split()) <= 6:
+            return {
+                "ok": True,
+                "peer_id": pid,
+                "steps": step,
+                "summary": f"Opened {res.get('opened', 'target')}.",
+                "history": steps_log,
+            }
         snap = desktop_snapshot(pid)
         if snap.get("ok"):
             history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
