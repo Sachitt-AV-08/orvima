@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, Square, Volume2, Sparkles } from "lucide-react";
+import { Mic, Phone, PhoneOff, Square, Volume2, Sparkles } from "lucide-react";
 
 type PillState = "idle" | "listening" | "processing" | "speaking";
-type VoicePillMode = "converse" | "dictate";
+type VoicePillMode = "call" | "converse" | "dictate";
 
 interface WisprPillProps {
   backendUrl: string;
@@ -32,6 +32,9 @@ interface WisprPillProps {
 }
 
 const BAR_COUNT = 14;
+const SPEECH_RMS_THRESHOLD = 0.025;
+const SILENCE_HANGOVER_MS = 1150;
+const MIN_TURN_MS = 550;
 
 function pickSupportedMime(): { mimeType?: string; ext: string } {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
@@ -62,9 +65,10 @@ export function WisprPill({
   onError,
 }: WisprPillProps) {
   const [state, setState] = useState<PillState>("idle");
-  const [pillMode, setPillMode] = useState<VoicePillMode>("converse");
+  const [pillMode, setPillMode] = useState<VoicePillMode>("call");
   const [elapsed, setElapsed] = useState(0);
   const [bars, setBars] = useState<number[]>(() => Array(BAR_COUNT).fill(0.18));
+  const [speechDetected, setSpeechDetected] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -75,6 +79,11 @@ export function WisprPill({
   const replyAudioRef = useRef<HTMLAudioElement | null>(null);
   const startingRef = useRef(false);
   const mountedRef = useRef(true);
+  const callActiveRef = useRef(false);
+  const hasSpeechRef = useRef(false);
+  const lastSpeechAtRef = useRef(0);
+  const turnStartedAtRef = useRef(0);
+  const startListeningRef = useRef<() => Promise<void>>(async () => {});
 
   const disposeReplyAudio = useCallback(() => {
     const audio = replyAudioRef.current;
@@ -105,13 +114,35 @@ export function WisprPill({
     }
     if (mountedRef.current) {
       setBars(Array(BAR_COUNT).fill(0.18));
+      setSpeechDetected(false);
     }
   }, []);
+
+  const endCall = useCallback(() => {
+    callActiveRef.current = false;
+    const rec = mediaRecorderRef.current;
+    if (rec) {
+      rec.onstop = null;
+      rec.onerror = null;
+      if (rec.state !== "inactive") {
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+      }
+      mediaRecorderRef.current = null;
+    }
+    cleanupAudioGraph();
+    disposeReplyAudio();
+    if (mountedRef.current) setState("idle");
+  }, [cleanupAudioGraph, disposeReplyAudio]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      callActiveRef.current = false;
       const rec = mediaRecorderRef.current;
       if (rec) {
         rec.onstop = null;
@@ -130,10 +161,20 @@ export function WisprPill({
     };
   }, [cleanupAudioGraph, disposeReplyAudio]);
 
-  const stopSpeaking = useCallback(() => {
-    disposeReplyAudio();
-    if (mountedRef.current) setState("idle");
-  }, [disposeReplyAudio]);
+  const stopSpeaking = useCallback(
+    (resumeCall = false) => {
+      disposeReplyAudio();
+      if (!mountedRef.current) return;
+      if (resumeCall && callActiveRef.current) {
+        setState("idle");
+        void startListeningRef.current();
+      } else {
+        callActiveRef.current = false;
+        setState("idle");
+      }
+    },
+    [disposeReplyAudio]
+  );
 
   const uploadRecording = useCallback(
     async (blob: Blob, ext: string) => {
@@ -189,6 +230,10 @@ export function WisprPill({
         }
         const data = await res.json();
         if (!mountedRef.current) return;
+        if (pillMode === "call" && !callActiveRef.current) {
+          setState("idle");
+          return;
+        }
 
         const transcript = (data?.transcript || "").trim();
         const reply = (data?.reply || "").trim();
@@ -199,6 +244,11 @@ export function WisprPill({
         const fullArtifactHtmlUrl = resolveUrl(data?.artifact_html_url as string | null | undefined);
 
         if (!transcript && !reply) {
+          if (callActiveRef.current) {
+            setState("idle");
+            void startListeningRef.current();
+            return;
+          }
           onError("No speech detected in microphone recording.");
           setState("idle");
           return;
@@ -223,23 +273,26 @@ export function WisprPill({
           setState("speaking");
           const audio = new Audio(fullAudioUrl);
           replyAudioRef.current = audio;
-          audio.onended = () => {
+          const finishTurn = () => {
             disposeReplyAudio();
-            if (mountedRef.current) setState("idle");
+            if (!mountedRef.current) return;
+            setState("idle");
+            if (callActiveRef.current) {
+              void startListeningRef.current();
+            }
           };
-          audio.onerror = () => {
-            disposeReplyAudio();
-            if (mountedRef.current) setState("idle");
-          };
-          await audio.play().catch(() => {
-            disposeReplyAudio();
-            if (mountedRef.current) setState("idle");
-          });
+          audio.onended = finishTurn;
+          audio.onerror = finishTurn;
+          await audio.play().catch(finishTurn);
         } else {
           setState("idle");
+          if (callActiveRef.current) {
+            void startListeningRef.current();
+          }
         }
       } catch (err) {
         if (mountedRef.current) {
+          callActiveRef.current = false;
           onError(err instanceof Error ? err.message : String(err));
           setState("idle");
         }
@@ -261,15 +314,26 @@ export function WisprPill({
     ]
   );
 
+  const stopListening = useCallback(() => {
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== "inactive") {
+      rec.stop();
+    }
+  }, []);
+
   const startListening = useCallback(async () => {
-    if (state !== "idle" || startingRef.current) return;
+    if (startingRef.current) return;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") return;
     startingRef.current = true;
     try {
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         throw new Error("Microphone access is not available in this browser context.");
       }
+      if (pillMode === "call") {
+        callActiveRef.current = true;
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!mountedRef.current) {
+      if (!mountedRef.current || (pillMode === "call" && !callActiveRef.current)) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -282,22 +346,14 @@ export function WisprPill({
       audioCtxRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 64;
+      analyser.fftSize = 128;
       source.connect(analyser);
 
       const freqData = new Uint8Array(analyser.frequencyBinCount);
-      const tickWave = () => {
-        analyser.getByteFrequencyData(freqData);
-        const nextBars: number[] = [];
-        for (let i = 0; i < BAR_COUNT; i++) {
-          const idx = Math.min(freqData.length - 1, Math.floor((i / BAR_COUNT) * (freqData.length * 0.7)));
-          const norm = Math.max(0.15, Math.min(1, freqData[idx] / 190));
-          nextBars.push(norm);
-        }
-        setBars(nextBars);
-        rafRef.current = requestAnimationFrame(tickWave);
-      };
-      rafRef.current = requestAnimationFrame(tickWave);
+      const timeData = new Uint8Array(analyser.fftSize);
+      hasSpeechRef.current = false;
+      turnStartedAtRef.current = performance.now();
+      lastSpeechAtRef.current = turnStartedAtRef.current;
 
       const { mimeType, ext } = pickSupportedMime();
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
@@ -309,6 +365,7 @@ export function WisprPill({
         mediaRecorderRef.current = null;
         cleanupAudioGraph();
         if (mountedRef.current) {
+          callActiveRef.current = false;
           onError("Microphone recording failed.");
           setState("idle");
         }
@@ -319,12 +376,57 @@ export function WisprPill({
         mediaRecorderRef.current = null;
         cleanupAudioGraph();
         if (!mountedRef.current) return;
+        if (pillMode === "call" && !callActiveRef.current) {
+          setState("idle");
+          return;
+        }
         if (blob.size > 0) {
           void uploadRecording(blob, ext);
+        } else if (callActiveRef.current) {
+          void startListeningRef.current();
         } else {
           setState("idle");
         }
       };
+
+      const tickWave = () => {
+        analyser.getByteFrequencyData(freqData);
+        const nextBars: number[] = [];
+        for (let i = 0; i < BAR_COUNT; i++) {
+          const idx = Math.min(freqData.length - 1, Math.floor((i / BAR_COUNT) * (freqData.length * 0.7)));
+          const norm = Math.max(0.15, Math.min(1, freqData[idx] / 190));
+          nextBars.push(norm);
+        }
+        setBars(nextBars);
+
+        if (callActiveRef.current && pillMode === "call") {
+          analyser.getByteTimeDomainData(timeData);
+          let sumSq = 0;
+          for (let i = 0; i < timeData.length; i++) {
+            const v = (timeData[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / timeData.length);
+          const now = performance.now();
+          if (rms >= SPEECH_RMS_THRESHOLD) {
+            if (!hasSpeechRef.current) {
+              hasSpeechRef.current = true;
+              setSpeechDetected(true);
+            }
+            lastSpeechAtRef.current = now;
+          } else if (
+            hasSpeechRef.current &&
+            now - turnStartedAtRef.current >= MIN_TURN_MS &&
+            now - lastSpeechAtRef.current >= SILENCE_HANGOVER_MS
+          ) {
+            stopListening();
+            return;
+          }
+        }
+
+        rafRef.current = requestAnimationFrame(tickWave);
+      };
+      rafRef.current = requestAnimationFrame(tickWave);
 
       mediaRecorderRef.current = recorder;
       recorder.start(120);
@@ -334,20 +436,18 @@ export function WisprPill({
     } catch (err) {
       cleanupAudioGraph();
       if (mountedRef.current) {
+        callActiveRef.current = false;
         onError(err instanceof Error ? err.message : String(err));
         setState("idle");
       }
     } finally {
       startingRef.current = false;
     }
-  }, [cleanupAudioGraph, onError, state, uploadRecording]);
+  }, [cleanupAudioGraph, onError, pillMode, stopListening, uploadRecording]);
 
-  const stopListening = useCallback(() => {
-    const rec = mediaRecorderRef.current;
-    if (rec && rec.state !== "inactive") {
-      rec.stop();
-    }
-  }, []);
+  useEffect(() => {
+    startListeningRef.current = startListening;
+  }, [startListening]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -359,14 +459,21 @@ export function WisprPill({
       }
       e.preventDefault();
       if (state === "idle") void startListening();
-      else if (state === "listening") stopListening();
-      else if (state === "speaking") stopSpeaking();
+      else if (state === "listening") {
+        if (callActiveRef.current) endCall();
+        else stopListening();
+      } else if (state === "speaking") {
+        stopSpeaking(callActiveRef.current);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [startListening, state, stopListening, stopSpeaking]);
+  }, [endCall, startListening, state, stopListening, stopSpeaking]);
 
   const fmtTime = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
+  const nextMode = (): VoicePillMode =>
+    pillMode === "call" ? "converse" : pillMode === "converse" ? "dictate" : "call";
+  const modeLabel = pillMode === "call" ? "Call" : pillMode === "converse" ? "Talk" : "Dictate";
 
   return (
     <div className="mb-2 flex justify-center">
@@ -386,26 +493,40 @@ export function WisprPill({
             <button
               type="button"
               onClick={() => void startListening()}
-              title="Click or press Alt+V to talk"
+              title="Click or press Alt+V"
               className="inline-flex items-center gap-2 rounded-full bg-[#3b82f6]/18 px-2.5 py-1 text-xs font-medium text-[#e6edf8] transition hover:bg-[#3b82f6]/30"
             >
               <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#60a5fa] opacity-60" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#3b82f6]" />
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#4ec9a0] opacity-60" />
+                <span
+                  className={`relative inline-flex h-2 w-2 rounded-full ${
+                    pillMode === "call" ? "bg-[#4ec9a0]" : "bg-[#3b82f6]"
+                  }`}
+                />
               </span>
-              <Mic className="h-3.5 w-3.5 text-[#60a5fa]" />
-              <span>{pillMode === "converse" ? "Talk to Orvima" : "Dictate"}</span>
+              {pillMode === "call" ? (
+                <Phone className="h-3.5 w-3.5 text-[#4ec9a0]" />
+              ) : (
+                <Mic className="h-3.5 w-3.5 text-[#60a5fa]" />
+              )}
+              <span>
+                {pillMode === "call"
+                  ? "Call Orvima"
+                  : pillMode === "converse"
+                    ? "Talk to Orvima"
+                    : "Dictate"}
+              </span>
             </button>
 
             <div className="h-3.5 w-px bg-white/10" />
 
             <button
               type="button"
-              onClick={() => setPillMode((m) => (m === "converse" ? "dictate" : "converse"))}
+              onClick={() => setPillMode(nextMode())}
               className="rounded-full px-2 py-0.5 font-mono text-[10px] text-[#9aa4b8] hover:bg-white/10 hover:text-[#f4f6fa]"
-              title="Switch between full Talk mode and Dictate-to-box mode"
+              title="Switch between Call (hands-free), Talk (manual), and Dictate"
             >
-              {pillMode === "converse" ? "Talk" : "Dictate"}
+              {modeLabel}
             </button>
             <span className="hidden pr-1 font-mono text-[10px] text-[#5c667a] sm:inline">
               Alt+V
@@ -416,7 +537,11 @@ export function WisprPill({
         {state === "listening" && (
           <>
             <span className="inline-flex items-center gap-1.5 pl-1 font-mono text-[11px] text-[#93c5fd]">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[#ef4444]" />
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  speechDetected ? "animate-pulse bg-[#4ec9a0]" : "animate-pulse bg-[#ef4444]"
+                }`}
+              />
               <span>{fmtTime}</span>
             </span>
 
@@ -430,14 +555,35 @@ export function WisprPill({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={stopListening}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#3b82f6] px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90"
-            >
-              <Square className="h-2.5 w-2.5 fill-current" />
-              <span>Done</span>
-            </button>
+            {pillMode === "call" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={stopListening}
+                  className="rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-[#dbeafe] hover:bg-white/10"
+                  title="Send turn immediately"
+                >
+                  {speechDetected ? "Send" : "Listening..."}
+                </button>
+                <button
+                  type="button"
+                  onClick={endCall}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#ef4444]/85 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#ef4444]"
+                >
+                  <PhoneOff className="h-3 w-3" />
+                  <span>End</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={stopListening}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#3b82f6] px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>Done</span>
+              </button>
+            )}
           </>
         )}
 
@@ -445,8 +591,18 @@ export function WisprPill({
           <div className="inline-flex items-center gap-2 px-2 py-0.5 text-xs text-[#c7d2fe]">
             <Sparkles className="h-3.5 w-3.5 animate-spin text-[#818cf8]" />
             <span className="font-mono text-[11px]">
-              {pillMode === "converse" ? "Listening -> Thinking -> Speaking..." : "Transcribing..."}
+              {pillMode === "dictate" ? "Transcribing..." : "Thinking..."}
             </span>
+            {callActiveRef.current && (
+              <button
+                type="button"
+                onClick={endCall}
+                className="ml-1 inline-flex items-center gap-1 rounded-full bg-[#ef4444]/80 px-2 py-0.5 font-mono text-[10px] text-white hover:bg-[#ef4444]"
+              >
+                <PhoneOff className="h-2.5 w-2.5" />
+                <span>End</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -456,14 +612,34 @@ export function WisprPill({
               <Volume2 className="h-3.5 w-3.5 animate-pulse text-[#4ec9a0]" />
               <span className="font-mono text-[11px]">Orvima speaking</span>
             </div>
-            <button
-              type="button"
-              onClick={stopSpeaking}
-              className="inline-flex items-center gap-1 rounded-full border border-[#4ec9a0]/40 bg-[#4ec9a0]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#a7f3d0] hover:bg-[#4ec9a0]/25"
-            >
-              <Square className="h-2.5 w-2.5 fill-current" />
-              <span>Stop</span>
-            </button>
+            {callActiveRef.current ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => stopSpeaking(true)}
+                  className="rounded-full border border-[#4ec9a0]/40 bg-[#4ec9a0]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#a7f3d0] hover:bg-[#4ec9a0]/25"
+                >
+                  Interrupt
+                </button>
+                <button
+                  type="button"
+                  onClick={endCall}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#ef4444]/85 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-white hover:bg-[#ef4444]"
+                >
+                  <PhoneOff className="h-3 w-3" />
+                  <span>End</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => stopSpeaking(false)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#4ec9a0]/40 bg-[#4ec9a0]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#a7f3d0] hover:bg-[#4ec9a0]/25"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>Stop</span>
+              </button>
+            )}
           </>
         )}
       </div>
