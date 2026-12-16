@@ -1003,6 +1003,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         file: UploadFile = File(...),
         language: str = Form("en"),
     ) -> dict:
+        import io  # noqa: PLC0415
         import httpx  # noqa: PLC0415
 
         worker = _resolve_media_worker_url()
@@ -1024,6 +1025,97 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
 
+    @app.post("/api/voice/converse/stream", dependencies=[Depends(_require_token)])
+    async def voice_converse_stream_proxy(
+        request: Request,
+        file: UploadFile = File(...),
+        language: str = Form("en"),
+        speaker_profile: str = Form("orvima_core"),
+        history: str = Form("[]"),
+        mode: str = Form("chat"),
+        peer_id: str = Form("local:desktop"),
+        provider: str = Form("auto"),
+        api_key: str = Form(""),
+    ) -> StreamingResponse:
+        import io  # noqa: PLC0415
+        import httpx  # noqa: PLC0415
+
+        worker = _resolve_media_worker_url()
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="empty audio upload")
+
+        fname = file.filename or "audio.webm"
+        ctype = file.content_type or "audio/webm"
+        bhaasm_url = os.environ.get("ORVIMA_VOICE_LLM_URL") or ""
+
+        async def _stream_ndjson():
+            # If Device mode, delegate to standard /api/voice/converse logic and emit NDJSON events
+            if mode == "agent":
+                res_dict = await voice_converse_proxy(
+                    request=request,
+                    file=UploadFile(filename=fname, file=io.BytesIO(raw)),
+                    language=language,
+                    speaker_profile=speaker_profile,
+                    history=history,
+                    mode=mode,
+                    peer_id=peer_id,
+                    provider=provider,
+                    api_key=api_key,
+                )
+                yield json.dumps(
+                    {
+                        "type": "text",
+                        "transcript": res_dict.get("transcript", ""),
+                        "reply": res_dict.get("reply", ""),
+                        "device_action": res_dict.get("device_action", False),
+                        "stt_ms": res_dict.get("stt_ms", 0.0),
+                        "llm_ms": res_dict.get("llm_ms", 0.0),
+                    }
+                ) + "\n"
+                if res_dict.get("audio_url"):
+                    yield json.dumps(
+                        {
+                            "type": "audio",
+                            "index": 0,
+                            "audio_url": res_dict["audio_url"],
+                            "tts_ms": res_dict.get("tts_ms", 0.0),
+                        }
+                    ) + "\n"
+                yield json.dumps({"type": "done", "tts_ms": res_dict.get("tts_ms", 0.0)}) + "\n"
+                return
+
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                async with client.stream(
+                    "POST",
+                    f"{worker}/voice/converse/stream",
+                    files={"file": (fname, raw, ctype)},
+                    data={
+                        "language": language,
+                        "bhaasm_url": bhaasm_url,
+                        "speaker_profile": speaker_profile,
+                        "history": history,
+                    },
+                ) as resp:
+                    if resp.status_code >= 400:
+                        err = await resp.aread()
+                        yield json.dumps({"type": "error", "detail": err.decode("utf-8", errors="ignore")}) + "\n"
+                        return
+                    async for line in resp.aiter_lines():
+                        if not line.strip():
+                            continue
+                        try:
+                            obj = json.loads(line)
+                            for key in ("audio_url", "artifact_url", "artifact_html_url"):
+                                val = obj.get(key)
+                                if isinstance(val, str) and val.startswith("/artifacts/"):
+                                    obj[key] = f"/api/voice/artifacts/{val.split('/artifacts/', 1)[1]}"
+                            yield json.dumps(obj) + "\n"
+                        except Exception:
+                            yield line + "\n"
+
+        return StreamingResponse(_stream_ndjson(), media_type="application/x-ndjson")
+
     @app.post("/api/voice/converse", dependencies=[Depends(_require_token)])
     async def voice_converse_proxy(
         request: Request,
@@ -1038,6 +1130,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     ) -> dict:
         import asyncio  # noqa: PLC0415
         import re  # noqa: PLC0415
+        import io  # noqa: PLC0415
         import httpx  # noqa: PLC0415
 
         worker = _resolve_media_worker_url()
@@ -1132,6 +1225,97 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
 
+    @app.post("/api/voice/converse/stream", dependencies=[Depends(_require_token)])
+    async def voice_converse_stream_proxy(
+        request: Request,
+        file: UploadFile = File(...),
+        language: str = Form("en"),
+        speaker_profile: str = Form("orvima_core"),
+        history: str = Form("[]"),
+        mode: str = Form("chat"),
+        peer_id: str = Form("local:desktop"),
+        provider: str = Form("auto"),
+        api_key: str = Form(""),
+    ) -> StreamingResponse:
+        import io  # noqa: PLC0415
+        import httpx  # noqa: PLC0415
+
+        worker = _resolve_media_worker_url()
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="empty audio upload")
+
+        fname = file.filename or "audio.webm"
+        ctype = file.content_type or "audio/webm"
+        bhaasm_url = os.environ.get("ORVIMA_VOICE_LLM_URL") or ""
+
+        async def _stream_ndjson():
+            # If Device mode, delegate to standard /api/voice/converse logic and emit NDJSON events
+            if mode == "agent":
+                res_dict = await voice_converse_proxy(
+                    request=request,
+                    file=UploadFile(filename=fname, file=io.BytesIO(raw)),
+                    language=language,
+                    speaker_profile=speaker_profile,
+                    history=history,
+                    mode=mode,
+                    peer_id=peer_id,
+                    provider=provider,
+                    api_key=api_key,
+                )
+                yield json.dumps(
+                    {
+                        "type": "text",
+                        "transcript": res_dict.get("transcript", ""),
+                        "reply": res_dict.get("reply", ""),
+                        "device_action": res_dict.get("device_action", False),
+                        "stt_ms": res_dict.get("stt_ms", 0.0),
+                        "llm_ms": res_dict.get("llm_ms", 0.0),
+                    }
+                ) + "\n"
+                if res_dict.get("audio_url"):
+                    yield json.dumps(
+                        {
+                            "type": "audio",
+                            "index": 0,
+                            "audio_url": res_dict["audio_url"],
+                            "tts_ms": res_dict.get("tts_ms", 0.0),
+                        }
+                    ) + "\n"
+                yield json.dumps({"type": "done", "tts_ms": res_dict.get("tts_ms", 0.0)}) + "\n"
+                return
+
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                async with client.stream(
+                    "POST",
+                    f"{worker}/voice/converse/stream",
+                    files={"file": (fname, raw, ctype)},
+                    data={
+                        "language": language,
+                        "bhaasm_url": bhaasm_url,
+                        "speaker_profile": speaker_profile,
+                        "history": history,
+                    },
+                ) as resp:
+                    if resp.status_code >= 400:
+                        err = await resp.aread()
+                        yield json.dumps({"type": "error", "detail": err.decode("utf-8", errors="ignore")}) + "\n"
+                        return
+                    async for line in resp.aiter_lines():
+                        if not line.strip():
+                            continue
+                        try:
+                            obj = json.loads(line)
+                            for key in ("audio_url", "artifact_url", "artifact_html_url"):
+                                val = obj.get(key)
+                                if isinstance(val, str) and val.startswith("/artifacts/"):
+                                    obj[key] = f"/api/voice/artifacts/{val.split('/artifacts/', 1)[1]}"
+                            yield json.dumps(obj) + "\n"
+                        except Exception:
+                            yield line + "\n"
+
+        return StreamingResponse(_stream_ndjson(), media_type="application/x-ndjson")
+
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
                 resp = await client.post(
@@ -1158,8 +1342,100 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
 
+    @app.post("/api/voice/converse/stream", dependencies=[Depends(_require_token)])
+    async def voice_converse_stream_proxy(
+        request: Request,
+        file: UploadFile = File(...),
+        language: str = Form("en"),
+        speaker_profile: str = Form("orvima_core"),
+        history: str = Form("[]"),
+        mode: str = Form("chat"),
+        peer_id: str = Form("local:desktop"),
+        provider: str = Form("auto"),
+        api_key: str = Form(""),
+    ) -> StreamingResponse:
+        import io  # noqa: PLC0415
+        import httpx  # noqa: PLC0415
+
+        worker = _resolve_media_worker_url()
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="empty audio upload")
+
+        fname = file.filename or "audio.webm"
+        ctype = file.content_type or "audio/webm"
+        bhaasm_url = os.environ.get("ORVIMA_VOICE_LLM_URL") or ""
+
+        async def _stream_ndjson():
+            # If Device mode, delegate to standard /api/voice/converse logic and emit NDJSON events
+            if mode == "agent":
+                res_dict = await voice_converse_proxy(
+                    request=request,
+                    file=UploadFile(filename=fname, file=io.BytesIO(raw)),
+                    language=language,
+                    speaker_profile=speaker_profile,
+                    history=history,
+                    mode=mode,
+                    peer_id=peer_id,
+                    provider=provider,
+                    api_key=api_key,
+                )
+                yield json.dumps(
+                    {
+                        "type": "text",
+                        "transcript": res_dict.get("transcript", ""),
+                        "reply": res_dict.get("reply", ""),
+                        "device_action": res_dict.get("device_action", False),
+                        "stt_ms": res_dict.get("stt_ms", 0.0),
+                        "llm_ms": res_dict.get("llm_ms", 0.0),
+                    }
+                ) + "\n"
+                if res_dict.get("audio_url"):
+                    yield json.dumps(
+                        {
+                            "type": "audio",
+                            "index": 0,
+                            "audio_url": res_dict["audio_url"],
+                            "tts_ms": res_dict.get("tts_ms", 0.0),
+                        }
+                    ) + "\n"
+                yield json.dumps({"type": "done", "tts_ms": res_dict.get("tts_ms", 0.0)}) + "\n"
+                return
+
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                async with client.stream(
+                    "POST",
+                    f"{worker}/voice/converse/stream",
+                    files={"file": (fname, raw, ctype)},
+                    data={
+                        "language": language,
+                        "bhaasm_url": bhaasm_url,
+                        "speaker_profile": speaker_profile,
+                        "history": history,
+                    },
+                ) as resp:
+                    if resp.status_code >= 400:
+                        err = await resp.aread()
+                        yield json.dumps({"type": "error", "detail": err.decode("utf-8", errors="ignore")}) + "\n"
+                        return
+                    async for line in resp.aiter_lines():
+                        if not line.strip():
+                            continue
+                        try:
+                            obj = json.loads(line)
+                            for key in ("audio_url", "artifact_url", "artifact_html_url"):
+                                val = obj.get(key)
+                                if isinstance(val, str) and val.startswith("/artifacts/"):
+                                    obj[key] = f"/api/voice/artifacts/{val.split('/artifacts/', 1)[1]}"
+                            yield json.dumps(obj) + "\n"
+                        except Exception:
+                            yield line + "\n"
+
+        return StreamingResponse(_stream_ndjson(), media_type="application/x-ndjson")
+
     @app.get("/api/voice/artifacts/{filename}")
     async def voice_artifact_proxy(filename: str, download: int = 0) -> Response:
+        import io  # noqa: PLC0415
         import httpx  # noqa: PLC0415
 
         if "/" in filename or "\\" in filename or ".." in filename:

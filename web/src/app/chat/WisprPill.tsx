@@ -77,6 +77,8 @@ export function WisprPill({
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const replyAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioQueueRef = useRef<string[]>([]);
+  const streamDoneRef = useRef(true);
   const startingRef = useRef(false);
   const mountedRef = useRef(true);
   const callActiveRef = useRef(false);
@@ -94,6 +96,8 @@ export function WisprPill({
   }, [history]);
 
   const disposeReplyAudio = useCallback(() => {
+    audioQueueRef.current = [];
+    streamDoneRef.current = true;
     const audio = replyAudioRef.current;
     if (!audio) return;
     audio.onended = null;
@@ -235,6 +239,123 @@ export function WisprPill({
         form.append("provider", provider);
         if (providerKey.trim()) form.append("api_key", providerKey.trim());
 
+        const resolveUrl = (u: string | null | undefined) =>
+          u ? (u.startsWith("http") ? u : `${base}${u}`) : null;
+
+        // Use NDJSON streaming endpoint in Call mode for sub-second first-sentence playback
+        if (pillMode === "call" && mode === "chat") {
+          const streamRes = await fetch(`${base}/api/voice/converse/stream`, {
+            method: "POST",
+            headers,
+            signal: controller.signal,
+            body: form,
+          });
+          if (streamRes.ok && streamRes.body) {
+            disposeReplyAudio();
+            streamDoneRef.current = false;
+            let gotAnyAudio = false;
+            let emittedTurn = false;
+
+            const playNextQueued = () => {
+              if (!mountedRef.current) return;
+              if (pillMode === "call" && !callActiveRef.current) {
+                disposeReplyAudio();
+                setState("idle");
+                return;
+              }
+              const nextUrl = audioQueueRef.current.shift();
+              if (!nextUrl) {
+                replyAudioRef.current = null;
+                if (streamDoneRef.current) {
+                  setState("idle");
+                  if (callActiveRef.current) {
+                    void startListeningRef.current();
+                  }
+                }
+                return;
+              }
+              setState("speaking");
+              const audio = new Audio(nextUrl);
+              replyAudioRef.current = audio;
+              audio.onended = playNextQueued;
+              audio.onerror = playNextQueued;
+              void audio.play().catch(playNextQueued);
+            };
+
+            const reader = streamRes.body.getReader();
+            const decoder = new TextDecoder();
+            let buf = "";
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buf += decoder.decode(value, { stream: true });
+              let nl = buf.indexOf("\n");
+              while (nl !== -1) {
+                const line = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                nl = buf.indexOf("\n");
+                if (!line) continue;
+                let ev: Record<string, unknown>;
+                try {
+                  ev = JSON.parse(line) as Record<string, unknown>;
+                } catch {
+                  continue;
+                }
+                if (ev.type === "error") {
+                  throw new Error(String(ev.detail || "Voice stream failed"));
+                }
+                if (ev.type === "text") {
+                  const transcript = String(ev.transcript || "").trim();
+                  const reply = String(ev.reply || "").trim();
+                  if (!transcript && !reply) {
+                    streamDoneRef.current = true;
+                    if (callActiveRef.current) {
+                      setState("idle");
+                      void startListeningRef.current();
+                      return;
+                    }
+                    onError("No speech detected in microphone recording.");
+                    setState("idle");
+                    return;
+                  }
+                  emittedTurn = true;
+                  onConversationTurn({
+                    transcript,
+                    reply,
+                    audioUrl: null,
+                    deviceAction: Boolean(ev.device_action),
+                    sttMs: Number(ev.stt_ms || 0),
+                    llmMs: Number(ev.llm_ms || 0),
+                    ttsMs: 0,
+                  });
+                } else if (ev.type === "audio" && ev.audio_url) {
+                  const url = resolveUrl(String(ev.audio_url));
+                  if (url) {
+                    gotAnyAudio = true;
+                    audioQueueRef.current.push(url);
+                    if (!replyAudioRef.current) {
+                      playNextQueued();
+                    }
+                  }
+                }
+              }
+            }
+            streamDoneRef.current = true;
+            if (!gotAnyAudio && emittedTurn) {
+              setState("idle");
+              if (callActiveRef.current) {
+                void startListeningRef.current();
+              }
+            } else if (!replyAudioRef.current && audioQueueRef.current.length === 0) {
+              setState("idle");
+              if (callActiveRef.current) {
+                void startListeningRef.current();
+              }
+            }
+            return;
+          }
+        }
+
         const res = await fetch(`${base}/api/voice/converse`, {
           method: "POST",
           headers,
@@ -254,8 +375,6 @@ export function WisprPill({
 
         const transcript = (data?.transcript || "").trim();
         const reply = (data?.reply || "").trim();
-        const resolveUrl = (u: string | null | undefined) =>
-          u ? (u.startsWith("http") ? u : `${base}${u}`) : null;
         const fullAudioUrl = resolveUrl(data?.audio_url as string | null | undefined);
         const fullArtifactUrl = resolveUrl(data?.artifact_url as string | null | undefined);
         const fullArtifactHtmlUrl = resolveUrl(data?.artifact_html_url as string | null | undefined);
