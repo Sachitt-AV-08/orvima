@@ -654,6 +654,66 @@ REMOTE_TOOLS = (
 REMOTE_TOOL_NAMES = frozenset(fn.__name__ for fn in REMOTE_TOOLS)
 
 
+class _UserInterruptMonitor:
+    """Detect Esc-twice kill-switch or unexpected mouse movement by the user."""
+
+    def __init__(self, move_threshold_px: int = 28) -> None:
+        self.move_threshold_px = move_threshold_px
+        self.last_ai_pos: tuple[int, int] | None = None
+        self._esc_down_prev = False
+        self._esc_press_times: list[float] = []
+
+    @staticmethod
+    def _read_cursor_pos() -> tuple[int, int] | None:
+        if os.name != "nt":
+            return None
+        try:
+            class _PT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+            pt = _PT()
+            if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+                return (int(pt.x), int(pt.y))
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _is_esc_down() -> bool:
+        if os.name != "nt":
+            return False
+        try:
+            return bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000)
+        except Exception:
+            return False
+
+    def record_ai_cursor(self, x: int | None = None, y: int | None = None) -> None:
+        if x is not None and y is not None:
+            self.last_ai_pos = (int(x), int(y))
+        else:
+            pos = self._read_cursor_pos()
+            if pos is not None:
+                self.last_ai_pos = pos
+
+    def check_interrupted(self, now: float | None = None) -> str | None:
+        t = time.monotonic() if now is None else now
+        esc_down = self._is_esc_down()
+        if esc_down and not self._esc_down_prev:
+            self._esc_press_times = [ts for ts in self._esc_press_times if (t - ts) <= 0.8] + [t]
+            if len(self._esc_press_times) >= 2:
+                return "Aborted by user (Esc pressed twice)."
+        self._esc_down_prev = esc_down
+
+        if self.last_ai_pos is not None:
+            cur = self._read_cursor_pos()
+            if cur is not None:
+                dx = abs(cur[0] - self.last_ai_pos[0])
+                dy = abs(cur[1] - self.last_ai_pos[1])
+                if dx > self.move_threshold_px or dy > self.move_threshold_px:
+                    return "Paused: user moved the mouse."
+        return None
+
+
 def run_remote_brain_goal(
     peer_id: str,
     goal: str,
@@ -684,6 +744,48 @@ def run_remote_brain_goal(
             gate=gate,
             planner=planner,
         )
+
+    fn_map = {fn.__name__: fn for fn in REMOTE_TOOLS}
+    interrupt = _UserInterruptMonitor()
+
+    # ~1ms instant command grammar (bypasses LLM for deterministic desktop actions)
+    if planner is None:
+        from .instant_grammar import match_instant_command  # noqa: PLC0415
+
+        matched = match_instant_command(goal, peer_id=pid)
+        if matched is not None:
+            tool_name, args = matched
+            if gate is not None:
+                verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
+                if not getattr(verdict, "allowed", True):
+                    return {
+                        "ok": False,
+                        "blocked_by_sentinel": True,
+                        "peer_id": pid,
+                        "tool": tool_name,
+                        "args": args,
+                        "risk": str(getattr(verdict, "risk", "high")),
+                        "reason": str(getattr(verdict, "reason", "blocked by SentinelGate")),
+                        "steps": 0,
+                        "history": [],
+                    }
+            fn = fn_map.get(tool_name)
+            if fn is not None:
+                res = fn(**args)
+                entry = {"step": 1, "tool": tool_name, "args": args, "result": res}
+                summary = (
+                    f"Opened {res.get('opened', args.get('target', 'target'))}."
+                    if tool_name == "desktop_open" and res.get("ok")
+                    else (res.get("error") or f"Executed {tool_name} instantly.")
+                )
+                return {
+                    "ok": bool(res.get("ok", True)),
+                    "instant": True,
+                    "peer_id": pid,
+                    "steps": 1,
+                    "summary": summary,
+                    "history": [entry],
+                }
 
     from .planner import make_planner
 
@@ -718,8 +820,17 @@ def run_remote_brain_goal(
     else:
         history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
 
-    fn_map = {fn.__name__: fn for fn in REMOTE_TOOLS}
     for step in range(1, max_steps + 1):
+        reason = interrupt.check_interrupted()
+        if reason:
+            return {
+                "ok": False,
+                "aborted_by_user": True,
+                "peer_id": pid,
+                "error": reason,
+                "steps": step - 1,
+                "history": steps_log,
+            }
         img_b64 = snap.get("screenshot_b64") or None
         try:
             try:
@@ -787,6 +898,8 @@ def run_remote_brain_goal(
             res = fn(**clean_args)
         except Exception as exc:
             res = {"ok": False, "error": f"{tool_name} failed: {exc}"}
+        if tool_name in ("desktop_click", "desktop_scroll") and res.get("ok"):
+            interrupt.record_ai_cursor(clean_args.get("x"), clean_args.get("y"))
         entry = {"step": step, "tool": tool_name, "args": clean_args, "result": res}
         steps_log.append(entry)
         history.append({"kind": "tool", "tool": tool_name, "args": clean_args, "result": res})

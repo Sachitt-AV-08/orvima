@@ -120,6 +120,48 @@ def test_remote_relay_websocket_and_api(monkeypatch) -> None:
     assert brain_res.json()["peer_id"] == "daemon:pixel"
 
 
+def test_instant_grammar_and_safety_interrupts(monkeypatch) -> None:
+    from orvima.instant_grammar import match_instant_command
+
+    assert match_instant_command("Hey Orvima, please open notepad.") == (
+        "desktop_open",
+        {"target": "notepad", "peer_id": "local:desktop"},
+    )
+    assert match_instant_command("scroll down a little") == (
+        "desktop_scroll",
+        {"delta": -2, "peer_id": "local:desktop"},
+    )
+    assert match_instant_command("next tab") == (
+        "desktop_hotkey",
+        {"keys": ["ctrl", "tab"], "peer_id": "local:desktop"},
+    )
+    assert match_instant_command("press ctrl+c") == (
+        "desktop_hotkey",
+        {"keys": ["ctrl", "c"], "peer_id": "local:desktop"},
+    )
+    assert match_instant_command("type Hello World!") == (
+        "desktop_type",
+        {"text": "Hello World!", "submit": False, "peer_id": "local:desktop"},
+    )
+    assert match_instant_command("summarize the PDF on my screen and email it") is None
+
+    # Verify instant path executes without invoking planner
+    monkeypatch.setattr(remote_desktop, "desktop_open", lambda target="", peer_id="local:desktop": {"ok": True, "opened": target})
+    out = remote_desktop.run_remote_brain_goal("local:desktop", "open notepad")
+    assert out["ok"] is True
+    assert out["instant"] is True
+    assert out["steps"] == 1
+
+    # Verify double-Esc kill-switch triggers on second press within 0.8s
+    mon = remote_desktop._UserInterruptMonitor()
+    states = iter([True, False, True])
+    monkeypatch.setattr(mon, "_is_esc_down", lambda: next(states))
+    monkeypatch.setattr(mon, "_read_cursor_pos", lambda: None)
+    assert mon.check_interrupted(now=1.0) is None
+    assert mon.check_interrupted(now=1.1) is None
+    assert "Esc pressed twice" in (mon.check_interrupted(now=1.2) or "")
+
+
 def test_real_sentinel_gate_on_android_and_desktop_tools() -> None:
     from orvima.sentinel_gate import make_gate
 
