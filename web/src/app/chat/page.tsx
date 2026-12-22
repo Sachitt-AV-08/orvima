@@ -367,7 +367,7 @@ export default function OrvimaChatPage() {
   const [remotePeers, setRemotePeers] = useState<{ id: string; kind: string; hostname: string; screen: string }[]>([]);
   const [activePeer, setActivePeer] = useState("local:desktop");
   const [pendingApprovals, setPendingApprovals] = useState<LiveApproval[]>([]);
-  const [gateStatus, setGateStatus] = useState("on");
+  const [gateStatus, setGateStatus] = useState("unknown");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<"screen" | "artifact" | "gate">("artifact");
   const [artifact, setArtifact] = useState<GeneratedArtifact | null>(null);
@@ -457,17 +457,51 @@ export default function OrvimaChatPage() {
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [modeMenuOpen]);
 
+  // Kept apart from syncBackend: that one waits on model discovery, which can
+  // take seconds, and someone may be waiting for this answer.
+  const syncApprovals = useCallback(async () => {
+    const key = orvimaApiKey.trim();
+    const auth = { headers: key ? { "X-API-Key": key } : undefined };
+    const [aRes, dRes] = await Promise.all([
+      fetch(`${normalizedBackend}/api/approvals?gate=1`, auth).catch(() => null),
+      fetch(`${normalizedBackend}/api/device/approvals`, auth).catch(() => null),
+    ]);
+    const readJson = async (res: Response | null) => (res && res.ok ? await res.json().catch(() => null) : null);
+    const [aJson, dJson] = await Promise.all([readJson(aRes), readJson(dRes)]);
+    const toCard = (item: Record<string, unknown>, id: unknown, device: boolean): LiveApproval => {
+      const args = (item.args || {}) as Record<string, unknown>;
+      const tool = String(item.tool || "action");
+      const what = args.target_label || args.text || args.target || args.keys || args.key || args.selector || args.url;
+      return {
+        id: String(id || ""),
+        tool,
+        risk: String(item.risk || "outward"),
+        reason: String(item.reason || "Waiting for your OK"),
+        target: `${tool.replace(/^(browse|desktop|android)_/, "").replace(/_/g, " ")}${what ? ` "${what}"` : ""}`,
+        device,
+      };
+    };
+    setGateStatus(aJson ? (aJson.available ? "on" : "off") : "unknown");
+    setPendingApprovals([
+      ...(dJson?.pending || []).map((i: Record<string, unknown>) => toCard(i, i.approval_id, true)),
+      ...(aJson?.approvals || []).map((i: Record<string, unknown>) => toCard(i, i.id, false)),
+    ]);
+  }, [normalizedBackend, orvimaApiKey]);
+
   const syncBackend = useCallback(async () => {
+    const key = orvimaApiKey.trim();
+    const auth = { headers: key ? { "X-API-Key": key } : undefined };
     try {
-      const [hRes, bRes, pRes, aRes] = await Promise.all([
-        fetch(`${normalizedBackend}/api/health`),
-        fetch(`${normalizedBackend}/api/brain`).catch(() => null),
-        fetch(`${normalizedBackend}/api/remote/peers`).catch(() => null),
-        fetch(`${normalizedBackend}/api/approvals`).catch(() => null),
-      ]);
+      const hRes = await fetch(`${normalizedBackend}/api/health`);
       const hJson = await hRes.json().catch(() => ({}));
       const isOk = Boolean(hRes.ok && hJson.ok);
       setOnline(isOk);
+      // Model discovery below can take seconds; don't keep saying "offline" meanwhile.
+      if (isOk) setActiveEngineLabel((label) => (label === "Local daemon offline" ? "Finding models" : label));
+      const [bRes, pRes] = await Promise.all([
+        fetch(`${normalizedBackend}/api/brain`).catch(() => null),
+        fetch(`${normalizedBackend}/api/remote/peers`, auth).catch(() => null),
+      ]);
 
       if (bRes && bRes.ok) {
         const bJson = await bRes.json().catch(() => ({}));
@@ -501,34 +535,24 @@ export default function OrvimaChatPage() {
           }
         }
       }
-
-      if (aRes && aRes.ok) {
-        const aJson = await aRes.json().catch(() => ({}));
-        if (aJson.gate_status) setGateStatus(String(aJson.gate_status));
-        const list = Array.isArray(aJson.pending) ? aJson.pending : [];
-        setPendingApprovals(
-          list.map((item: Record<string, unknown>) => ({
-            id: String(item.id || ""),
-            tool: String(item.tool || "action"),
-            risk: String(item.risk || "outward"),
-            reason: String(item.reason || "Awaiting human verification"),
-            target: String(
-              (item.args as Record<string, unknown> | undefined)?.target ||
-                (item.args as Record<string, unknown> | undefined)?.selector ||
-                "session"
-            ),
-          }))
-        );
-      }
     } catch {
       setOnline(false);
       setActiveEngineLabel("Local daemon offline");
     }
-  }, [normalizedBackend, activePeer]);
+  }, [normalizedBackend, activePeer, orvimaApiKey]);
 
   useEffect(() => {
     syncBackend();
   }, [syncBackend]);
+
+  // A hold can appear at any moment, so keep asking while the page is visible.
+  useEffect(() => {
+    syncApprovals();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) syncApprovals();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [syncApprovals]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -618,15 +642,39 @@ export default function OrvimaChatPage() {
     setModeMenuOpen(false);
   }
 
+  function describeDeviceRun(data: Record<string, unknown>) {
+    if (data.blocked_by_sentinel) {
+      return `**Waiting for your OK.** ${data.reason}. Approve or deny it above the message box.`;
+    }
+    return `${data.summary || data.error || "Completed"} (steps: ${data.steps ?? 0})`;
+  }
+
   async function resolveApproval(reqId: string, decision: "approve" | "deny") {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (orvimaApiKey.trim()) headers["X-API-Key"] = orvimaApiKey.trim();
-    await fetch(`${normalizedBackend}/api/approvals/${encodeURIComponent(reqId)}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ decision }),
-    }).catch(() => {});
-    await syncBackend();
+    const held = pendingApprovals.find((a) => a.id === reqId);
+    const threadId = activeThread.id;
+    // Gone at once, so a second press cannot answer it twice.
+    setPendingApprovals((list) => list.filter((a) => a.id !== reqId));
+    const say = (content: string, role: "assistant" | "error") =>
+      updateThread(threadId, (t) => ({
+        ...t,
+        messages: [...t.messages, { id: `appr-${reqId}`, role, content, ts: new Date().toISOString() }],
+      }));
+    try {
+      const base = held?.device ? "/api/device/approvals/" : "/api/approvals/";
+      const res = await fetch(`${normalizedBackend}${base}${encodeURIComponent(reqId)}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ approved: decision === "approve" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      if (held?.device) say(describeDeviceRun(data), "assistant");
+    } catch (err) {
+      say(`Your answer did not go through: ${err instanceof Error ? err.message : "network error"}`, "error");
+    }
+    await syncApprovals();
   }
 
   function stopStreaming() {
@@ -748,9 +796,7 @@ export default function OrvimaChatPage() {
         if (!res.ok) {
           throw new Error(data.detail || data.error || `HTTP ${res.status}`);
         }
-        const out = data.blocked_by_sentinel
-          ? `**Held by SentinelGate (${data.risk})**: ${data.reason}\n\nTarget tool: \`${data.tool}\``
-          : `${data.summary || data.error || "Completed"} (steps: ${data.steps ?? 0})`;
+        const out = describeDeviceRun(data);
         updateThread(threadId, (t) => ({
           ...t,
           messages: t.messages.map((m) =>
@@ -759,7 +805,7 @@ export default function OrvimaChatPage() {
               : m
           ),
         }));
-        await syncBackend();
+        await syncApprovals();
         return;
       }
 
@@ -1058,7 +1104,7 @@ export default function OrvimaChatPage() {
             </svg>
             <div className="flex justify-between font-mono text-[10px] text-[#7c869b]">
               <span className="truncate">{workerGpu ? "5070 · pi" : activeEngineLabel}</span>
-              <span>0B exfil</span>
+              <span>{online ? "connected" : "not connected"}</span>
             </div>
           </div>
         </div>
@@ -1171,7 +1217,7 @@ export default function OrvimaChatPage() {
               />
               <input
                 type="password"
-                aria-label="Orvima API Key"
+                aria-label="Owner token or Orvima API key"
                 value={orvimaApiKey}
                 onChange={(e) => {
                   setOrvimaApiKey(e.target.value);
@@ -1181,7 +1227,7 @@ export default function OrvimaChatPage() {
                     // ignore
                   }
                 }}
-                placeholder="Optional orv_... key"
+                placeholder="Owner token, or orv_... key"
                 className="rounded-xl border border-[#23293a] bg-[#08090f] px-3 py-1.5 font-mono text-[11px] text-[#f2f4f8]"
               />
               <button
@@ -1241,7 +1287,7 @@ export default function OrvimaChatPage() {
 
                   <div className="space-y-1.5">
                     <h1 className="text-xl font-semibold tracking-tight text-[#f4f6fa]">
-                      one prompt. any device. zero leaks.
+                      One prompt. Any device. It asks first.
                     </h1>
                     <p className="mx-auto max-w-md text-xs leading-relaxed text-[#8a94a8]">
                       Switch modes cleanly inside the dropdown below—stream local GPU code, build live HTML previews, render 3D CAD, or run Chrome &amp; Android behind SentinelGate.
@@ -1446,7 +1492,7 @@ export default function OrvimaChatPage() {
                   </div>
                   <div className="min-w-0">
                     <div className="font-semibold text-[#f4f6fa]">
-                      sentinel hold · {firstApproval.tool} ({firstApproval.risk})
+                      Orvima needs your OK: {firstApproval.target}
                     </div>
                     <div className="truncate text-[11px] text-[#8a94a8]">{firstApproval.reason}</div>
                   </div>
@@ -1457,7 +1503,7 @@ export default function OrvimaChatPage() {
                     onClick={() => resolveApproval(firstApproval.id, "deny")}
                     className="rounded-full border border-[#263354] bg-[#13192e] px-3 py-1.5 font-mono text-[11px] font-medium text-[#818cf8]"
                   >
-                    deny
+                    Deny
                   </button>
                   <button
                     type="button"
@@ -1466,14 +1512,18 @@ export default function OrvimaChatPage() {
                     onMouseLeave={cancelHold}
                     onTouchStart={() => startHoldApprove(firstApproval.id)}
                     onTouchEnd={cancelHold}
-                    onDoubleClick={() => resolveApproval(firstApproval.id, "approve")}
+                    onKeyDown={(e) => {
+                      if ((e.key === "Enter" || e.key === " ") && !e.repeat) startHoldApprove(firstApproval.id);
+                    }}
+                    onKeyUp={cancelHold}
+                    onBlur={cancelHold}
                     className="relative overflow-hidden rounded-full bg-[#3b82f6] px-4 py-1.5 font-mono text-[11px] font-semibold text-[#f8fafc]"
                   >
                     {holdProgress > 0 && (
                       <span style={{ width: `${holdProgress}%` }} className="absolute inset-y-0 left-0 bg-white/30" />
                     )}
                     <span className="relative z-10">
-                      {holdProgress > 0 ? `holding ${holdProgress}%` : "hold to approve"}
+                      {holdProgress > 0 ? `holding ${holdProgress}%` : "Hold to approve"}
                     </span>
                   </button>
                 </div>
@@ -1736,7 +1786,13 @@ export default function OrvimaChatPage() {
             <div className="flex items-center justify-between px-2 text-[11px] text-[#5c667a]">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="h-3 w-3 text-[#4ec9a0]" />
-                <span>Safety guard {gateStatus} · Private on your devices</span>
+                <span>
+                  {gateStatus === "on"
+                    ? "Asks before risky actions"
+                    : online
+                      ? "Safety check unavailable: add your owner token in settings"
+                      : "Not connected"}
+                </span>
               </span>
               <span className="hidden sm:inline">Enter to send · Shift+Enter for new line</span>
             </div>
@@ -1759,7 +1815,10 @@ export default function OrvimaChatPage() {
         pendingApprovals={pendingApprovals}
         gateStatus={gateStatus}
         onResolveApproval={resolveApproval}
-        onRefresh={syncBackend}
+        onRefresh={() => {
+          syncBackend();
+          syncApprovals();
+        }}
       />
     </div>
   );

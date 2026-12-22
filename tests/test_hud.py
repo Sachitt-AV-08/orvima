@@ -227,3 +227,4 @@ def test_ide_endpoints_and_app_cli(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("uvicorn.run", lambda *a, **kw: None)
     monkeypatch.setattr(cli, "_open_app_window", lambda _u: None)
     assert cli.main(["app", "--mode", "demo", "--port", "8398"]) == 0
+    api.set_default_session_mode(None)

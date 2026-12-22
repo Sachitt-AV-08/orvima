@@ -50,7 +50,7 @@ from orvima.sentinel_gate import SentinelGate  # noqa: E402
 
 
 class _SyncASGIClient:
-    def __init__(self, app, base_url: str = "http://testserver"):
+    def __init__(self, app, base_url: str = "http://127.0.0.1:8301"):
         self.app = app
         self.base_url = base_url
 

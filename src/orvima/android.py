@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from . import device_approvals
 from .android_daemon import HUB as DAEMON_HUB
 
 _BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
@@ -249,7 +250,10 @@ def _restore_a11y(serial: str, state: tuple[str | None, str | None]) -> None:
                 prev_services, device=serial, check=False,
             )
         if prev_enabled in ("0", "1"):
-            _adb("shell", "settings", "put", "secure", "accessibility_enabled", prev_enabled, device=serial, check=False)
+            _adb(
+                "shell", "settings", "put", "secure", "accessibility_enabled",
+                prev_enabled, device=serial, check=False,
+            )
     except Exception:
         pass
 
@@ -761,6 +765,7 @@ def run_android_goal(
     max_steps: int = 12,
     gate: Any = None,
     planner: Any = None,
+    _state: dict[str, Any] | None = None,
 ) -> dict:
     """Drive an Android phone towards `goal` using any Gemini, Claude, OpenAI, or Bhaasm key."""
     if planner is None:
@@ -770,19 +775,13 @@ def run_android_goal(
         if matched is not None:
             tool_name, args = matched
             if gate is not None:
-                verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
+                # The user dictated this exact action, so only destructive ones are held.
+                verdict = gate.check(tool_name, args, plan=goal, user_requested=True)
                 if not getattr(verdict, "allowed", True):
-                    return {
-                        "ok": False,
-                        "blocked_by_sentinel": True,
-                        "device": device,
-                        "tool": tool_name,
-                        "args": args,
-                        "risk": str(getattr(verdict, "risk", "high")),
-                        "reason": str(getattr(verdict, "reason", "blocked by SentinelGate")),
-                        "steps": 0,
-                        "history": [],
-                    }
+                    held = device_approvals.hold(
+                        tool_name, args, verdict, lambda: run_android_goal(goal, device=device, gate=None)
+                    )
+                    return {**held, "device": device, "steps": 0, "history": []}
             res = call_android_tool(tool_name, args, device=device)
             return {
                 "ok": bool(res.get("ok", True)),
@@ -805,17 +804,22 @@ def run_android_goal(
         system_prompt=_ANDROID_SYSTEM_PROMPT,
     )
     serial = device or ""
-    history: list[dict[str, Any]] = []
-    steps_log: list[dict[str, Any]] = []
+    # `_state` carries a run that stopped for approval; its held step is approved.
+    approved = _state["decision"] if _state else None
+    history: list[dict[str, Any]] = _state["history"] if _state else []
+    steps_log: list[dict[str, Any]] = _state["steps_log"] if _state else []
+    first_step = _state["step"] if _state else 1
 
-    # Prime step 0 with initial screen snapshot so the planner never flies blind
-    initial = android_snapshot(device=serial)
-    history.append({"kind": "tool", "tool": "android_snapshot", "args": {"device": serial}, "result": initial})
+    # Prime step 0 with initial screen snapshot so the planner never flies blind.
+    # A resumed run keeps the refs the human was asked about, so it skips this.
+    initial = {"ok": True, "device": serial} if _state else android_snapshot(device=serial)
+    if not _state:
+        history.append({"kind": "tool", "tool": "android_snapshot", "args": {"device": serial}, "result": initial})
     if not initial.get("ok") and not planner:
         return {"ok": False, "error": initial.get("error", "android snapshot failed"), "steps": steps_log}
     serial = str(initial.get("device") or serial)
 
-    for step in range(1, max_steps + 1):
+    for step in range(first_step, max_steps + 1):
         img_b64 = None
         if include_vision and serial:
             sc = android_screenshot(device=serial, return_b64=True)
@@ -824,7 +828,7 @@ def run_android_goal(
 
         try:
             try:
-                decision = active_planner.decide(goal, history, image_b64=img_b64)
+                decision = approved or active_planner.decide(goal, history, image_b64=img_b64)
             except TypeError:
                 decision = active_planner.decide(goal, history)
         except Exception as exc:
@@ -848,26 +852,34 @@ def run_android_goal(
         tool_name = str(decision.get("tool", ""))
         args = dict(decision.get("args") or {})
 
-        if gate is not None:
+        if approved is not None:
+            approved = None
+        elif gate is not None:
             gate_args = dict(args)
-            if tool_name in ("android_tap", "android_type") and gate_args.get("target") and serial:
+            labelled = ("android_tap", "android_long_press", "android_type")
+            if tool_name in labelled and gate_args.get("target") and serial:
                 node_map = _LAST_REFS.get(serial) or {}
                 node = node_map.get(str(gate_args["target"]))
                 if node and node.get("label"):
                     gate_args["target_label"] = node["label"]
             verdict = gate.check(tool_name, gate_args, plan=goal, user_requested=False)
             if not getattr(verdict, "allowed", True):
-                return {
-                    "ok": False,
-                    "blocked_by_sentinel": True,
-                    "device": serial,
-                    "tool": tool_name,
-                    "args": args,
-                    "risk": str(getattr(verdict, "risk", "high")),
-                    "reason": str(getattr(verdict, "reason", "blocked by SentinelGate")),
-                    "steps": step - 1,
-                    "history": steps_log,
-                }
+                state = {"decision": decision, "history": history, "steps_log": steps_log, "step": step}
+                held = device_approvals.hold(
+                    tool_name,
+                    args,
+                    verdict,
+                    lambda state=state: run_android_goal(
+                        goal,
+                        device=serial,
+                        include_vision=include_vision,
+                        max_steps=max_steps,
+                        gate=gate,
+                        planner=active_planner,
+                        _state=state,
+                    ),
+                )
+                return {**held, "device": serial, "steps": step - 1, "history": steps_log}
 
         res = call_android_tool(tool_name, args, device=serial)
         entry = {"step": step, "tool": tool_name, "args": args, "result": res}
@@ -876,7 +888,12 @@ def run_android_goal(
         if tool_name != "android_snapshot" and serial:
             refreshed = android_snapshot(device=serial)
             if refreshed.get("ok"):
-                history.append({"kind": "tool", "tool": "android_snapshot", "args": {"device": serial}, "result": refreshed})
+                history.append({
+                    "kind": "tool",
+                    "tool": "android_snapshot",
+                    "args": {"device": serial},
+                    "result": refreshed,
+                })
 
     return {
         "ok": False,

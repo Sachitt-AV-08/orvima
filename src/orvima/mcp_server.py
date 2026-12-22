@@ -75,6 +75,14 @@ def parse_packs(packs: str | None) -> frozenset[str]:
     return frozenset(chosen & ALL_PACKS) or CORE_PACKS
 
 
+#: Tools without a browser that still act on the world, so they pass the gate.
+_GUARDED_TOOLS = frozenset({"mail_send", "whatsapp_send", "whatsapp_react", "voice_call_phone"})
+
+
+def _needs_guard(tool_name: str) -> bool:
+    return tool_name in _GUARDED_TOOLS or tool_name.startswith(("desktop_", "android_"))
+
+
 def _annotations_for(tool_name: str):
     """Build `ToolAnnotations` for a tool, or None if this SDK lacks them.
 
@@ -169,6 +177,9 @@ def _bind_callable(
                 if arglist
                 else f"def the_tool({callsig}):\n    return __fn(__browser)\n"
             )
+    elif guard is not None and _needs_guard(exposed_name):
+        extra = f", {arglist}" if arglist else ""
+        body = f"def the_tool({callsig}):\n    return __guard.execute_tool(__tool_name, __fn{extra})\n"
     else:
         body = (
             f"def the_tool({callsig}):\n    return __fn({arglist})\n"
@@ -238,14 +249,16 @@ def register_tools(server: Any, sess: Any, *, guard: McpGuard | None = None) -> 
     return _register_group(server, tools.TOOLS, strip_prefix="tool_", sess=sess, guard=guard)
 
 
-def register_mail_tools(server: Any) -> bool:
+def register_mail_tools(server: Any, *, guard: McpGuard | None = None) -> bool:
     """Register every mail tool on `server`. Returns whether hints were attached."""
-    return _register_group(server, mail.MAIL_TOOLS)
+    return _register_group(server, mail.MAIL_TOOLS, guard=guard)
 
 
-def register_module_tools(server: Any, tool_list: tuple, prefix: str = "") -> bool:
+def register_module_tools(
+    server: Any, tool_list: tuple, prefix: str = "", *, guard: McpGuard | None = None
+) -> bool:
     """Register a module's tools on the server. Returns whether hints were attached."""
-    return _register_group(server, tool_list)
+    return _register_group(server, tool_list, guard=guard)
 
 
 def register_prompts(server: Any) -> bool:
@@ -328,7 +341,7 @@ def run(
             file=sys.stderr,
         )
 
-    if "mail" in selected and not register_mail_tools(server):
+    if "mail" in selected and not register_mail_tools(server, guard=guard):
         print(
             "orvima: this mcp SDK predates tool annotations for mail tools.",
             file=sys.stderr,
@@ -357,7 +370,7 @@ def run(
             else:
                 print(f"orvima: {mod_name} tools disabled. Install orvima[mcp] to enable.", file=sys.stderr)
             continue
-        if not register_module_tools(server, mod_tools):
+        if not register_module_tools(server, mod_tools, guard=guard):
             print(
                 f"orvima: this mcp SDK predates tool annotations for {mod_name} tools.",
                 file=sys.stderr,

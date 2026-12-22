@@ -17,6 +17,14 @@ web/out/
 web/next-env.d.ts
 npm-debug.log*
 
+# --- secrets
+.env
+.env.*
+!.env.example
+
+# --- android
+android-daemon/.gradle/
+
 # --- local state
 .parley/
 .hallmark/

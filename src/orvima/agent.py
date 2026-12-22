@@ -20,6 +20,7 @@ import re
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -289,8 +290,15 @@ class AgentLoop:
                 # Operator pause control, not an approval gate: _paused starts
                 # signalled, so this returns immediately unless somebody pauses
                 # the run. Authorisation is _authorise's job, below.
-                sess._paused.wait()
+                while not sess._paused.wait(0.25):
+                    if sess.status == "cancelled":
+                        break
+                if sess.status == "cancelled":
+                    return self._cancelled(step - 1, goal)
                 decision = self.planner.decide(goal, self.history)
+                if sess.status == "cancelled":
+                    # Cancelled while the model was thinking: do not act on it.
+                    return self._cancelled(step - 1, goal)
                 if decision.get("done"):
                     summary = decision.get("summary", "done")
                     sess.log("summary", summary=summary)
@@ -308,10 +316,15 @@ class AgentLoop:
                 name = decision["tool"]
                 args = decision.get("args", {})
 
-                # Extract user_requested flag for strong-request override
-                user_requested = args.pop("user_requested", False)
+                # Only a person can say "the user asked for this". The planner
+                # reads web pages, and a page can tell it to add this flag, so
+                # its own claim is dropped instead of lifting the gate.
+                if args.pop("user_requested", None) is not None:
+                    sess.log("ignored_override", step=step, tool=name)
 
-                if not self._authorise(step, name, args, user_requested):
+                if not self._authorise(step, name, args):
+                    if sess.status == "cancelled":
+                        return self._cancelled(step, goal)
                     # The gate asked a human and the answer was no. Not an
                     # error: the run ends cleanly, because "I will not do that"
                     # is a complete answer to "do this task".
@@ -357,6 +370,19 @@ class AgentLoop:
             sess.bus.emit({"type": "status", "status": "error"})
             sess.log("error", error=str(exc))
             return {"ok": False, "error": str(exc)}
+
+    def _cancelled(self, steps: int, goal: str) -> dict:
+        sess = self.session
+        sess.bus.emit({"type": "status", "status": "cancelled"})
+        sess.log("cancelled", step=steps)
+        return {
+            "ok": False,
+            "cancelled": True,
+            "steps": steps,
+            "attempts": self.attempts,
+            "goal": goal,
+            "summary": "cancelled",
+        }
 
     def _try_errand(self, goal: str) -> dict | None:
         """Consult Errands' recipe registry before any generative planning.
@@ -620,7 +646,29 @@ class SessionStore:
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Lock()
 
+    def _free_the_profile(self) -> None:
+        """Make room for a new real browser: one profile can be open only once.
+
+        A finished session keeps its browser so its last page can be looked at.
+        That must not stop the next one from starting, but a session still in
+        use is never taken over.
+        """
+        for old in self.list():
+            if not isinstance(old.browser, ThreadedBrowser) or old.browser._closed:
+                continue
+            if old.status in ("done", "denied", "error", "cancelled"):
+                old.close()
+            else:
+                from .errors import BrowserError
+
+                raise BrowserError(
+                    f"session {old.id} is still using the browser ({old.status}). Finish or delete it first, "
+                    "or set ORVIMA_PROFILE to another folder for a separate browser."
+                )
+
     def create(self, mode: str, start_url: str = "", goal: str = "") -> Session:
+        if mode != "demo" and not os.environ.get("ORVIMA_ATTACH"):
+            self._free_the_profile()
         sess = Session(
             id=str(uuid.uuid4()),
             mode=mode,
@@ -648,6 +696,8 @@ class SessionStore:
         with self._lock:
             sess = self._sessions.pop(session_id, None)
         if sess is not None:
+            # A run may still be going; without this it carries on, unseen.
+            sess.status = "cancelled"
             sess.close()
 
     def close_all(self) -> None:
@@ -656,13 +706,10 @@ class SessionStore:
 
 
 class LazyBrowser:
-    """Defer browser creation until the first use in the calling thread.
+    """The session's browser, or one opened on first use if it has none.
 
-    Playwright's sync API is tied to the thread/loop that creates it. Creating
-    the browser eagerly during session construction (often in an HTTP worker
-    thread) and then reusing it in an agent or MCP server thread reintroduces
-    that cross-thread failure. Lazy creation moves ownership to the worker that
-    actually drives the browser.
+    It used to open its own every time. The session already had one on the same
+    profile, and a profile can only be open once, so real MCP calls failed.
     """
 
     def __init__(self, session: Session) -> None:
@@ -674,7 +721,9 @@ class LazyBrowser:
         if self._browser is None:
             with self._lock:
                 if self._browser is None:
-                    self._browser = _make_browser(self._session.mode, self._session.start_url)
+                    self._browser = getattr(self._session, "browser", None) or _make_browser(
+                        self._session.mode, self._session.start_url
+                    )
         return self._browser
 
     def __getattr__(self, name: str) -> Any:
@@ -692,6 +741,71 @@ class LazyBrowser:
                 pass
 
 
+class ThreadedBrowser:
+    """Runs every call to a browser on the one thread that created it.
+
+    Playwright's sync API only works on its own thread. A session is created by
+    an HTTP request, driven by the agent's thread, photographed by another
+    request and inspected by the gate, so without this a real session failed as
+    soon as a second thread touched it.
+    """
+
+    def __init__(self, factory: Any) -> None:
+        self._factory = factory
+        self._real: Any = None
+        self._closed = False
+        self._owner: int | None = None
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orvima-browser")
+
+    def _on_owner(self, fn: Any) -> Any:
+        if threading.get_ident() == self._owner:
+            return fn()  # already there: queueing would wait for itself
+        if self._closed:
+            from .errors import BrowserError
+
+            raise BrowserError("the browser for this session is closed")
+        return self._pool.submit(fn).result()
+
+    def _target(self) -> Any:
+        if self._real is None:
+            self._owner = threading.get_ident()
+            self._real = self._factory()
+        return self._real
+
+    def start(self) -> None:
+        """Open the browser now, so a failure to launch is reported here."""
+        try:
+            self._on_owner(self._target)
+        except BaseException:
+            self._closed = True
+            self._pool.shutdown(wait=False)
+            raise
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        value = self._on_owner(lambda: getattr(self._target(), name))
+        if not callable(value):
+            return value
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            return self._on_owner(lambda: value(*args, **kwargs))
+
+        return call
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        done = None
+        if self._real is not None:
+            done = self._pool.submit(self._real.close)
+        self._closed = True
+        self._pool.shutdown(wait=False)
+        if done is not None:
+            # An action in progress finishes first; do not wait for it forever.
+            done.result(timeout=20)
+
+
 def _make_browser(mode: str, start_url: str = "") -> Any:
     if mode == "demo":
         from .demo import DemoBrowser
@@ -704,6 +818,12 @@ def _make_browser(mode: str, start_url: str = "") -> Any:
     # POST /api/sessions with start_url set was ignored and every real session
     # began at example.com regardless of what the client requested.
     target = start_url or os.environ.get("ORVIMA_START_URL", "") or ""
-    browser = BrowserController(base_url=target) if target else BrowserController()
+
+    def launch() -> Any:
+        controller = BrowserController(base_url=target) if target else BrowserController()
+        controller.start()
+        return controller
+
+    browser = ThreadedBrowser(launch)
     browser.start()
     return browser

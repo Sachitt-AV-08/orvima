@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-pytest.importorskip("sentinel", reason="sentinel not on path")
+pytest.importorskip("orvima.sentinel")
 pytest.importorskip("httpx", reason="httpx unavailable")
 pytest.importorskip("anyio", reason="anyio unavailable")
 
@@ -29,7 +29,7 @@ from orvima.sentinel_gate import make_gate  # noqa: E402
 
 
 class _SyncASGIClient:
-    def __init__(self, app, base_url: str = "http://testserver"):
+    def __init__(self, app, base_url: str = "http://127.0.0.1:8301"):
         self.app = app
         self.base_url = base_url
 

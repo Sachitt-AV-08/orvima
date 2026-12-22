@@ -124,6 +124,15 @@ class McpGuard:
             return
         self.trace_writer.emit(etype, data, span=span)
 
+    def execute_tool(self, tool_name: str, fn: Callable[..., dict[str, Any]], *args: Any) -> dict[str, Any]:
+        """Run a tool that has no browser (PC, phone, mail, chat) through the same gate."""
+
+        def _without_browser(_browser: Any, *a: Any) -> dict[str, Any]:
+            return fn(*a)
+
+        _without_browser.__signature__ = inspect.signature(fn)  # type: ignore[attr-defined]
+        return self.execute_browser(tool_name, _without_browser, None, *args)
+
     def execute_browser(
         self,
         tool_name: str,
@@ -213,8 +222,8 @@ class McpGuard:
                 "degraded": res.degraded,
                 "trace_id": self.trace_id,
                 "hint": (
-                    "Action held by SentinelGate. Approve via Orvima dashboard/phone UI "
-                    "or disable with ORVIMA_SENTINEL=off."
+                    "Action held by SentinelGate. Ask the user to approve it at http://127.0.0.1:8301/phone, then "
+                    "call the same tool again. That page needs the server started with `orvima mcp --watch`."
                 ),
             }
 
