@@ -29,6 +29,16 @@ RETRY_WAITS = (1.0, 3.0, 8.0)
 _RETRY_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
 
 
+#: Told to a model that was meant to get a screenshot but cannot take one.
+_BLIND_NOTE = (
+    "\n\nYou cannot see the screen: this model takes no images. Never guess where something is, "
+    "so do not click by x and y. Open apps, type and use keyboard shortcuts instead, and if the goal "
+    "needs seeing the screen, reply done and say it needs a model that can read images. "
+    "Otherwise carry on to the end. You cannot check the result either: in the summary say which "
+    "keys and text you sent, not that it worked."
+)
+
+
 def _image_mime(image_b64: str) -> str:
     """The real type of an encoded screenshot. Claude refuses a wrong label.
 
@@ -475,7 +485,7 @@ class LLMPlanner(Planner):
                 {"type": "image_url", "image_url": {"url": f"data:{_image_mime(image_b64)};base64,{image_b64}"}},
             ]
         else:
-            user_content = user_text
+            user_content = user_text + (_BLIND_NOTE if image_b64 else "")
         payload: dict = {
             "model": self._model,
             "temperature": 0,
@@ -492,12 +502,16 @@ class LLMPlanner(Planner):
             payload["response_format"] = {"type": "json_object"}
         headers = {"Authorization": f"Bearer {self._key}"}
         resp = httpx.post(self._url, headers=headers, json=payload, timeout=120)
-        if getattr(resp, "status_code", 200) == 400:
+        if getattr(resp, "status_code", 200) in (400, 404, 415, 422):
             # Not every model behind this protocol takes every option. Drop the
             # ones the server names and ask once more.
             said = str(getattr(resp, "text", ""))
             rejected = [k for k in ("temperature", "response_format", "think", "options", "keep_alive") if k in said]
-            if any(payload.pop(k, None) is not None for k in rejected):
+            changed = [payload.pop(k, None) for k in rejected]
+            if isinstance(user_content, list) and "image" in said.lower():
+                payload["messages"][1]["content"] = user_text + _BLIND_NOTE
+                changed.append(True)
+            if any(c is not None for c in changed):
                 resp = httpx.post(self._url, headers=headers, json=payload, timeout=120)
         resp.raise_for_status()
         data = resp.json()

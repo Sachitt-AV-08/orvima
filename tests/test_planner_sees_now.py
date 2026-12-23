@@ -104,3 +104,52 @@ def test_a_click_aimed_in_the_screenshot_lands_on_the_screen(monkeypatch):
     assert "1280x720" in seen[0][1]
     assert "1920" not in "".join(seen[0])  # the size it must not aim by
     assert base64.b64encode(raw).decode()[:40] not in seen[0][0]
+
+
+@pytest.mark.parametrize("status", [400, 404])
+def test_a_text_only_model_is_asked_again_without_the_picture(monkeypatch, status):
+    asked = []
+
+    def post(url, headers=None, json=None, timeout=None):
+        content = json["messages"][1]["content"]
+        asked.append(content)
+        request = httpx.Request("POST", url)
+        if isinstance(content, list):
+            return httpx.Response(status, json={"error": "no endpoint supports image input"}, request=request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]}, request=request)
+
+    monkeypatch.setattr(httpx, "post", post)
+    LLMPlanner(base="http://x", key="k", model="m")._call_openai("sys", "user", JPEG)
+    assert len(asked) == 2
+    assert "cannot see the screen" in asked[1]
+
+
+def test_a_local_model_is_told_it_cannot_see(monkeypatch):
+    asked = []
+
+    def post(url, headers=None, json=None, timeout=None):
+        asked.append(json["messages"][1]["content"])
+        reply = {"choices": [{"message": {"content": "{}"}}]}
+        return httpx.Response(200, json=reply, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    planner = LLMPlanner(base="http://127.0.0.1:11434/v1", key="ollama", model="m")
+    planner._call_openai("sys", "user", JPEG)
+    planner._call_openai("sys", "user", None)
+    assert "cannot see the screen" in asked[0]
+    assert asked[1] == "user"
+
+
+@pytest.mark.parametrize(
+    ("goal", "stops"),
+    [
+        ("Open Notepad", True),
+        ("please launch the calculator", True),
+        ("Make Northlight's invoice from my notes", False),
+        ("open notepad and type hello", False),
+        ("start notepad then save", False),
+        ("", False),
+    ],
+)
+def test_a_short_goal_is_not_finished_just_because_an_app_opened(goal, stops):
+    assert remote_desktop._only_opens(goal) is stops

@@ -746,6 +746,22 @@ def _screen_moved(before: dict[str, Any], after: dict[str, Any], args: dict[str,
         return True
 
 
+def _only_opens(goal: str) -> bool:
+    """Whether opening something is the whole job, so the run can stop there.
+
+    Going by length alone ended "Make Northlight's invoice from my notes" the
+    moment Notepad was open.
+    """
+    words = re.findall(r"[a-z']+", goal.lower())
+    while words and words[0] in ("please", "hey", "orvima", "can", "could", "you"):
+        words.pop(0)
+    return (
+        0 < len(words) <= 6
+        and words[0] in ("open", "launch", "start")
+        and not {"and", "then", "to"} & set(words)
+    )
+
+
 def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
     """A snapshot as the brain should read it: sized like the image it is given.
 
@@ -988,7 +1004,7 @@ def run_remote_brain_goal(
         entry = {"step": step, "tool": tool_name, "args": clean_args, "result": res}
         steps_log.append(entry)
         history.append({"kind": "tool", "tool": tool_name, "args": clean_args, "result": res})
-        if tool_name == "desktop_open" and res.get("ok") and len(goal.split()) <= 6:
+        if tool_name == "desktop_open" and res.get("ok") and _only_opens(goal):
             return {
                 "ok": True,
                 "peer_id": pid,
