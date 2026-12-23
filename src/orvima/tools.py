@@ -374,19 +374,37 @@ def tool_browse_screenshot(browser, *_args, **_kw) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def _passages(text: str, find: str, around: int = 300, most: int = 8) -> list[str]:
+    """The parts of a long text around each mention of a phrase, overlaps joined."""
+    spans: list[list[int]] = []
+    for hit in re.finditer(re.escape(find.strip()), text, re.IGNORECASE):
+        start, end = max(0, hit.start() - around), hit.end() + around
+        if spans and start <= spans[-1][1]:
+            spans[-1][1] = end
+        elif len(spans) == most:
+            break
+        else:
+            spans.append([start, end])
+    return [text[a:b].strip() for a, b in spans]
+
+
 def tool_browse_extract(
     browser,
     selector: str | None = None,
     ref: str | None = None,
     max_chars: int | None = None,
+    find: str | None = None,
 ) -> dict:
-    """Extract text from the first element matching a selector or ref.
+    """Read text: the whole page, or the first element matching a selector or ref.
+
+    With neither, it reads the page's main content. On a long page pass ``find``,
+    a word or phrase, to get only the passages around it.
 
     Reach for this when you know which element holds the answer — a price, a
     heading, the text of one row. If you do not know yet, use
     `browse_snapshot` and pick a ref from what it returned.
 
-    Give it **either** `ref` **or** `selector`, never both. A ref comes from a
+    Give it `ref` or `selector`, never both. A ref comes from a
     snapshot and is only valid for as long as that element is still on the page;
     a reused ref is refused rather than guessed at, so take a fresh snapshot
     rather than retrying an old ref.
@@ -397,14 +415,23 @@ def tool_browse_extract(
     it is clamped, not refused.
     """
     try:
-        sel = _resolve(browser, ref, selector)
-        data = browser.extract(sel)
+        if ref or selector:
+            data = browser.extract(_resolve(browser, ref, selector))
+        else:
+            for sel in ("main", "[role=main]", "article", "body"):
+                data = browser.extract(sel)
+                if str(data.get("text") or "").strip():
+                    break
     except Exception as exc:
         return _error(exc, _candidates(browser))
 
     cap = _clamp(max_chars, 0, EXTRACT_MAX_CHARS, EXTRACT_DEFAULT_CHARS)
     out = dict(data)
     out["ok"] = True
+    if find:
+        passages = _passages(str(out.get("text") or ""), find)
+        out["matches"] = len(passages)
+        out["text"] = "\n...\n".join(passages) or f"{find!r} is not in this text"
     for key in ("text", "value", "html"):
         if key in out and out[key] is not None:
             clipped, total, cut = _truncate_text(out[key], cap)

@@ -45,7 +45,8 @@ _ANDROID_SYSTEM_PROMPT = (
     "Given the user's goal, action history, and current accessibility tree (plus optional screenshot), "
     "return ONLY one JSON object: either "
     '{"tool": "<name>", "args": {...}} for the next action, or '
-    '{"done": true, "summary": "..."} once the goal is complete or safely impossible. '
+    '{"done": true, "summary": "..."} once the goal is complete or safely impossible, '
+    'with "failed": true added if the goal was not reached. '
     "Tools: android_snapshot, android_tap, android_long_press, android_type, android_scroll, android_swipe, "
     "android_key, android_open_app, android_list_apps, android_device_status, android_notifications, "
     "android_volume, android_clipboard, android_open_settings, android_open_url."
@@ -842,7 +843,7 @@ def run_android_goal(
 
         if decision.get("done"):
             return {
-                "ok": True,
+                "ok": not decision.get("failed"),
                 "device": serial,
                 "steps": step - 1,
                 "summary": decision.get("summary", "done"),

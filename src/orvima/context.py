@@ -30,7 +30,7 @@ naming how much went, so a gap is visible rather than inferred.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 #: How many recent steps keep their full result body.
 DEFAULT_DETAIL_STEPS = 6
@@ -41,6 +41,10 @@ DEFAULT_MAX_CHARS = 120_000
 #: Results longer than this are clipped even in the detail window. A single
 #: 4,000-character result should not be able to crowd out four others.
 DEFAULT_MAX_RESULT_CHARS = 1500
+
+#: Text just read from a page is the answer the step was taken for, so the newest
+#: one is shown as long as ``browse_extract`` returns it. Older ones are clipped.
+NEWEST_READING_CHARS = 8500
 
 #: Longest error text kept in the compact form.
 DEFAULT_MAX_ERROR_CHARS = 300
@@ -151,6 +155,9 @@ def render_transcript(
         "their full results are no longer shown]"
     )
     detail_texts = [full_row(row, budget, redact) for row in detail_rows]
+    if detail_rows and detail_rows[-1].get("tool") == "browse_extract":
+        reading = replace(budget, max_result_chars=max(budget.max_result_chars, NEWEST_READING_CHARS))
+        detail_texts[-1] = full_row(detail_rows[-1], reading, redact)
 
     kept_compact: list[str] = []
     for row in rows[:detail_from]:

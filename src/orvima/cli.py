@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import sys
+import time
 import urllib.request
 
 from . import __version__
@@ -317,6 +318,113 @@ def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
         return 0
     finally:
         sess.close()
+
+
+def cmd_keys(action: str, service: str) -> int:
+    """Save or check keys. A key is typed hidden and never printed."""
+    from . import pool  # noqa: PLC0415
+
+    if action == "add":
+        if service not in pool.SERVICE_NAMES:
+            print(f"which one? {', '.join(pool.SERVICE_NAMES)}")
+            return 2
+        import getpass  # noqa: PLC0415
+
+        key = getpass.getpass(f"{service} key (hidden): ").strip()
+        if not key:
+            print("nothing saved")
+            return 1
+        print(f"saved to {pool.save_key(service, key)}")
+        return 0
+    for s in pool.SERVICES:
+        print(f"{s.title:14} {'saved' if pool.saved_key(s) else 'from environment' if pool.key_for(s) else 'no key'}")
+    if action == "test":
+        return _test_keys()
+    return 0
+
+
+def _test_keys() -> int:
+    """Ask every model one tiny question, all at once."""
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    from . import pool  # noqa: PLC0415
+
+    slots = pool.ModelPool.from_keys().slots
+
+    def ask(slot) -> tuple[bool, str]:
+        started = time.monotonic()
+        try:
+            slot.planner().reply("Reply only with JSON.", 'Reply with exactly {"ok": true}')
+            return True, f"works, {time.monotonic() - started:.1f}s"
+        except Exception as exc:
+            return False, pool._rest_for(exc)[2]
+
+    with ThreadPoolExecutor(max_workers=6) as workers:
+        results = list(workers.map(ask, slots))
+    for slot, (_ok, said) in zip(slots, results, strict=True):
+        print(f"  {slot.service.title:14} {slot.model:44} {'pictures' if slot.sees else 'text':9} {said}")
+    return 0 if any(ok for ok, _ in results) else 1
+
+
+def cmd_crew(goal: str, plan_only: bool = False) -> int:
+    """Run a split request here, asking in this terminal before anything risky."""
+    from . import api, device_approvals  # noqa: PLC0415
+    from .crew import Crew  # noqa: PLC0415
+    from .pool import shared_pool  # noqa: PLC0415
+
+    pool = shared_pool()
+    if not pool:
+        print("no AI keys saved. Add one with: orvima keys add gemini")
+        return 2
+    try:
+        crew = Crew(goal, pool=pool, store=api.store, gate=api.get_gate(), judge=api.judge_session)
+    except ValueError as exc:
+        print(exc)
+        return 2
+    if plan_only:
+        for t in crew.split():
+            print(f"{t.id} [{t.kind}] {t.goal}" + (f"  (after {', '.join(t.needs)})" if t.needs else ""))
+        return 0
+
+    def ask(what: str, reason: str) -> bool:
+        try:
+            said = input(f"\nNeeds your OK: {what}\n  {reason}\n  Allow this once? [y/N] ")
+            return said.strip().lower() in ("y", "yes")
+        except EOFError:  # nobody is there to ask
+            return False
+
+    crew.start()
+    shown: dict[str, str] = {}
+    try:
+        while True:
+            finished = bool(crew.ended)
+            for t in crew.tasks:
+                if shown.get(t.id) != t.status:
+                    shown[t.id] = t.status
+                    print(f"{t.status:9} {t.id} [{t.kind}] {t.error or t.goal}")
+            if finished:
+                break
+            mine = {t.session_id for t in crew.tasks if t.session_id}
+            for r in [r for r in crew._gate.pending() if r.session_id in mine]:
+                allowed = ask(f"{r.tool} {_brief(r.args)}", r.reason)
+                if crew._gate.resolve(r.id, allowed) is not None:
+                    api.store.get(r.session_id)._loop.resolve_approval(r.id, allowed)
+            for held in device_approvals.pending():
+                device_approvals.answer(held["approval_id"], ask(f"{held['tool']} {held['args']}", held["reason"]))
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        crew.cancel()
+        print("\nstopping")
+        while not crew.ended:
+            time.sleep(0.1)
+    finally:
+        api.store.close_all()
+    for t in crew.tasks:
+        if t.result:
+            print(f"\n{t.goal}\n  {t.result}")
+    why = f": {crew.error}" if crew.error else ""
+    print(f"\n{crew.status.replace('_', ' ')} in {crew.public()['seconds']}s{why}")
+    return 0 if crew.status == "done" else 1
 
 
 def _brief(data: dict) -> str:
@@ -706,6 +814,14 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--max-steps", type=int, default=20, help="cap on actions before giving up")
     p_run.add_argument("--notify", action="store_true", help="speak a local voice summary when done")
 
+    p_crew = sub.add_parser("crew", help="split one request into tasks and run them side by side")
+    p_crew.add_argument("goal")
+    p_crew.add_argument("--plan", action="store_true", help="show the split and stop")
+
+    p_keys = sub.add_parser("keys", help="save free AI keys for the model pool, or check them")
+    p_keys.add_argument("action", nargs="?", default="list", choices=["list", "add", "test"])
+    p_keys.add_argument("service", nargs="?", default="", help="gemini, openrouter, nvidia or kilo")
+
     p_bench = sub.add_parser("bench", help="measure agent-loop task pass rate (no browser needed)")
     p_bench.add_argument("--json", action="store_true", help="machine-readable summary")
     p_bench.add_argument("--shape", help="only run tasks of this shape")
@@ -782,6 +898,10 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_run(
                 args.goal, mode, args.max_steps, notify=(args.notify or os.environ.get("ORVIMA_VOICE_NOTIFY") == "1")
             )
+        if args.command == "crew":
+            return cmd_crew(args.goal, plan_only=args.plan)
+        if args.command == "keys":
+            return cmd_keys(args.action, args.service)
         if args.command == "bench":
             from .bench import main as bench_main
 

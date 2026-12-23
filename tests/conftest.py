@@ -56,6 +56,8 @@ if _sentinel is not None and str(_sentinel) not in sys.path:
 _TEST_PROFILE = Path(os.environ.get("TEMP", ".")) / "orvima-test-profile"
 os.environ.setdefault("ORVIMA_PROFILE", str(_TEST_PROFILE))
 os.environ.setdefault("ORVIMA_BROWSER", "chromium")
+# Never the developer's own saved keys: a test must not spend them.
+os.environ["ORVIMA_KEYS_DIR"] = str(_TEST_PROFILE / "no-keys")
 
 
 # --- hands off the real mouse and keyboard -----------------------------------

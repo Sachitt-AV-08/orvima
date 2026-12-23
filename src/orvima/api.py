@@ -15,6 +15,7 @@ from sse_starlette.sse import EventSourceResponse
 from . import __version__
 from .agent import AgentLoop, SessionStore  # noqa: F401
 from .api_access import RemoteAccessMiddleware
+from .api_crew import register_crew_routes
 from .api_device import register_device_routes
 from .api_schemas import (  # noqa: F401
     AUTH_PARAM,
@@ -46,6 +47,19 @@ _gate_lock = threading.Lock()
 _gate: Any | None = None
 _gate_status = "unknown"
 _gate_session_id: str | None = None
+#: The session this thread is running, when it is running one.
+_gate_here = threading.local()
+
+
+def judge_session(session_id: str) -> None:
+    """Make the gate look at this session's page for actions run by this thread.
+
+    Two runs at once shared one "current" session, so a click in the first was
+    judged against the second's page: Send could pass as whatever had the same
+    ref over there.
+    """
+    _gate_here.session_id = session_id
+
 
 def gate_status() -> str:
     """Whether gating is on, degraded, or deliberately off.
@@ -65,7 +79,7 @@ def _gate_browser():
     """
     global _gate_session_id
     try:
-        sid = _gate_session_id
+        sid = getattr(_gate_here, "session_id", None) or _gate_session_id
         sessions = store.list()
         if sid is None and sessions:
             sid = sessions[-1].id
@@ -283,6 +297,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         done = threading.Event()
 
         def _work() -> None:
+            judge_session(sess.id)
             try:
                 result.update(loop.run(body.goal))
             finally:
@@ -635,6 +650,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
     register_voice_and_chat_routes(app)
     register_device_routes(app)
+    register_crew_routes(app, store, judge_session)
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

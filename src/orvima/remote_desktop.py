@@ -86,6 +86,7 @@ _DESKTOP_BRAIN_PROMPT = (
     "You see the current screen size, OCR/UI text, and optionally a screenshot image. "
     "Return ONLY one JSON object: either "
     '{"tool": "<name>", "args": {...}} or {"done": true, "summary": "..."}. '
+    'Add "failed": true to the second if the goal was not reached. '
     "Use desktop_open(target=...) to launch apps (notepad, calc, chrome, msedge, explorer, settings) "
     "or open websites (https://www.youtube.com, https://google.com). "
     "Once desktop_open returns ok=true (or a single-step action succeeds and no further action is needed), "
@@ -773,7 +774,7 @@ def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
         "ok": True,
         "device": snap.get("device", ""),
         "window": size,
-        "items": [f"screenshot {size}: give x and y in its pixels, from the top left"],
+        "items": [f"screenshot {size}"],
         "screen_text": snap.get("screen_text", ""),
     }
 
@@ -936,7 +937,7 @@ def run_remote_brain_goal(
 
         if decision.get("done"):
             return {
-                "ok": True,
+                "ok": not decision.get("failed"),
                 "peer_id": pid,
                 "steps": step - 1,
                 "summary": decision.get("summary", "done"),

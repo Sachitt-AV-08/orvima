@@ -109,7 +109,7 @@
 </article>
 <article class="tool">
 <h3><code>browse_extract</code> <span class="badge read-only">read-only</span> <span class="badge idempotent">idempotent</span> <span class="badge open-world">open-world</span></h3>
-<p>Extract text from the first element matching a selector or ref.  Reach for this when you know which element holds the answer — a price, a heading, the text of one row. If you do not know yet, use <code>browse_snapshot</code> and pick a ref from what it returned. </p>
+<p>Read text: the whole page, or the first element matching a selector or ref.  With neither, it reads the page&#x27;s main content. On a long page pass <code>find</code>, a word or phrase, to get only the passages around it.  Reach for this when you know which element holds the answer — a price, a heading, the text of one row. If you do not know yet, use <code>browse_snapshot</code> and pick a ref from what it returned. </p>
 <p class="why"><strong>Why these hints:</strong> reads text from the page; writes nothing to the page</p>
 </article>
 <article class="tool">

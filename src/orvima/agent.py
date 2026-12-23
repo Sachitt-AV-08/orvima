@@ -194,6 +194,8 @@ class Session:
     _loop: AgentLoop | None = None
     _paused: threading.Event = field(default_factory=threading.Event)
     _last_frame: float = 0.0
+    #: Has a throwaway profile of its own, so it never holds up the user's.
+    own_profile: bool = False
 
     def __post_init__(self) -> None:
         self._paused.set()
@@ -230,6 +232,11 @@ class Session:
             self.browser.close()
         except Exception:
             pass
+        folder = getattr(self, "_folder", None)
+        if folder:
+            import shutil  # noqa: PLC0415
+
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 class AgentLoop:
@@ -301,6 +308,8 @@ class AgentLoop:
                     return self._cancelled(step - 1, goal)
                 if decision.get("done"):
                     summary = decision.get("summary", "done")
+                    if decision.get("failed"):
+                        raise RuntimeError(summary)
                     sess.log("summary", summary=summary)
                     sess.status = "done"
                     sess.bus.emit({"type": "status", "status": "done"})
@@ -661,7 +670,7 @@ class SessionStore:
         use is never taken over.
         """
         for old in self.list():
-            if not isinstance(old.browser, ThreadedBrowser) or old.browser._closed:
+            if old.own_profile or not isinstance(old.browser, ThreadedBrowser) or old.browser._closed:
                 continue
             if old.status in ("done", "denied", "error", "cancelled"):
                 old.close()
@@ -682,6 +691,39 @@ class SessionStore:
             browser=_make_browser(mode, start_url),
             start_url=start_url,
         )
+        with self._lock:
+            self._sessions[sess.id] = sess
+        return sess
+
+    def create_private(self) -> Session:
+        """A session in a new, empty, unseen browser: signed in to nothing.
+
+        Any number can run at once, next to the user's own.
+        """
+        import shutil  # noqa: PLC0415
+        import tempfile  # noqa: PLC0415
+
+        from .browser import BrowserController  # noqa: PLC0415
+        from .browser_helpers import detect_channel  # noqa: PLC0415
+
+        folder = tempfile.mkdtemp(prefix="orvima-private-")
+
+        def launch() -> Any:
+            controller = BrowserController(profile_dir=folder)
+            # Set here because ORVIMA_HEADLESS and ORVIMA_ATTACH, which are about
+            # the user's own browser, would otherwise win.
+            controller._headless, controller._attach, controller._channel = True, None, detect_channel()
+            controller.start()
+            return controller
+
+        browser = ThreadedBrowser(launch)
+        try:
+            browser.start()
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        sess = Session(id=str(uuid.uuid4()), mode="real", browser=browser, own_profile=True)
+        sess._folder = folder  # type: ignore[attr-defined]
         with self._lock:
             self._sessions[sess.id] = sess
         return sess
