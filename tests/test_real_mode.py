@@ -5,26 +5,19 @@ and selector rot that every browser agent hits.
 """
 from __future__ import annotations
 
-import shutil
-import sys
 from pathlib import Path
 
 import pytest
 
 from orvima.browser import BrowserController
+from orvima.browser_helpers import bundled_chromium_path, detect_channel
 
-# Skip all real-mode tests if no browser executable is available
-# (Playwright's bundled chromium may not be installed in CI without explicit install)
+# Skip all real-mode tests only when there is really no browser to drive. Asking
+# for a `chromium` command on PATH skipped every one of them on macOS, where
+# Playwright's own Chromium is installed but never on PATH.
 _skip_reason = None
-if shutil.which("chromium") is None and shutil.which("chromium-browser") is None:
-    # Check common Playwright install locations
-    import os
-    pw_browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
-    if pw_browsers and not any(Path(pw_browsers).glob("chromium-*")):
-        _skip_reason = "No Chromium/Chrome executable found; install with 'uv run playwright install chromium'"
-    elif sys.platform != "win32":
-        # On Linux/macOS, need explicit Playwright install
-        _skip_reason = "No Chromium/Chrome executable found; install with 'uv run playwright install chromium'"
+if detect_channel() is None and bundled_chromium_path() is None:
+    _skip_reason = "No Chromium/Chrome executable found; install with 'uv run playwright install chromium'"
 
 if _skip_reason:
     pytestmark = pytest.mark.skip(reason=_skip_reason)
