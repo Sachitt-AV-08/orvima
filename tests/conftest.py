@@ -68,8 +68,11 @@ os.environ["ORVIMA_KEYS_DIR"] = str(_TEST_PROFILE / "no-keys")
 # before Windows instead. Tests can read what would have been sent.
 @pytest.fixture(autouse=True)
 def desktop_events(monkeypatch):
-    from orvima import remote_desktop
+    from orvima import front_window, remote_desktop
 
+    # Nor pull windows to the front while the developer is working.
+    monkeypatch.setattr(front_window, "front_window", lambda: front_window.Window(1, 1, "App"))
+    monkeypatch.setattr(front_window, "_raise_window", lambda handle: None)
     events: list[tuple] = []
     for name in ("_win32_move_cursor", "_win32_click", "_win32_scroll", "_win32_type_text", "_win32_hotkey"):
         monkeypatch.setattr(remote_desktop, name, lambda *a, _n=name[7:], **k: events.append((_n, *a)))

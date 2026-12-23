@@ -26,10 +26,12 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
-from . import device_approvals
+from . import device_approvals, front_window
 
 # Win32 SendInput structures (clean, dependency-free on Windows)
 _VK_MAP = {
@@ -750,6 +752,27 @@ def _screen_moved(before: dict[str, Any], after: dict[str, Any], args: dict[str,
         return True
 
 
+def _hold(
+    tool: str, args: dict[str, Any], verdict: Any, resume: Callable[[], dict[str, Any]], *, this_pc: bool
+) -> dict[str, Any]:
+    """Queue an action; once approved, it runs only in the window it was meant for."""
+    if not this_pc or tool not in front_window.AIMED_TOOLS:
+        return device_approvals.hold(tool, args, verdict, resume)
+    window = front_window.front_window()
+
+    def back_then_resume() -> dict[str, Any]:
+        if not front_window.go_back_to(window):
+            return {"ok": False, "peer_id": "local:desktop", "error": front_window.LOST, "steps": 0, "history": []}
+        return resume()
+
+    where = f" Window: {window.title}" if window and window.title else ""
+    asked = SimpleNamespace(
+        risk=getattr(verdict, "risk", "high"),
+        reason=f"{getattr(verdict, 'reason', 'blocked by SentinelGate')}{'.' if where else ''}{where}",
+    )
+    return device_approvals.hold(tool, args, asked, back_then_resume)
+
+
 def _only_opens(goal: str) -> bool:
     """Whether opening something is the whole job, so the run can stop there.
 
@@ -829,8 +852,9 @@ def run_remote_brain_goal(
                 # The user dictated this exact action, so only destructive ones are held.
                 verdict = gate.check(tool_name, args, plan=goal, user_requested=True)
                 if not getattr(verdict, "allowed", True):
-                    held = device_approvals.hold(
-                        tool_name, args, verdict, lambda: run_remote_brain_goal(pid, goal, gate=None)
+                    held = _hold(
+                        tool_name, args, verdict, lambda: run_remote_brain_goal(pid, goal, gate=None),
+                        this_pc=drives_this_pc,
                     )
                     return {**held, "peer_id": pid, "steps": 0, "history": []}
             fn = fn_map.get(tool_name)
@@ -954,13 +978,14 @@ def run_remote_brain_goal(
             verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
             if not getattr(verdict, "allowed", True):
                 state = {"decision": decision, "history": history, "steps_log": steps_log, "step": step, "snap": snap}
-                held = device_approvals.hold(
+                held = _hold(
                     tool_name,
                     args,
                     verdict,
                     lambda state=state: run_remote_brain_goal(
                         pid, goal, max_steps=max_steps, gate=gate, planner=active_planner, dry_run=dry_run, _state=state
                     ),
+                    this_pc=drives_this_pc,
                 )
                 return {**held, "peer_id": pid, "steps": step - 1, "history": steps_log}
 
