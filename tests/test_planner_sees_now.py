@@ -101,8 +101,9 @@ def test_a_click_aimed_in_the_screenshot_lands_on_the_screen(monkeypatch):
     out = remote_desktop.run_remote_brain_goal("local:desktop", "press the middle", planner=Planner())
     assert out["ok"] is True
     assert (events[0][1]["x"], events[0][1]["y"]) == (960, 540)
-    assert "1280x720" in seen[0][1]
-    assert "1920" not in "".join(seen[0])  # the size it must not aim by
+    # Sizes are the planner's to give, in the unit its model answers in.
+    assert "1920" not in "".join(seen[0]) and "1280" not in "".join(seen[0])
+    assert "960" not in "".join(seen[1])  # its own click, as it said it
     assert base64.b64encode(raw).decode()[:40] not in seen[0][0]
 
 

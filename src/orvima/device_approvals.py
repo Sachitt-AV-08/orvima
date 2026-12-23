@@ -27,6 +27,9 @@ class HeldAction:
     resume: Callable[[], dict[str, Any]]
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     created: float = field(default_factory=time.time)
+    #: Set when the run is waiting for the answer and will carry on by itself.
+    answered: threading.Event | None = None
+    approved: bool = False
 
     def to_public(self) -> dict[str, Any]:
         return {
@@ -78,6 +81,36 @@ def answer(approval_id: str, approved: bool) -> dict[str, Any] | None:
         held = _HELD.pop(approval_id, None)
     if held is None:
         return None
+    if held.answered is not None:
+        held.approved = approved
+        held.answered.set()
+        return {"ok": True, "approved": approved, "tool": held.tool, "continues": True}
     if not approved:
         return {"ok": False, "denied": True, "tool": held.tool, "error": "Denied. Nothing was done.", "steps": 0}
+    return held.resume()
+
+
+def wait(approval_id: str, stopped: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+    """Wait for a human's answer, then carry the run on in the calling thread.
+
+    Whoever answers gets a reply at once instead of waiting for the whole run.
+    """
+    with _LOCK:
+        held = _HELD.get(approval_id)
+        if held is None:
+            return {"ok": False, "denied": True, "error": "The approval expired. Nothing was done."}
+        held.answered = threading.Event()
+    while not held.answered.wait(0.1):
+        with _LOCK:
+            _drop_expired_locked()
+            # answer() takes it off the list just before it sets the event.
+            gone = approval_id not in _HELD and not held.answered.wait(0.5)
+            if stopped():
+                _HELD.pop(approval_id, None)
+        if stopped():
+            return {"ok": False, "cancelled": True, "error": "Cancelled. Nothing was done."}
+        if gone:
+            return {"ok": False, "denied": True, "error": "Nobody answered in time. Nothing was done."}
+    if not held.approved:
+        return {"ok": False, "denied": True, "tool": held.tool, "error": "Denied. Nothing was done."}
     return held.resume()

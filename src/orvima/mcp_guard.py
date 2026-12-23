@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, sentinel_gate, trace
+from . import __version__, front_window, sentinel_gate, trace
 
 
 def _default_trace_dir() -> Path:
@@ -73,6 +73,8 @@ class McpGuard:
         self._step_seq = 0
         self._last_url = session.start_url or ""
         self._last_snapshot: dict | None = None
+        #: Held desktop action -> (when it was first asked about, the window it was meant for).
+        self._windows: dict[str, tuple[float, Any]] = {}
 
         if gate is not None:
             self.gate = gate
@@ -179,8 +181,23 @@ class McpGuard:
             span=span,
         )
 
+        aimed = ""
+        this_pc = call_args.get("peer_id", "local") in ("", "local", "local:desktop")
+        if this_pc and tool_name in front_window.AIMED_TOOLS:
+            aimed = f"{tool_name} {sorted(call_args.items(), key=str)}"
+        if aimed and res.allowed and (aimed in self._windows or res.risk == "remembered"):
+            # "remembered" is a human's yes. Without a window on record it has nowhere safe to go.
+            _since, window = self._windows.pop(aimed, (0.0, None))
+            if not front_window.go_back_to(window):
+                return {"ok": False, "error": front_window.LOST, "trace_id": self.trace_id}
+
         if not res.allowed:
             approval_id = None
+            if aimed:
+                # Asked again while waiting, the approval page may already be in front.
+                noted, now = self._windows.get(aimed), time.monotonic()
+                if noted is None or now - noted[0] > float(getattr(self.gate, "approval_ttl", 300) or 300):
+                    self._windows[aimed] = (now, front_window.front_window())
             if hasattr(self.gate, "request_approval"):
                 approval_id = self.gate.request_approval(
                     self.session.id, tool_name, call_args, res, self._last_snapshot

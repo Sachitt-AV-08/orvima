@@ -242,17 +242,27 @@ Dependencies: Tesseract binary is auto-detected from PATH and common install dir
 ## CLI reference
 
 ```text
-orvima [--browser {chrome,msedge,brave,chromium}] [--attach CDP_URL] [--headless] {demo,serve,mcp,run,bench,doctor}
+orvima [--browser {chrome,msedge,brave,chromium}] [--attach CDP_URL] [--headless] {demo,serve,mcp,run,crew,keys,bench,doctor}
 ```
 
 - `orvima demo` - offline tour.
 - `orvima serve` - local API + UI at `http://127.0.0.1:8301`.
 - `orvima mcp` - stdio MCP server (`--mode {demo,real}`).
 - `orvima run "goal"` - headless agent loop (`--mode`, `--max-steps`).
+- `orvima keys add gemini` - save a free AI key (`gemini`, `nvidia`, `openrouter` or `kilo`), typed hidden. `orvima keys test` checks every model.
+- `orvima crew "request"` - split a request into tasks and run them side by side (`--plan` only shows the split).
 - `orvima bench` - measure agent-loop task pass rate (no browser).
 - `orvima doctor` - health check for browser, profile, port, LLM, MCP.
 
 Global flags work with any subcommand. `--headless` is CI/pod-friendly. `ORVIMA_ATTACH_TAB` names a single browser tab to avoid CDP handshake stalls on busy profiles.
+
+## Several models, several tasks
+
+With one or more keys saved, every run uses a pool of free models. Each step goes to the best one that is up and, when there is a screenshot, can see it. A model that is limited or down is rested and the step goes to another. One that is slow gets a rival, and the first answer is used. Keys are kept as plain text in `~/.orvima/keys`. On Gemini, use a project without billing: Google charges a project that has it. Free services may keep what you send them, so do not use them for private pages or screens.
+
+`orvima crew` splits a request. Up to three lookups run at once, each in its own private browser that is signed in to nothing. Work on your screen, in your own browser or on your phone takes turns, because there is only one of each. A failed task stops only the tasks that need it. Everything goes through the same approvals as a single run, and it will not start with the gate off.
+
+The same is available over HTTP: `POST /api/crew` with `{"goal": "..."}`, then `GET` or `DELETE /api/crew/{id}`, and `GET /api/models`.
 
 ## Contributing
 
