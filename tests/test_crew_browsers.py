@@ -53,6 +53,7 @@ def site():
 def made(monkeypatch, site):
     store = SessionStore()
     monkeypatch.setattr(api, "store", store)
+    monkeypatch.setattr(api, "_gate", None)  # puts the shared one back afterwards
     monkeypatch.setenv("ORVIMA_SENTINEL", "on")
     pool = ModelPool([Slot(s, "k", s.name, True, 0) for s in SERVICES])
 
@@ -112,6 +113,19 @@ def test_nothing_is_sent_until_the_user_says_so_for_that_page(monkeypatch, made,
         time.sleep(0.05)
     assert [s.split("?")[0] for s in SENT] == ["/send-rome"]
     assert crew.tasks[0].status in ("denied", "cancelled")
+
+
+def test_cancelling_takes_the_question_off_the_list(monkeypatch, made, site):
+    monkeypatch.setattr(LLMPlanner, "reply", _model)
+    crew = made([_task("paris", site, press=True)]).start()
+    end = time.monotonic() + 60
+    while not crew._gate.pending() and time.monotonic() < end and not crew.ended:
+        time.sleep(0.05)
+    assert crew._gate.pending()
+    crew.cancel()
+    while not crew.ended and time.monotonic() < end:
+        time.sleep(0.05)
+    assert crew.status == "cancelled" and not crew._gate.pending() and not SENT
 
 
 def test_private_browsers_leave_nothing_behind(made):

@@ -452,6 +452,12 @@ class AgentLoop:
         # Other states (failed, abandoned) - fall through
         return None
 
+    def _withdraw(self, request_id: str) -> None:
+        """Do not leave a question on the user's list once this run has stopped waiting."""
+        withdraw = getattr(self.gate, "withdraw", None)
+        if withdraw is not None:
+            withdraw(request_id)
+
     def _authorise(self, step: int, name: str, args: dict, user_requested: bool = False) -> bool:
         """Consult the gate. True = run it, False = a human said no.
 
@@ -526,6 +532,7 @@ class AgentLoop:
                     break
             if sess.status in ("cancelled", "error", "done"):
                 sess.log("approval_abandoned", step=step, request_id=request_id, why=sess.status)
+                self._withdraw(request_id)
                 return False
             if self.gate is not None:
                 # Leaving the queue is not itself a signal: `resolve()` pops the
@@ -548,6 +555,7 @@ class AgentLoop:
                     request_id=request_id,
                     timeout=self.approval_timeout,
                 )
+                self._withdraw(request_id)
                 return False
             time.sleep(0.05)
 

@@ -761,6 +761,11 @@ class SentinelGate:
                     self._approval_memory[key] = (time.time() + ttl, request.where)
         return request
 
+    def withdraw(self, request_id: str) -> None:
+        """Take back a question whose run has stopped: nobody is waiting for the answer."""
+        with self._lock:
+            self._pending.pop(request_id, None)
+
     def lapsed(self, request_id: str) -> bool:
         """True if this request was dropped for expiring rather than answered.
 
