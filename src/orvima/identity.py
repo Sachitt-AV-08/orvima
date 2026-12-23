@@ -169,6 +169,14 @@ class RefRegistry:
         if score >= 4:
             return RefResolution(ref, True, "ref still resolves to the element it described")
 
+        # A form field with no name of any kind cannot score that high even
+        # against itself. The attribute sits on the node, so an equally nameless
+        # field of the same kind is the same one. Buttons stay refused: pressing
+        # the wrong one is not something a later step can put right.
+        nameless = not (recorded.label or recorded.text or current.label or current.text)
+        if nameless and score and recorded.tag in ("input", "textarea", "select") and recorded.role != "button":
+            return RefResolution(ref, True, "ref still resolves to the same unnamed field")
+
         # It resolves to *something*, but not what was recorded. Two readings:
         # the page re-numbered, or the ref is pointing at the wrong element
         # entirely. Either way, clicking is unsafe.

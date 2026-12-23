@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-pytest.importorskip("sentinel", reason="sentinel not on path")
+pytest.importorskip("orvima.sentinel")
 
 from orvima.sentinel_gate import make_gate  # noqa: E402
 

@@ -1,0 +1,17 @@
+services:
+  orvima:
+    build: .
+    ports:
+      # This machine only. Change to "8301:8301" to reach it from your network.
+      - "127.0.0.1:8301:8301"
+    env_file:
+      - .env
+    environment:
+      - ORVIMA_API_TOKEN=${ORVIMA_API_TOKEN:?copy .env.example to .env and set ORVIMA_API_TOKEN}
+      - ORVIMA_HEADLESS=1
+    volumes:
+      - orvima_data:/root/.orvima
+    restart: unless-stopped
+
+volumes:
+  orvima_data:

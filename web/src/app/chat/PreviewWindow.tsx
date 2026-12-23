@@ -32,6 +32,8 @@ export interface LiveApproval {
   risk: string;
   reason: string;
   target: string;
+  /** A held PC or phone action, answered on its own endpoint. */
+  device?: boolean;
 }
 
 interface InspectorDrawerProps {

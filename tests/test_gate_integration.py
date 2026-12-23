@@ -15,7 +15,7 @@ import pytest
 
 from orvima.agent import AgentLoop, Session
 
-pytest.importorskip("sentinel", reason="sentinel not on path")
+pytest.importorskip("orvima.sentinel")
 
 from orvima.sentinel_gate import SentinelGate, make_gate  # noqa: E402
 

@@ -169,6 +169,7 @@ export default function OrvimaWorkbenchPage() {
   const [remoteStreaming, setRemoteStreaming] = useState(false);
   const [remoteFrameTick, setRemoteFrameTick] = useState(0);
   const [remoteFrameError, setRemoteFrameError] = useState(false);
+  const [remoteFrameUrl, setRemoteFrameUrl] = useState("");
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [remoteResult, setRemoteResult] = useState<Record<string, unknown> | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -292,6 +293,29 @@ export default function OrvimaWorkbenchPage() {
     },
     [normalizedBackend, activeApiKey, sessionToken, pushLog]
   );
+
+  // An <img src> cannot send a key, so fetch the frame and show it as a blob.
+  useEffect(() => {
+    const controller = new AbortController();
+    let blobUrl = "";
+    fetch(`${normalizedBackend}/api/remote/frame/${encodeURIComponent(activePeer)}?t=${remoteFrameTick}`, {
+      headers: activeApiKey ? { "X-API-Key": activeApiKey } : undefined,
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        blobUrl = URL.createObjectURL(await res.blob());
+        setRemoteFrameError(false);
+        setRemoteFrameUrl(blobUrl);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRemoteFrameError(true);
+      });
+    return () => {
+      controller.abort();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    };
+  }, [normalizedBackend, activePeer, remoteFrameTick, activeApiKey]);
 
   const refreshBackend = useCallback(async () => {
     const [health, brain, caps, stats, peersRes, adevRes] = await Promise.all([
@@ -548,7 +572,7 @@ export default function OrvimaWorkbenchPage() {
           goal: remoteGoal,
           provider: androidProvider,
           model: androidModel.trim(),
-          max_steps: 10,
+          max_steps: 25,
         }),
       });
       setRemoteResult(res.data);
@@ -1052,7 +1076,7 @@ export default function OrvimaWorkbenchPage() {
                   <div className="flex min-h-[320px] flex-col items-center justify-center p-2">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={`${normalizedBackend}/api/remote/frame/${encodeURIComponent(activePeer)}?t=${remoteFrameTick}`}
+                      src={remoteFrameUrl || undefined}
                       alt={`Live viewport of ${activePeer}`}
                       onLoad={() => setRemoteFrameError(false)}
                       onError={() => setRemoteFrameError(true)}
@@ -1076,7 +1100,7 @@ export default function OrvimaWorkbenchPage() {
                         sendRemoteInput("rightclick", { x, y });
                       }}
                       className={`max-h-[62vh] w-auto cursor-crosshair rounded border border-[#1d2231] select-none ${
-                        remoteFrameError ? "hidden" : "block"
+                        remoteFrameError || !remoteFrameUrl ? "hidden" : "block"
                       }`}
                     />
                     {remoteFrameError && (

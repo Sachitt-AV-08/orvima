@@ -146,11 +146,20 @@ def test_instant_grammar_and_safety_interrupts(monkeypatch) -> None:
     assert match_instant_command("summarize the PDF on my screen and email it") is None
 
     # Verify instant path executes without invoking planner
-    monkeypatch.setattr(remote_desktop, "desktop_open", lambda target="", peer_id="local:desktop": {"ok": True, "opened": target})
+    # The brain looks tools up in REMOTE_TOOLS, so replacing the module attribute
+    # alone would leave the real one running.
+    called = []
+
+    def desktop_open(target="", peer_id="local:desktop"):
+        called.append(target)
+        return {"ok": True, "opened": target}
+
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_open,))
     out = remote_desktop.run_remote_brain_goal("local:desktop", "open notepad")
     assert out["ok"] is True
     assert out["instant"] is True
     assert out["steps"] == 1
+    assert called == ["notepad"]
 
     # Verify double-Esc kill-switch triggers on second press within 0.8s
     mon = remote_desktop._UserInterruptMonitor()
@@ -162,8 +171,7 @@ def test_instant_grammar_and_safety_interrupts(monkeypatch) -> None:
     assert "Esc pressed twice" in (mon.check_interrupted(now=1.2) or "")
 
     # Verify dry_run does not invoke desktop_open
-    called = []
-    monkeypatch.setattr(remote_desktop, "desktop_open", lambda target="", peer_id="local:desktop": called.append(target) or {"ok": True})
+    called.clear()
     dry = remote_desktop.run_remote_brain_goal("local:desktop", "open notepad", dry_run=True)
     assert dry["ok"] is True
     assert dry["dry_run"] is True
@@ -173,7 +181,10 @@ def test_instant_grammar_and_safety_interrupts(monkeypatch) -> None:
     # Verify Android instant command grammar
     from orvima.instant_grammar import match_instant_android_command
 
-    assert match_instant_android_command("go back", device="emu-1") == ("android_key", {"key": "back", "device": "emu-1"})
+    assert match_instant_android_command("go back", device="emu-1") == (
+        "android_key",
+        {"key": "back", "device": "emu-1"},
+    )
     assert match_instant_android_command("open wifi settings") == ("android_open_settings", {"panel": "wifi"})
     assert match_instant_android_command("open WhatsApp") == ("android_open_app", {"package_or_name": "whatsapp"})
     assert match_instant_android_command("volume up") == ("android_volume", {"stream": "media", "percent": 75})
@@ -193,8 +204,10 @@ def test_real_sentinel_gate_on_android_and_desktop_tools() -> None:
     assert ok_tap.allowed is True
     assert ok_tap.risk == "low"
 
-    ok_click = gate.check("desktop_click", {"x": 100, "y": 200})
-    assert ok_click.allowed is True
+    # A bare coordinate says nothing about what is under it, so a human decides.
+    assert gate.check("desktop_click", {"x": 100, "y": 200}).allowed is False
+    assert gate.check("desktop_click", {"x": 100, "y": 200, "target_label": "Settings"}).allowed is True
+    assert gate.check("desktop_click", {"x": 100, "y": 200, "target_label": "Pay now"}).allowed is False
 
     pay_tap = gate.check("android_tap", {"target": "a2", "target_label": "Pay Now"})
     assert pay_tap.allowed is False
@@ -341,7 +354,9 @@ def test_remote_desktop_capture_input_hub_node_and_brain_loop(monkeypatch) -> No
     assert remote_desktop.peer_input("emu-1", "swipe", {"x1": 0, "y1": 0, "x2": 10, "y2": 10})["ok"] is True
     assert remote_desktop.peer_input("emu-1", "weird", {})["ok"] is False
 
-    monkeypatch.setattr(remote_desktop, "desktop_click", lambda x, y, peer_id="local:desktop": {"ok": True})
+    monkeypatch.setattr(remote_desktop, "execute_local_input", lambda act, _p: {"ok": True, "action": act})
+    # The real mouse belongs to whoever is running the tests.
+    monkeypatch.setattr(remote_desktop._UserInterruptMonitor, "_read_cursor_pos", staticmethod(lambda: (0, 0)))
 
     class _TwoStepPlanner:
         def __init__(self) -> None:

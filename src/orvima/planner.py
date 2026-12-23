@@ -9,9 +9,11 @@ so it can do *anything on the web*, not just pre-scripted flows.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
+import time
 
 from . import tools
 from .agent import _redact_sensitive
@@ -19,6 +21,61 @@ from .context import render_transcript
 
 MAX_SNAPSHOT_ITEMS = 40
 MAX_SNAPSHOT_BODY = 1200
+DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-6"
+#: Model calls one decision may take, counting retries and corrections.
+MAX_DECIDE_TRIES = 4
+#: Waits before retrying a provider that is busy or unreachable, in seconds.
+RETRY_WAITS = (1.0, 3.0, 8.0)
+_RETRY_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
+
+
+#: Told to a model that was meant to get a screenshot but cannot take one.
+_BLIND_NOTE = (
+    "\n\nYou cannot see the screen: this model takes no images. Never guess where something is, "
+    "so do not click by x and y. Open apps, type and use keyboard shortcuts instead, and if the goal "
+    "needs seeing the screen, reply done and say it needs a model that can read images. "
+    "Otherwise carry on to the end. You cannot check the result either: in the summary say which "
+    "keys and text you sent, not that it worked."
+)
+
+
+def _image_mime(image_b64: str) -> str:
+    """The real type of an encoded screenshot. Claude refuses a wrong label.
+
+    Desktop frames are JPEG and phone ones PNG; base64 of a JPEG starts "/9j/".
+    """
+    return "image/jpeg" if image_b64.startswith("/9j/") else "image/png"
+
+
+class PlannerReplyError(RuntimeError):
+    """The model answered, but not with one usable action."""
+
+
+def _tool_usage(name: str) -> str:
+    """`browse_type(text, selector?, ref?)`, read from the function itself.
+
+    With names alone the model has to guess what each argument is called.
+    """
+    fn = getattr(tools, f"tool_{name}", None)
+    if fn is None and name.startswith("android_"):
+        from . import android
+
+        fn = getattr(android, name, None)
+    elif fn is None and name.startswith("desktop_"):
+        from . import remote_desktop
+
+        fn = getattr(remote_desktop, name, None)
+    if fn is None:
+        return name
+    parts = []
+    for p in inspect.signature(fn).parameters.values():
+        # Filled in by the loop, or not something a model should reach for.
+        if p.name in ("browser", "device", "peer_id") or p.name.startswith("_"):
+            continue
+        if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
+            continue
+        parts.append(p.name if p.default is p.empty else f"{p.name}?")
+    return f"{name}({', '.join(parts)})"
 
 
 class Planner:
@@ -129,7 +186,7 @@ def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = 
     if p in ("gemini", "google"):
         return "gemini", base or "https://generativelanguage.googleapis.com/v1beta", "gemini-3-flash-preview"
     if p in ("anthropic", "claude"):
-        return "anthropic", base or "https://api.anthropic.com/v1", "claude-sonnet-4-20250514"
+        return "anthropic", base or "https://api.anthropic.com/v1", DEFAULT_CLAUDE_MODEL
     if p in ("openrouter",):
         return "openai", base or "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4"
     if p in ("groq",):
@@ -145,13 +202,13 @@ def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = 
         if "generativelanguage.googleapis.com" in base:
             return "gemini", base, "gemini-3-flash-preview"
         if "api.anthropic.com" in base:
-            return "anthropic", base, "claude-sonnet-4-20250514"
+            return "anthropic", base, DEFAULT_CLAUDE_MODEL
         return "openai", base, "gpt-4o-mini"
 
     if key.startswith(("AIza", "AQ.")):
         return "gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-3-flash-preview"
     if key.startswith("sk-ant-"):
-        return "anthropic", "https://api.anthropic.com/v1", "claude-sonnet-4-20250514"
+        return "anthropic", "https://api.anthropic.com/v1", DEFAULT_CLAUDE_MODEL
     if key.startswith("sk-or-v1-"):
         return "openai", "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4"
     if key.startswith("gsk_"):
@@ -284,7 +341,7 @@ def make_planner(
         return LLMPlanner(
             base=env_base or d_base,
             key=env_key,
-            model=env_model or d_model,
+            model=req_model or env_model or d_model,
             provider=prov,
             structured_json=(prov in ("openai", "gemini")),
             allowed_tools=allowed_tools,
@@ -301,7 +358,7 @@ def make_planner(
         return LLMPlanner(
             base="https://generativelanguage.googleapis.com/v1beta",
             key=gemini_key,
-            model=env_model or os.environ.get("ORVIMA_GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            model=req_model or env_model or os.environ.get("ORVIMA_GEMINI_MODEL", "gemini-3.5-flash-lite"),
             provider="gemini",
             structured_json=True,
             allowed_tools=allowed_tools,
@@ -318,7 +375,7 @@ def make_planner(
         return LLMPlanner(
             base="https://api.anthropic.com/v1",
             key=claude_key,
-            model=env_model or os.environ.get("ORVIMA_CLAUDE_MODEL", "claude-sonnet-4-20250514"),
+            model=req_model or env_model or os.environ.get("ORVIMA_CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL),
             provider="anthropic",
             structured_json=False,
             allowed_tools=allowed_tools,
@@ -332,7 +389,7 @@ def make_planner(
             return LLMPlanner(
                 base=d_base,
                 key=cand,
-                model=env_model or d_model,
+                model=req_model or env_model or d_model,
                 provider=prov,
                 structured_json=True,
                 allowed_tools=allowed_tools,
@@ -378,6 +435,9 @@ class LLMPlanner(Planner):
     """What actually makes Orvima 'do anything': an LLM reads the latest snapshot
     and history and names the next single tool call or says it is done."""
 
+    #: Ask the agent loop to attach the page as each action left it.
+    wants_page = True
+
     def __init__(
         self,
         *,
@@ -413,15 +473,19 @@ class LLMPlanner(Planner):
     def _call_openai(self, sys_text: str, user_text: str, image_b64: str | None) -> str:
         import httpx
 
-        is_local = self._key in ("bhaasm-local", "ollama") or "127.0.0.1:11434" in self._url or "localhost:11434" in self._url
+        is_local = (
+            self._key in ("bhaasm-local", "ollama")
+            or "127.0.0.1:11434" in self._url
+            or "localhost:11434" in self._url
+        )
         user_content: str | list[dict]
         if image_b64 and not is_local:
             user_content = [
                 {"type": "text", "text": user_text},
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
+                {"type": "image_url", "image_url": {"url": f"data:{_image_mime(image_b64)};base64,{image_b64}"}},
             ]
         else:
-            user_content = user_text
+            user_content = user_text + (_BLIND_NOTE if image_b64 else "")
         payload: dict = {
             "model": self._model,
             "temperature": 0,
@@ -433,15 +497,22 @@ class LLMPlanner(Planner):
         if self._key == "ollama" or ":11434/" in self._url:
             payload["think"] = False
             payload["keep_alive"] = "30m"
-            payload["options"] = {"num_ctx": 2048}
+            payload["options"] = {"num_ctx": 8192}
         if self._structured_json:
             payload["response_format"] = {"type": "json_object"}
-        resp = httpx.post(
-            self._url,
-            headers={"Authorization": f"Bearer {self._key}"},
-            json=payload,
-            timeout=120,
-        )
+        headers = {"Authorization": f"Bearer {self._key}"}
+        resp = httpx.post(self._url, headers=headers, json=payload, timeout=120)
+        if getattr(resp, "status_code", 200) in (400, 404, 415, 422):
+            # Not every model behind this protocol takes every option. Drop the
+            # ones the server names and ask once more.
+            said = str(getattr(resp, "text", ""))
+            rejected = [k for k in ("temperature", "response_format", "think", "options", "keep_alive") if k in said]
+            changed = [payload.pop(k, None) for k in rejected]
+            if isinstance(user_content, list) and "image" in said.lower():
+                payload["messages"][1]["content"] = user_text + _BLIND_NOTE
+                changed.append(True)
+            if any(c is not None for c in changed):
+                resp = httpx.post(self._url, headers=headers, json=payload, timeout=120)
         resp.raise_for_status()
         data = resp.json()
         choices = data.get("choices") or []
@@ -452,13 +523,11 @@ class LLMPlanner(Planner):
         return re.sub(r"<think>[\s\S]*?</think>", "", str(raw)).strip()
 
     def _call_gemini(self, sys_text: str, user_text: str, image_b64: str | None) -> str:
-        import time
-
         import httpx
 
         parts: list[dict] = [{"text": user_text}]
         if image_b64:
-            parts.append({"inline_data": {"mime_type": "image/png", "data": image_b64}})
+            parts.append({"inline_data": {"mime_type": _image_mime(image_b64), "data": image_b64}})
         payload: dict = {
             "system_instruction": {"parts": [{"text": sys_text}]},
             "contents": [{"role": "user", "parts": parts}],
@@ -474,7 +543,9 @@ class LLMPlanner(Planner):
         last_exc: Exception | None = None
         for m in candidates:
             url = f"{self._base}/models/{m}:generateContent"
-            resp = httpx.post(url, params={"key": self._key}, json=payload, timeout=120)
+            # In a header, not the URL: httpx puts the URL in its error text,
+            # which is logged and sent to the page.
+            resp = httpx.post(url, headers={"x-goog-api-key": self._key}, json=payload, timeout=120)
             status = getattr(resp, "status_code", 200)
             if status in (404, 429, 500, 502, 503, 504):
                 try:
@@ -498,14 +569,15 @@ class LLMPlanner(Planner):
         if image_b64:
             content_blocks.append({
                 "type": "image",
-                "source": {"type": "base64", "media_type": "image/png", "data": image_b64},
+                "source": {"type": "base64", "media_type": _image_mime(image_b64), "data": image_b64},
             })
         content_blocks.append({"type": "text", "text": user_text})
         url = f"{self._base}/messages"
         payload = {
             "model": self._model,
-            "max_tokens": 1024,
-            "temperature": 0,
+            # Current models think before answering and that counts here. They
+            # also refuse `temperature`, so it is not sent.
+            "max_tokens": 16000,
             "system": sys_text,
             "messages": [{"role": "user", "content": content_blocks}],
         }
@@ -520,11 +592,15 @@ class LLMPlanner(Planner):
             timeout=120,
         )
         resp.raise_for_status()
-        blocks = resp.json().get("content") or []
+        data = resp.json()
+        if data.get("stop_reason") == "refusal":
+            raise RuntimeError("the model declined this request")
+        blocks = data.get("content") or []
         return "".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
 
     def decide(self, goal: str, history: list[dict], *, image_b64: str | None = None) -> dict:
-        sys_text = self._system + "\nTools: " + ", ".join(sorted(self._allowed_tools))
+        usage = "\n".join(f"- {_tool_usage(n)}" for n in sorted(self._allowed_tools))
+        sys_text = f"{self._system}\nTools (arguments marked ? are optional):\n{usage}"
         transcript, last_snapshot = self._render(history)
         user_chunks = [f"Goal: {goal}"]
         if transcript:
@@ -533,13 +609,36 @@ class LLMPlanner(Planner):
             user_chunks.append("Current screen/page snapshot:\n" + last_snapshot)
         user_text = "\n\n".join(user_chunks)
 
-        if self._provider == "gemini":
-            content = self._call_gemini(sys_text, user_text, image_b64)
-        elif self._provider == "anthropic":
-            content = self._call_anthropic(sys_text, user_text, image_b64)
-        else:
-            content = self._call_openai(sys_text, user_text, image_b64)
-        return self._parse(content, allowed_tools=self._allowed_tools)
+        import httpx
+
+        call = {"gemini": self._call_gemini, "anthropic": self._call_anthropic}.get(self._provider, self._call_openai)
+        prompt = user_text
+        for attempt in range(MAX_DECIDE_TRIES):
+            last = attempt == MAX_DECIDE_TRIES - 1
+            try:
+                return self._parse(call(sys_text, prompt, image_b64), allowed_tools=self._allowed_tools)
+            except PlannerReplyError as exc:
+                # Nothing has run yet, so asking again is safe.
+                if last:
+                    raise
+                prompt = f"{user_text}\n\nYour last reply could not be used: {exc}. Reply with one JSON object only."
+            except httpx.HTTPStatusError as exc:
+                if last or exc.response.status_code not in _RETRY_STATUS:
+                    raise
+                time.sleep(self._retry_wait(exc.response, attempt))
+            except httpx.TransportError:
+                if last:
+                    raise
+                time.sleep(RETRY_WAITS[min(attempt, len(RETRY_WAITS) - 1)])
+        raise RuntimeError("the planner gave no answer")  # pragma: no cover - the loop returns or raises
+
+    @staticmethod
+    def _retry_wait(response, attempt: int) -> float:
+        """What the provider asked for, up to 30 s, else a growing pause."""
+        try:
+            return min(30.0, max(0.0, float(response.headers.get("retry-after", ""))))
+        except ValueError:
+            return RETRY_WAITS[min(attempt, len(RETRY_WAITS) - 1)]
 
     @classmethod
     def _parse(cls, content: str, allowed_tools: frozenset[str] | set[str] | None = None) -> dict:
@@ -560,17 +659,17 @@ class LLMPlanner(Planner):
                     pass
                 idx = text.find("{", idx + 1)
             if parsed is None:
-                raise RuntimeError(f"planner returned no JSON: {text[:200]!r}") from None
+                raise PlannerReplyError(f"planner returned no JSON: {text[:200]!r}") from None
         if not isinstance(parsed, dict):
-            raise RuntimeError("planner did not return a JSON object")
+            raise PlannerReplyError("planner did not return a JSON object")
         if parsed.get("done"):
             return {"done": True, "summary": str(parsed.get("summary", "done"))}
         tool = parsed.get("tool")
         if not tool or tool not in valid:
-            raise RuntimeError(f"planner named unknown tool {tool!r}")
+            raise PlannerReplyError(f"planner named unknown tool {tool!r}")
         raw_args = parsed.get("args") or {}
         if not isinstance(raw_args, dict):
-            raise RuntimeError("planner args must be a JSON object")
+            raise PlannerReplyError("planner args must be a JSON object")
         return {"tool": tool, "args": raw_args}
 
     @staticmethod
@@ -580,6 +679,9 @@ class LLMPlanner(Planner):
         for row in reversed(history or []):
             if row.get("kind") != "tool":
                 continue
+            if row.get("page"):
+                last_snapshot = LLMPlanner._snapshot_text(_redact_sensitive(row["page"]))
+                break
             result = row.get("result") or {}
             if (
                 result.get("ok")

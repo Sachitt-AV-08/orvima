@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("sentinel", reason="sentinel not on path")
+pytest.importorskip("orvima.sentinel")
 pytest.importorskip("httpx", reason="httpx unavailable")
 pytest.importorskip("anyio", reason="anyio unavailable")
 
@@ -29,7 +29,7 @@ class _SyncASGIClient:
     constructor entirely and works regardless of the Starlette version.
     """
 
-    def __init__(self, app, base_url: str = "http://testserver"):
+    def __init__(self, app, base_url: str = "http://127.0.0.1:8301"):
         self.app = app
         self.base_url = base_url
 

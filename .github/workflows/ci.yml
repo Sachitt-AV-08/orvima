@@ -22,10 +22,14 @@ jobs:
         run: uv sync --extra mcp --extra dev
       - name: Install Playwright browsers
         run: uv run playwright install --with-deps chromium
-      - name: Install Sentinel (gate backend, pinned for reproducibility)
-        run: uv pip install "sentinel @ git+https://github.com/Sachitt-AV-08/sentinel.git@ad90f5d95d872203153672610009e4609cb28d04"
       - name: Lint
         run: uv run --no-sync ruff check src tests
+      - name: Typecheck (reports only; not clean yet)
+        continue-on-error: true
+        run: uvx ty check src/orvima
+      - name: Dependency audit (reports only)
+        continue-on-error: true
+        run: uvx pip-audit
       - name: Test (full suite, real Chromium, no external network — the demo/simulated runs and the served dashboard + docs pages are all localhost)
         run: uv run --no-sync pytest --cov=orvima
       - name: Real-browser smoke

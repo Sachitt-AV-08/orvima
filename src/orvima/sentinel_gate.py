@@ -42,6 +42,8 @@ and the click would land on another.
 
 from __future__ import annotations
 
+import json
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -73,6 +75,8 @@ class ApprovalRequest:
     reason: str
     #: everything a human needs to judge without reading the code
     detail: dict = field(default_factory=dict)
+    #: the page and element this was asked about; None if the element is gone
+    where: str | None = ""
     created: float = field(default_factory=time.time)
 
     def public(self) -> dict:
@@ -188,6 +192,123 @@ def _map_tool_for_policy(tool: str, args: Mapping[str, Any] | None) -> tuple[str
     return mapped, normalized
 
 
+#: Keys that only move around, edit reversibly or look at things.
+_HARMLESS_KEYS = frozenset(
+    {
+        "ctrl+c", "ctrl+v", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+f", "ctrl+l", "ctrl+t", "ctrl+w",
+        "ctrl+tab", "ctrl+shift+tab", "ctrl+plus", "ctrl+minus", "ctrl+0", "alt+tab", "alt+left", "alt+right",
+        "tab", "shift+tab", "esc", "escape", "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+        "pgup", "pgdn", "f5", "f11", "win", "win+d", "win+tab", "backspace",
+        "back", "recents", "volume_up", "volume_down", "wakeup",
+    }
+)
+_DANGEROUS_TEXT = re.compile(
+    r"\brm\s+-[a-z]*[rf]|\bdel\s+/|\brmdir\b|\bremove-item\b|\bformat(-volume)?\s+[a-z]:|\bmkfs|\bdd\s+if=|"
+    r"\bshutdown\b|\breg\s+delete\b|\bdrop\s+(table|database)\b|\|\s*(sh|bash|iex)\b|\biex\b|\binvoke-expression\b|"
+    r"-enc(odedcommand)?\s",
+    re.I,
+)
+_KNOWN_APPS = frozenset(
+    {
+        "youtube", "google", "github", "calculator", "calc", "notepad", "settings", "explorer", "files",
+        "edge", "chrome", "msedge", "spotify", "discord",
+    }
+)
+_WEB_TARGET = re.compile(r"^(https?://\S+|[a-z0-9.-]+\.(com|org|net|io|in|dev|ai)(/\S*)?)$", re.I)
+
+
+def _device_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] | None:
+    """`(risk, reason)` when a PC or phone action needs a human, else None.
+
+    The policy judges a browser click by the words on the element. A desktop
+    click is only a pair of coordinates, so there are no words, and "nothing
+    alarming found" used to read as "safe". Not knowing is a reason to ask.
+    """
+    if not tool.startswith(("desktop_", "android_")):
+        return None
+    a = dict(args or {})
+    label = str(a.get("target_label") or "").strip()
+    if tool in ("desktop_click", "android_tap_xy") and not label:
+        return "outward", "this clicks a screen position without saying what is there"
+    if tool in ("android_tap", "android_long_press") and not label:
+        if re.fullmatch(r"a?\d*", str(a.get("target") or "").strip()):
+            return "outward", "this taps an element whose label is unknown"
+    if tool in ("desktop_type", "android_type"):
+        text = str(a.get("text") or "")
+        if _DANGEROUS_TEXT.search(text):
+            return "destructive", "the text looks like a destructive command"
+        if a.get("submit") or "\n" in text or "\r" in text:
+            return "outward", "this types and presses Enter, which can send, pay or run something"
+    if tool in ("desktop_hotkey", "android_key"):
+        keys = a.get("keys") or a.get("key") or ""
+        parts = keys if isinstance(keys, (list, tuple)) else re.split(r"[+\s]+", str(keys))
+        combo = "+".join(str(k).strip().lower() for k in parts if str(k).strip())
+        if combo not in _HARMLESS_KEYS and not (tool == "android_key" and combo == "home"):
+            return "outward", f"pressing {combo or 'an unnamed key'} can send, close or delete something"
+    if tool == "desktop_open":
+        target = str(next((a[k] for k in ("target", "app", "url", "name", "application") if a.get(k)), "")).strip()
+        if target.lower() not in _KNOWN_APPS and not _WEB_TARGET.match(target):
+            return "outward", f"this starts {target or 'an unnamed program'}, which is not a known app or website"
+    return None
+
+
+#: Verbs that commit to something when they are what a button says. The policy
+#: needs a phrase such as "delete account", but most buttons are one word.
+_COMMITTING_VERBS = frozenset(
+    """
+    delete remove erase wipe destroy discard send submit confirm pay buy purchase order book reserve
+    transfer withdraw donate post publish tweet reply share invite merge deploy release approve accept
+    agree authorize authorise allow grant revoke sign subscribe unsubscribe deactivate leave block report
+    eliminar borrar enviar comprar pagar confirmar aceptar publicar
+    supprimer envoyer acheter payer confirmer accepter publier
+    l\u00f6schen senden kaufen bezahlen best\u00e4tigen akzeptieren
+    excluir apagar aceitar elimina invia acquista paga conferma accetta
+    """.split()
+)
+#: The same for scripts that do not put spaces between words, and for Hindi.
+_COMMITTING_FRAGMENTS = (
+    "\u5220\u9664", "\u524a\u9664", "\u53d1\u9001", "\u9001\u4fe1", "\u8d2d\u4e70", "\u8cfc\u5165",
+    "\u652f\u4ed8", "\u652f\u6255", "\u786e\u8ba4", "\u78ba\u8a8d", "\u63d0\u4ea4", "\uc0ad\uc81c",
+    "\uad6c\ub9e4", "\uacb0\uc81c", "\ubcf4\ub0b4\uae30",
+    "\u0939\u091f\u093e\u090f\u0902", "\u092d\u0947\u091c\u0947\u0902", "\u0916\u0930\u0940\u0926\u0947\u0902",
+)
+#: Labels that use one of those verbs and only change the view.
+_HARMLESS_LABEL = re.compile(
+    r"^(sign in|order (by|history|details|status)|sort order|remove (all )?filters?|clear filters?|"
+    r"(share|leave|report|release) (history|notes?|details)|release notes)\b",
+    re.I,
+)
+_CLICK_TOOLS = frozenset({"browse_click", "android_tap", "android_long_press", "desktop_click"})
+
+
+def _label_commits(label: str, *, is_selector: bool = False) -> bool:
+    """True when a button's own words say that pressing it commits to something."""
+    text = " ".join(str(label or "").split())
+    if not text or _HARMLESS_LABEL.match(text):
+        return False
+    if any(fragment in text for fragment in _COMMITTING_FRAGMENTS):
+        return True
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    if words[:1] == ["apply"] and words[1:2] in ([], ["now"]):
+        return True
+    # A long label is a headline or a link, where only a leading verb is an order.
+    return any(w in _COMMITTING_VERBS for w in (words if is_selector or len(words) <= 4 else words[:1]))
+
+
+def _browser_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] | None:
+    """`(risk, reason)` when a browser call does more than its tool name says."""
+    a = args or {}
+    if tool in ("browse_navigate", "browse_open_tab"):
+        # Browsers ignore whitespace and control characters inside a scheme.
+        url = re.sub(r"[\x00-\x20]+", "", str(a.get("url") or "")).lower()
+        scheme = re.match(r"([a-z][a-z0-9+.-]*):(?!\d)", url)
+        if scheme and scheme.group(1) not in ("http", "https", "about", "data"):
+            return "outward", f"a {scheme.group(1)}: address can run code or open files on this computer"
+    if tool == "browse_type" and re.search(r"[\r\n]", str(a.get("text") or "")):
+        return "outward", "this types and presses Enter, which can send, pay or run something"
+    return None
+
+
 class SentinelGate:
     """Decides which actions may run unattended, and queues the rest.
 
@@ -233,8 +354,9 @@ class SentinelGate:
         # names are per-page: without the session, session A looking at e9 and
         # then session B looking at its own e9 reads as the element having moved.
         self._seen_refs: dict[tuple[str, str], str] = {}
-        # Memory of human-approved actions: their signatures are auto-approved.
-        self._approval_memory: set[str] = set()
+        # Approvals not yet used: signature -> (expires, where it applied).
+        # One approval covers one action, on the page it was asked about.
+        self._approval_memory: dict[str, tuple[float, str]] = {}
         self._override_log: list[dict] = []
         self.approval_ttl = approval_ttl
         self._probability_threshold = probability_threshold
@@ -332,6 +454,9 @@ class SentinelGate:
         A lower or equal risk passes. Being approved for a purchase is not
         revoked because the element's text is unchanged.
         """
+        # The caller is about to act on its approval, so it must not also be
+        # left behind to wave through a second identical action.
+        self._take_approval(session_id, tool, args)
         current = self.check(
             tool, args, session_id=session_id, revalidate=True, plan=plan
         )
@@ -415,15 +540,14 @@ class SentinelGate:
         if not self.enabled:
             return GateResult(allowed=True, risk="unknown", reason="gate disabled", probability=1.0)
 
-        # Approval memory: if a human has approved the exact same action
-        # before, auto-approve without re-running the classifier.
-        signature = self._approval_signature(tool, args)
-        if not revalidate and signature in self._approval_memory:
+        # A caller that was held asks again once a human has said yes (MCP does
+        # this), so the answer is waiting here. Taking it uses it up.
+        if not revalidate and self._take_approval(session_id, tool, args):
             self.stats["auto_approved"] += 1
             return GateResult(
                 allowed=True,
                 risk="remembered",
-                reason="auto-approved: human previously approved this exact action",
+                reason="a human approved this exact action",
                 confidence=1.0,
                 probability=1.0,
                 degraded=False,
@@ -498,6 +622,23 @@ class SentinelGate:
         if result.degraded:
             self.stats["degraded"] += 1
 
+        device = _device_risk(tool, args) or _browser_risk(tool, args)
+        if device is not None and (result.allowed or device[0] == "destructive"):
+            result = GateResult(
+                allowed=False, risk=device[0], reason=device[1], confidence=1.0, probability=0.3, degraded=False
+            )
+
+        if result.allowed and tool in _CLICK_TOOLS:
+            says = self._committing_label(args)
+            if says:
+                result = GateResult(
+                    allowed=False,
+                    risk="outward",
+                    reason=f'the button says "{says[:60]}", which may not be undoable',
+                    confidence=1.0,
+                    probability=0.3,
+                )
+
         # Strong-request override: ask→allow, but never lift deny.
         if user_requested and not result.allowed:
             if result.risk == "destructive":
@@ -571,7 +712,9 @@ class SentinelGate:
         """Queue a decision for a human and return its request id."""
         import uuid
 
+        where = self._where(args)
         request = ApprovalRequest(
+            where=where,
             id=uuid.uuid4().hex[:12],
             session_id=session_id,
             tool=tool,
@@ -612,9 +755,10 @@ class SentinelGate:
             request = self._pending.pop(request_id, None)
             if request is not None:
                 self.stats["approved" if approved else "denied"] += 1
-                if approved and request is not None:
-                    signature = self._approval_signature(request.tool, request.args)
-                    self._approval_memory.add(signature)
+                if approved and request.where is not None:
+                    ttl = self.approval_ttl if self.approval_ttl > 0 else float("inf")
+                    key = self._approval_signature(request.tool, request.args, request.session_id)
+                    self._approval_memory[key] = (time.time() + ttl, request.where)
         return request
 
     def lapsed(self, request_id: str) -> bool:
@@ -668,27 +812,64 @@ class SentinelGate:
             return {**self.stats, "pending": len(self._pending)}
 
 
+    def _committing_label(self, args: Mapping[str, Any] | None) -> str:
+        """The words on the element this click lands on, if they commit to something."""
+        a = args or {}
+        for key in ("target_label", "selector", "target"):
+            value = str(a.get(key) or "")
+            if _label_commits(value, is_selector=key == "selector"):
+                return value
+        ref = a.get("ref")
+        if ref and self._snapshot is not None:
+            try:
+                items = (self._snapshot() or {}).get("items") or []
+            except Exception:
+                return ""  # the policy has already refused a ref it could not read
+            for item in items:
+                if isinstance(item, Mapping) and str(item.get("ref")) == str(ref):
+                    for key in ("label", "text", "value"):
+                        if _label_commits(str(item.get(key) or "")):
+                            return str(item[key])
+        return ""
+
+    def _where(self, args: Mapping[str, Any] | None) -> str | None:
+        """The page and element an action points at, or None if it is gone.
+
+        A ref such as `e12` names a different element on every page, so an
+        approval that only remembered the ref would carry from a search button
+        to a payment button.
+        """
+        page = self._page()
+        ref = (args or {}).get("ref")
+        if not ref or self._snapshot is None:
+            return page
+        try:
+            items = (self._snapshot() or {}).get("items") or []
+        except Exception:
+            return None
+        for item in items:
+            if isinstance(item, Mapping) and str(item.get("ref")) == str(ref):
+                return f"{page}|{item.get('label', '')}|{item.get('text', '')}"
+        return None
+
+    def _take_approval(self, session_id: str, tool: str, args: Mapping[str, Any] | None) -> bool:
+        """Use up a waiting approval for this action. True if there was one."""
+        key = self._approval_signature(tool, args, session_id)
+        with self._lock:
+            entry = self._approval_memory.pop(key, None)
+        # Read the page outside the lock: it can take a while.
+        return entry is not None and time.time() <= entry[0] and self._where(args) == entry[1]
+
     def _approval_signature(
-        self, tool: str, args: Any = None
+        self, tool: str, args: Any = None, session_id: str = ""
     ) -> str:
         """Create a deterministic signature for an action.
 
-        Only the exact same tool + same selector/text/etc. matches, so
-        approving "place your order" does NOT auto-approve "delete account".
+        Every argument counts. Listing the ones that matter left out click
+        coordinates and key names, so approving one desktop click approved all
+        of them.
         """
-        parts = [tool]
-        args = args or {}
-        if "selector" in args:
-            parts.append("selector=" + str(args["selector"]))
-        if "ref" in args:
-            parts.append("ref=" + str(args["ref"]))
-        if "url" in args:
-            parts.append("url=" + str(args["url"]))
-        if "value" in args:
-            parts.append("value=" + str(args["value"]))
-        if "text" in args:
-            parts.append("text=" + str(args["text"]))
-        return "::".join(parts)
+        return f"{session_id}::{tool}::" + json.dumps(dict(args or {}), sort_keys=True, default=str)
 
 
 # ----------------------------------------------------------------- helpers ----

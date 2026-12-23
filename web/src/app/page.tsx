@@ -482,7 +482,7 @@ export default function Home() {
           {/* Clean Value Strip */}
           <div className="grid grid-cols-2 divide-y divide-line overflow-hidden rounded-2xl border border-line orvima-glass sm:grid-cols-4 sm:divide-x sm:divide-y-0">
             {[
-              ["100% Private", "Nothing leaves your device", "#3b82f6"],
+              ["Runs Locally", "Cloud AI only if you add a key", "#3b82f6"],
               ["Asks First", "Pauses on risky clicks", "#a3e635"],
               ["1-Sec Replay", "Free after the first run", "var(--fg)"],
               ["No Cables", "Wireless Android control", "#a3e635"],

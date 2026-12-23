@@ -12,6 +12,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
@@ -54,3 +56,20 @@ if _sentinel is not None and str(_sentinel) not in sys.path:
 _TEST_PROFILE = Path(os.environ.get("TEMP", ".")) / "orvima-test-profile"
 os.environ.setdefault("ORVIMA_PROFILE", str(_TEST_PROFILE))
 os.environ.setdefault("ORVIMA_BROWSER", "chromium")
+
+
+# --- hands off the real mouse and keyboard -----------------------------------
+#
+# The desktop loop dispatches through REMOTE_TOOLS, so patching
+# `remote_desktop.desktop_click` in a test does not stop the click: the suite
+# used to click the developer's actual screen. Block it at the last function
+# before Windows instead. Tests can read what would have been sent.
+@pytest.fixture(autouse=True)
+def desktop_events(monkeypatch):
+    from orvima import remote_desktop
+
+    events: list[tuple] = []
+    for name in ("_win32_move_cursor", "_win32_click", "_win32_scroll", "_win32_type_text", "_win32_hotkey"):
+        monkeypatch.setattr(remote_desktop, name, lambda *a, _n=name[7:], **k: events.append((_n, *a)))
+    monkeypatch.setattr("os.startfile", lambda target: events.append(("open", target)), raising=False)
+    return events

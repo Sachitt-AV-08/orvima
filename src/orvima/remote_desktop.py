@@ -29,6 +29,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import device_approvals
+
 # Win32 SendInput structures (clean, dependency-free on Windows)
 _VK_MAP = {
     "enter": 0x0D,
@@ -88,6 +90,8 @@ _DESKTOP_BRAIN_PROMPT = (
     "or open websites (https://www.youtube.com, https://google.com). "
     "Once desktop_open returns ok=true (or a single-step action succeeds and no further action is needed), "
     "immediately return {\"done\": true, \"summary\": \"...\"} without repeating the same tool call. "
+    "Every desktop_click must include target_label: the exact visible text of the control at x,y "
+    "(or a short description of an icon). Never guess it; clicks without it wait for a human. "
     "Other tools (desktop_click, desktop_type, desktop_hotkey, desktop_scroll) operate on the current screen."
 )
 
@@ -574,13 +578,23 @@ def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
         "scale_x": (w / sw) if sw > 0 else 1.0,
         "scale_y": (h / sh) if sh > 0 else 1.0,
         "items": [f"screen {w}x{h}"],
-        "screen_text": ocr_text or f"Desktop frame {w}x{h} ready.",
+        "screen_text": ocr_text or "Desktop frame ready.",
         "screenshot_b64": frame.get("b64", ""),
     }
 
 
-def desktop_click(x: int, y: int, button: str = "left", double: bool = False, peer_id: str = "local:desktop") -> dict:
-    """Click pixel coordinates (x, y) on the connected desktop peer."""
+def desktop_click(
+    x: int,
+    y: int,
+    button: str = "left",
+    double: bool = False,
+    peer_id: str = "local:desktop",
+    target_label: str = "",
+) -> dict:
+    """Click pixel coordinates (x, y) on the connected desktop peer.
+
+    `target_label` says what is being clicked; without it a human is asked first.
+    """
     action = "dblclick" if double else ("rightclick" if button == "right" else "click")
     return peer_input(peer_id, action, {"x": x, "y": y, "button": button, "double": double})
 
@@ -714,6 +728,56 @@ class _UserInterruptMonitor:
         return None
 
 
+def _screen_moved(before: dict[str, Any], after: dict[str, Any], args: dict[str, Any]) -> bool:
+    """Whether what is under an approved click changed since it was approved."""
+    old, new = before.get("screenshot_b64"), after.get("screenshot_b64")
+    if not old:
+        return False  # nothing was seen when asking, so there is nothing to compare
+    if not new:
+        return True
+    try:
+        from PIL import Image, ImageChops, ImageStat
+
+        x, y = int(args["x"]), int(args["y"])
+        box = (max(0, x - 40), max(0, y - 20), x + 40, y + 20)
+        a, b = (Image.open(io.BytesIO(base64.b64decode(i))).convert("L").crop(box) for i in (old, new))
+        return a.size != b.size or ImageStat.Stat(ImageChops.difference(a, b)).mean[0] > 12
+    except Exception:
+        return True
+
+
+def _only_opens(goal: str) -> bool:
+    """Whether opening something is the whole job, so the run can stop there.
+
+    Going by length alone ended "Make Northlight's invoice from my notes" the
+    moment Notepad was open.
+    """
+    words = re.findall(r"[a-z']+", goal.lower())
+    while words and words[0] in ("please", "hey", "orvima", "can", "could", "you"):
+        words.pop(0)
+    return (
+        0 < len(words) <= 6
+        and words[0] in ("open", "launch", "start")
+        and not {"and", "then", "to"} & set(words)
+    )
+
+
+def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
+    """A snapshot as the brain should read it: sized like the image it is given.
+
+    Clicks are scaled up from image pixels to screen pixels, so quoting the
+    screen's own size here made a careful model aim past its target.
+    """
+    size = f"{snap.get('stream_width') or snap.get('width')}x{snap.get('stream_height') or snap.get('height')}"
+    return {
+        "ok": True,
+        "device": snap.get("device", ""),
+        "window": size,
+        "items": [f"screenshot {size}: give x and y in its pixels, from the top left"],
+        "screen_text": snap.get("screen_text", ""),
+    }
+
+
 def run_remote_brain_goal(
     peer_id: str,
     goal: str,
@@ -722,10 +786,11 @@ def run_remote_brain_goal(
     provider: str = "auto",
     model: str = "",
     base_url: str = "",
-    max_steps: int = 10,
+    max_steps: int = 25,
     gate: Any = None,
     planner: Any = None,
     dry_run: bool = False,
+    _state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Let Orvima's own Brain drive either an Android peer OR a Desktop PC behind SentinelGate."""
     pid = (peer_id or "local:desktop").strip()
@@ -748,6 +813,7 @@ def run_remote_brain_goal(
 
     fn_map = {fn.__name__: fn for fn in REMOTE_TOOLS}
     interrupt = _UserInterruptMonitor()
+    drives_this_pc = pid in ("local", "local:desktop")
 
     # ~1ms instant command grammar (bypasses LLM for deterministic desktop actions)
     if planner is None:
@@ -757,19 +823,13 @@ def run_remote_brain_goal(
         if matched is not None:
             tool_name, args = matched
             if gate is not None:
-                verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
+                # The user dictated this exact action, so only destructive ones are held.
+                verdict = gate.check(tool_name, args, plan=goal, user_requested=True)
                 if not getattr(verdict, "allowed", True):
-                    return {
-                        "ok": False,
-                        "blocked_by_sentinel": True,
-                        "peer_id": pid,
-                        "tool": tool_name,
-                        "args": args,
-                        "risk": str(getattr(verdict, "risk", "high")),
-                        "reason": str(getattr(verdict, "reason", "blocked by SentinelGate")),
-                        "steps": 0,
-                        "history": [],
-                    }
+                    held = device_approvals.hold(
+                        tool_name, args, verdict, lambda: run_remote_brain_goal(pid, goal, gate=None)
+                    )
+                    return {**held, "peer_id": pid, "steps": 0, "history": []}
             fn = fn_map.get(tool_name)
             if fn is not None:
                 if dry_run:
@@ -811,10 +871,22 @@ def run_remote_brain_goal(
         system_prompt=_DESKTOP_BRAIN_PROMPT,
     )
 
-    history: list[dict[str, Any]] = []
-    steps_log: list[dict[str, Any]] = []
+    # `_state` carries a run that stopped for approval; its held step is approved.
+    approved = _state["decision"] if _state else None
+    history: list[dict[str, Any]] = _state["history"] if _state else []
+    steps_log: list[dict[str, Any]] = _state["steps_log"] if _state else []
+    first_step = _state["step"] if _state else 1
     snap = desktop_snapshot(pid)
-    if not snap.get("ok"):
+    if _state:
+        if approved["tool"] == "desktop_click" and _screen_moved(_state["snap"], snap, approved.get("args") or {}):
+            return {
+                "ok": False,
+                "peer_id": pid,
+                "error": "The screen changed after you were asked, so nothing was clicked. Run it again.",
+                "steps": first_step - 1,
+                "history": steps_log,
+            }
+    elif not snap.get("ok"):
         w, h = desktop_screen_size()
         history.append(
             {
@@ -824,16 +896,20 @@ def run_remote_brain_goal(
                 "result": {
                     "ok": False,
                     "screen_size": f"{w}x{h}",
-                    "note": "Screenshot unavailable (desktop BitBlt blocked in background/locked session); non-vision tools like desktop_open, desktop_type, desktop_hotkey still work.",
+                    "note": (
+                        "Screenshot unavailable (desktop BitBlt blocked in background/locked session); "
+                        "non-vision tools like desktop_open, desktop_type, desktop_hotkey still work."
+                    ),
                     "error": snap.get("error", "screen grab failed"),
                 },
             }
         )
     else:
-        history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
+        look = {"tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": _brain_view(snap)}
+        history.append({"kind": "tool", **look})
 
-    for step in range(1, max_steps + 1):
-        reason = interrupt.check_interrupted()
+    for step in range(first_step, max_steps + 1):
+        reason = interrupt.check_interrupted() if drives_this_pc else None
         if reason:
             return {
                 "ok": False,
@@ -846,7 +922,7 @@ def run_remote_brain_goal(
         img_b64 = snap.get("screenshot_b64") or None
         try:
             try:
-                decision = active_planner.decide(goal, history, image_b64=img_b64)
+                decision = approved or active_planner.decide(goal, history, image_b64=img_b64)
             except TypeError:
                 decision = active_planner.decide(goal, history)
         except Exception as exc:
@@ -869,20 +945,21 @@ def run_remote_brain_goal(
 
         tool_name = str(decision.get("tool", ""))
         args = dict(decision.get("args") or {})
-        if gate is not None:
+        if approved is not None:
+            approved = None
+        elif gate is not None:
             verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
             if not getattr(verdict, "allowed", True):
-                return {
-                    "ok": False,
-                    "blocked_by_sentinel": True,
-                    "peer_id": pid,
-                    "tool": tool_name,
-                    "args": args,
-                    "risk": str(getattr(verdict, "risk", "high")),
-                    "reason": str(getattr(verdict, "reason", "blocked by SentinelGate")),
-                    "steps": step - 1,
-                    "history": steps_log,
-                }
+                state = {"decision": decision, "history": history, "steps_log": steps_log, "step": step, "snap": snap}
+                held = device_approvals.hold(
+                    tool_name,
+                    args,
+                    verdict,
+                    lambda state=state: run_remote_brain_goal(
+                        pid, goal, max_steps=max_steps, gate=gate, planner=active_planner, dry_run=dry_run, _state=state
+                    ),
+                )
+                return {**held, "peer_id": pid, "steps": step - 1, "history": steps_log}
 
         fn = fn_map.get(tool_name)
         if fn is None:
@@ -921,11 +998,13 @@ def run_remote_brain_goal(
         except Exception as exc:
             res = {"ok": False, "error": f"{tool_name} failed: {exc}"}
         if tool_name in ("desktop_click", "desktop_scroll") and res.get("ok"):
-            interrupt.record_ai_cursor(clean_args.get("x"), clean_args.get("y"))
+            # Where the cursor really is: a click near an edge or on a scaled
+            # display does not land on exactly the coordinates asked for.
+            interrupt.record_ai_cursor()
         entry = {"step": step, "tool": tool_name, "args": clean_args, "result": res}
         steps_log.append(entry)
         history.append({"kind": "tool", "tool": tool_name, "args": clean_args, "result": res})
-        if tool_name == "desktop_open" and res.get("ok") and len(goal.split()) <= 6:
+        if tool_name == "desktop_open" and res.get("ok") and _only_opens(goal):
             return {
                 "ok": True,
                 "peer_id": pid,
@@ -935,7 +1014,8 @@ def run_remote_brain_goal(
             }
         snap = desktop_snapshot(pid)
         if snap.get("ok"):
-            history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
+            look = {"tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": _brain_view(snap)}
+            history.append({"kind": "tool", **look})
 
     return {
         "ok": False,

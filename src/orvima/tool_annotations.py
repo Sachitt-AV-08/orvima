@@ -244,7 +244,9 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "desktop_snapshot": ToolBehaviour(True, False, True, False, "captures desktop screenshot and OCR text; read-only"),
     "desktop_click": ToolBehaviour(False, True, False, False, "clicks desktop coordinates; changes OS state"),
     "desktop_type": ToolBehaviour(False, True, False, False, "types text into focused desktop window; changes state"),
-    "desktop_open": ToolBehaviour(False, True, False, True, "launches a local desktop app or URL; changes state and opens external targets"),
+    "desktop_open": ToolBehaviour(
+        False, True, False, True, "launches a local desktop app or URL; changes state and opens external targets"
+    ),
     "desktop_hotkey": ToolBehaviour(False, True, False, False, "sends desktop hotkey combo; changes state"),
     "desktop_scroll": ToolBehaviour(False, False, False, False, "scrolls active desktop window; changes viewport"),
 }

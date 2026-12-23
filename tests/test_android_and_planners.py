@@ -61,7 +61,8 @@ def test_gemini_and_claude_decide_calls(monkeypatch) -> None:
     hist = [{"kind": "tool", "tool": "android_snapshot", "result": {"ok": True, "device": "dev1", "items": ["a1"]}}]
     d1 = gem.decide("Tap Settings", hist, image_b64="AAAA")
     assert d1 == {"tool": "android_tap", "args": {"target": "a1"}}
-    assert calls[0]["kwargs"]["params"] == {"key": "AIzaFakeKey"}
+    assert calls[0]["kwargs"]["headers"]["x-goog-api-key"] == "AIzaFakeKey"
+    assert "AIzaFakeKey" not in calls[0]["url"] and "params" not in calls[0]["kwargs"]
     assert "inline_data" in calls[0]["kwargs"]["json"]["contents"][0]["parts"][1]
 
     claude = planner.make_planner("real", api_key="sk-ant-FakeKey", allowed_tools=android.ANDROID_TOOL_NAMES)

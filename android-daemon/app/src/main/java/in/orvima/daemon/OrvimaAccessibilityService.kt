@@ -468,7 +468,8 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 var successText: String? = null
                 for (m in candidates) {
                     val req = Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
+                        .url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
+                        .header("x-goog-api-key", key)
                         .post(body.toString().toRequestBody(jsonType))
                         .build()
                     client.newCall(req).execute().use { resp ->
@@ -603,11 +604,14 @@ class OrvimaAccessibilityService : AccessibilityService() {
         }
         val deviceId = prefs.getString("device_id", Build.MODEL.replace(" ", "_"))!!.trim().ifEmpty { "android-phone" }
         val apiKey = prefs.getString("api_key", "")!!.trim()
-        val qs = if (apiKey.isNotEmpty()) "?api_key=" + URLEncoder.encode(apiKey, "UTF-8") else ""
-        val url = "$wsBase/ws/android/$deviceId$qs"
+        val url = "$wsBase/ws/android/$deviceId"
 
         connectionState = "connecting..."
-        val req = Request.Builder().url(url).build()
+        val reqBuilder = Request.Builder().url(url)
+        if (apiKey.isNotEmpty()) {
+            reqBuilder.header("X-API-Key", apiKey)
+        }
+        val req = reqBuilder.build()
         webSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 connectionState = "connected ($deviceId)"
