@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -32,6 +33,7 @@ T = TypeVar("T")
 CALL_SECONDS = 30.0
 #: A model quiet for this long gets a rival; whichever answers first is used.
 SECOND_OPINION_SECONDS = 6.0
+SECOND_OPINION_SECONDS_PICTURE = 10.0
 #: How long to wait for a resting model when every one of them is resting.
 MAX_WAIT_SECONDS = 65.0
 
@@ -53,7 +55,8 @@ SERVICES: tuple[Service, ...] = (
     Service(
         "gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini",
         ("ORVIMA_GEMINI_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
-        (("gemini-4-hydrogen", True, 3.0), ("gemini-3.5-flash-lite", True, 1.2), ("gemini-3.6-flash", True, 9.0)),
+        # The strongest is the reserve: its free tier is 20 requests a day.
+        (("gemini-3.5-flash-lite", True, 1.2), ("gemini-3.1-flash-lite", True, 1.7), ("gemini-4-hydrogen", True, 3.0)),
     ),
     Service(
         "nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "openai",
@@ -165,8 +168,10 @@ def _rest_for(exc: Exception) -> tuple[float, bool, str]:
         if code == 402:
             return 3600.0, False, "needs payment"
         if code == 429:
+            # Google puts it in the body: seconds for a busy minute, hours for a used-up day.
+            said = re.search(r'"retryDelay":\s*"([\d.]+)s"', exc.response.text)
             try:
-                wait = float(exc.response.headers.get("retry-after", ""))
+                wait = float(said[1] if said else exc.response.headers.get("retry-after", ""))
             except ValueError:
                 wait = 60.0
             return min(3600.0, max(5.0, wait)), False, "rate limited"
@@ -213,8 +218,11 @@ class ModelPool:
             load: dict[str, int] = {}
             for s in self.slots:
                 load[s.service.name] = load.get(s.service.name, 0) + s.busy
+            # A misread screen costs a wrong click, so there the better model counts for more.
+            weight = 3 if picture else 1
             best = min(
-                fit, key=lambda s: 2 * load[s.service.name] + s.rank + s.seconds / 5 - (0.5 if s is prefer else 0)
+                fit,
+                key=lambda s: 2 * load[s.service.name] + weight * s.rank + s.seconds / 5 - (0.5 if s is prefer else 0),
             )
             best.busy += 1
             return best
@@ -261,7 +269,7 @@ class ModelPool:
                 if slot is not None:
                     tried.add(id(slot))
                     asked += 1
-                    patience = now + SECOND_OPINION_SECONDS
+                    patience = now + (SECOND_OPINION_SECONDS_PICTURE if picture else SECOND_OPINION_SECONDS)
                     threading.Thread(target=self._ask_one, args=(slot, fn, picture, answers), daemon=True).start()
                 elif asked == 0:
                     with self._lock:

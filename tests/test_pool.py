@@ -67,6 +67,12 @@ def test_an_unusable_reply_goes_to_another_model(answers, bad):
     assert len(asked) == 2
 
 
+def test_a_used_up_day_is_rested_for_as_long_as_google_says():
+    response = httpx.Response(429, text='{"error": {"details": [{"retryDelay": "900s"}]}}')
+    exc = httpx.HTTPStatusError("no", request=httpx.Request("POST", "http://x"), response=response)
+    assert pool_mod._rest_for(exc)[0] == 900
+
+
 def test_a_refused_key_rests_the_whole_service(answers):
     does, asked = answers
     does["b-text"] = _error(401)
@@ -128,7 +134,7 @@ def test_tasks_at_the_same_time_use_different_services():
 
 
 def test_a_slow_model_gets_a_rival_and_the_first_answer_wins(monkeypatch):
-    monkeypatch.setattr(pool_mod, "SECOND_OPINION_SECONDS", 0.05)
+    monkeypatch.setattr(pool_mod, "SECOND_OPINION_SECONDS_PICTURE", 0.05)
     slow, pool = threading.Event(), _pool()
 
     def go(slot):
@@ -228,6 +234,25 @@ def test_clicks_land_where_the_model_meant(monkeypatch, model, says, clicks):
     args = planner.decide("g", [], image_b64=_picture())["args"]
     assert (args["x"], args["y"]) == clicks
     assert ("0 to 1000" in told[0]) is ("gem" in model)
+
+
+@pytest.mark.parametrize(("model", "shown"), [
+    ("gemini-4-hydrogen", "'x': 500, 'y': 500"), ("other", "'x': 800, 'y': 450"),
+])
+def test_earlier_clicks_are_shown_in_the_unit_the_model_answers_in(monkeypatch, model, shown):
+    """In pixels, Gemini began mixing the two and pressed 164 px above Send."""
+    pytest.importorskip("PIL")
+    told = []
+    monkeypatch.setattr(LLMPlanner, "reply", lambda self, system, user, image=None: told.append(user) or DONE)
+    history = [
+        {"kind": "tool", "tool": "desktop_click", "args": {"x": 800, "y": 450}, "result": {"ok": True}},
+        {"kind": "tool", "tool": "desktop_scroll", "args": {"delta": -3}, "result": {"ok": True}},
+    ]
+    LLMPlanner(base="http://x", key="k", model=model, allowed_tools={"desktop_click"}).decide(
+        "g", history, image_b64=_picture()
+    )
+    assert shown in told[0]
+    assert history[0]["args"] == {"x": 800, "y": 450}
 
 
 def test_giving_up_is_reported_as_giving_up():

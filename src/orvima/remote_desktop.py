@@ -93,6 +93,9 @@ _DESKTOP_BRAIN_PROMPT = (
     "immediately return {\"done\": true, \"summary\": \"...\"} without repeating the same tool call. "
     "Every desktop_click must include target_label: the exact visible text of the control at x,y "
     "(or a short description of an icon). Never guess it; clicks without it wait for a human. "
+    "Read the notes, file or page a value comes from before you fill it in; never make a value up. "
+    "After sending, saving or submitting, look at the next screenshot. Say it worked only if the screen "
+    "shows that it did, for example a confirmation. If nothing changed, the click missed: aim again. "
     "Other tools (desktop_click, desktop_type, desktop_hotkey, desktop_scroll) operate on the current screen."
 )
 
@@ -592,7 +595,7 @@ def desktop_click(
     peer_id: str = "local:desktop",
     target_label: str = "",
 ) -> dict:
-    """Click pixel coordinates (x, y) on the connected desktop peer.
+    """Click the point (x, y) on the connected desktop peer.
 
     `target_label` says what is being clicked; without it a human is asked first.
     """
@@ -764,17 +767,16 @@ def _only_opens(goal: str) -> bool:
 
 
 def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
-    """A snapshot as the brain should read it: sized like the image it is given.
+    """A snapshot as the brain should read it, with no size in it.
 
-    Clicks are scaled up from image pixels to screen pixels, so quoting the
-    screen's own size here made a careful model aim past its target.
+    The planner says how to point, in the unit its model answers in. A second
+    size here, the screen's or the image's, made models aim past their target.
     """
-    size = f"{snap.get('stream_width') or snap.get('width')}x{snap.get('stream_height') or snap.get('height')}"
     return {
         "ok": True,
         "device": snap.get("device", ""),
-        "window": size,
-        "items": [f"screenshot {size}"],
+        "window": "",
+        "items": [],
         "screen_text": snap.get("screen_text", ""),
     }
 
@@ -976,6 +978,8 @@ def run_remote_brain_goal(
             args["target"] = args.get("app") or args.get("url") or args.get("name") or args.get("application") or ""
         sig = inspect.signature(fn)
         clean_args = {k: v for k, v in args.items() if k in sig.parameters}
+        # The brain is shown its own coordinates again, not the scaled ones it never gave.
+        as_said = dict(clean_args)
         if tool_name in ("desktop_click", "desktop_scroll") and snap.get("ok"):
             sx = float(snap.get("scale_x") or 1.0)
             sy = float(snap.get("scale_y") or 1.0)
@@ -1004,7 +1008,8 @@ def run_remote_brain_goal(
             interrupt.record_ai_cursor()
         entry = {"step": step, "tool": tool_name, "args": clean_args, "result": res}
         steps_log.append(entry)
-        history.append({"kind": "tool", "tool": tool_name, "args": clean_args, "result": res})
+        shown = {k: v for k, v in res.items() if k not in ("x", "y")}
+        history.append({"kind": "tool", "tool": tool_name, "args": as_said, "result": shown})
         if tool_name == "desktop_open" and res.get("ok") and _only_opens(goal):
             return {
                 "ok": True,

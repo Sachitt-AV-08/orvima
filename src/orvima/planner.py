@@ -633,13 +633,13 @@ class LLMPlanner(Planner):
     def decide(self, goal: str, history: list[dict], *, image_b64: str | None = None) -> dict:
         usage = "\n".join(f"- {_tool_usage(n)}" for n in sorted(self._allowed_tools))
         sys_text = f"{self._system}\nTools (arguments marked ? are optional):\n{usage}"
-        transcript, last_snapshot = self._render(history)
+        size = _picture_size(image_b64) if image_b64 and "desktop_click" in self._allowed_tools else None
+        transcript, last_snapshot = self._render(self._as_it_points(history, size) if size else history)
         user_chunks = [f"Goal: {goal}"]
         if transcript:
             user_chunks.append("History:\n" + transcript)
         if last_snapshot:
             user_chunks.append("Current screen/page snapshot:\n" + last_snapshot)
-        size = _picture_size(image_b64) if image_b64 and "desktop_click" in self._allowed_tools else None
         if size and self.sees:
             user_chunks.append(self._how_to_point(size))
         user_text = "\n\n".join(user_chunks)
@@ -684,6 +684,25 @@ class LLMPlanner(Planner):
                 "y 0 is the top and 1000 the bottom."
             )
         return f"The screenshot is {size[0]}x{size[1]}. Give x and y in its pixels, from the top left."
+
+    def _as_it_points(self, history: list[dict], size: tuple[int, int]) -> list[dict]:
+        """Earlier clicks in the unit this model answers in.
+
+        Shown in another one, it starts to mix the two and clicks land beside the target.
+        """
+        if not self._points_on_grid:
+            return history
+        rows = []
+        for row in history or []:
+            args = row.get("args") or {}
+            if row.get("tool") in ("desktop_click", "desktop_scroll"):
+                try:
+                    x, y = float(args["x"]) * 1000 / size[0], float(args["y"]) * 1000 / size[1]
+                    row = {**row, "args": {**args, "x": round(x), "y": round(y)}}
+                except (KeyError, TypeError, ValueError):
+                    pass  # a scroll need not say where
+            rows.append(row)
+        return rows
 
     def _in_pixels(self, decision: dict, size: tuple[int, int]) -> dict:
         args = decision.get("args") or {}
