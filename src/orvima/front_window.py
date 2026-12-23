@@ -23,6 +23,8 @@ LOST = (
 )
 #: Time for a window to be drawn, and to take the keyboard, once it is in front.
 SETTLE_SECONDS = 0.4
+#: Windows can refuse once, or the other window can take the front back while it opens.
+TRIES = 5
 
 
 class Window(NamedTuple):
@@ -87,8 +89,9 @@ def _raise_window(handle: int) -> None:
         return
     if u32.IsIconic(handle):
         u32.ShowWindow(handle, 9)  # SW_RESTORE
-    # Windows lets a program change the front window only if it shares input with
-    # the one that has it.
+    # Windows lets a program change the front window only if it made the last input
+    # or shares input with the one in front. So: a mouse move of nothing, then join.
+    u32.mouse_event(0x0001, 0, 0, 0, 0)
     mine = ctypes.WinDLL("kernel32").GetCurrentThreadId()
     front = u32.GetForegroundWindow()
     theirs = u32.GetWindowThreadProcessId(front, None) if front else 0
@@ -117,9 +120,12 @@ def go_back_to(wanted: Window | None) -> bool:
         return False
     if _same(front_window(), wanted):
         return True
-    try:
-        _raise_window(wanted.handle)
-    except Exception:
-        return False
-    time.sleep(SETTLE_SECONDS)
-    return _same(front_window(), wanted)
+    for _ in range(TRIES):
+        try:
+            _raise_window(wanted.handle)
+        except Exception:
+            return False
+        time.sleep(SETTLE_SECONDS)
+        if _same(front_window(), wanted):
+            return True
+    return False

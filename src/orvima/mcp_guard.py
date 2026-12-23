@@ -185,16 +185,19 @@ class McpGuard:
         this_pc = call_args.get("peer_id", "local") in ("", "local", "local:desktop")
         if this_pc and tool_name in front_window.AIMED_TOOLS:
             aimed = f"{tool_name} {sorted(call_args.items(), key=str)}"
-        if res.allowed and aimed in self._windows and not front_window.go_back_to(self._windows.pop(aimed)[1]):
-            return {"ok": False, "error": front_window.LOST, "trace_id": self.trace_id}
+        if aimed and res.allowed and (aimed in self._windows or res.risk == "remembered"):
+            # "remembered" is a human's yes. Without a window on record it has nowhere safe to go.
+            _since, window = self._windows.pop(aimed, (0.0, None))
+            if not front_window.go_back_to(window):
+                return {"ok": False, "error": front_window.LOST, "trace_id": self.trace_id}
 
         if not res.allowed:
             approval_id = None
             if aimed:
                 # Asked again while waiting, the approval page may already be in front.
-                since, _window = self._windows.get(aimed, (0.0, None))
-                if time.monotonic() - since > float(getattr(self.gate, "approval_ttl", 300) or 300):
-                    self._windows[aimed] = (time.monotonic(), front_window.front_window())
+                noted, now = self._windows.get(aimed), time.monotonic()
+                if noted is None or now - noted[0] > float(getattr(self.gate, "approval_ttl", 300) or 300):
+                    self._windows[aimed] = (now, front_window.front_window())
             if hasattr(self.gate, "request_approval"):
                 approval_id = self.gate.request_approval(
                     self.session.id, tool_name, call_args, res, self._last_snapshot

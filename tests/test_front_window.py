@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orvima import device_approvals, front_window, remote_desktop
+from orvima import device_approvals, front_window, mcp_guard, remote_desktop
 from orvima.front_window import Window
 from orvima.mcp_guard import McpGuard
 from orvima.sentinel_gate import make_gate
@@ -99,8 +99,10 @@ def test_another_tab_of_the_same_browser_is_not_the_same_place(pc, monkeypatch):
         assert front_window.go_back_to(invoice)
 
 
+@pytest.mark.parametrize("uptime", [5.0, 90_000.0])  # CI found the first: a PC that has just started
 @pytest.mark.parametrize("stuck", [False, True])
-def test_an_ai_app_using_the_desktop_tools_gets_the_same_care(pc, tmp_path, stuck):
+def test_an_ai_app_using_the_desktop_tools_gets_the_same_care(pc, monkeypatch, tmp_path, stuck, uptime):
+    monkeypatch.setattr(mcp_guard, "time", SimpleNamespace(monotonic=lambda: uptime))
     session = SimpleNamespace(id="s", start_url="", log=lambda *a, **k: None, maybe_frame=lambda **k: None,
                               bus=SimpleNamespace(emit=lambda _e: None))
     guard = McpGuard(session, gate=make_gate(), trace_dir=tmp_path)
@@ -115,6 +117,25 @@ def test_an_ai_app_using_the_desktop_tools_gets_the_same_care(pc, tmp_path, stuc
     guard.gate.resolve(held["approval_id"], True)
     assert call()["ok"] is not stuck
     assert pc.got == ([] if stuck else [(APP.title, "type")])
+
+
+def test_a_yes_with_no_window_on_record_does_nothing(pc, tmp_path):
+    session = SimpleNamespace(id="s", start_url="", log=lambda *a, **k: None, maybe_frame=lambda **k: None,
+                              bus=SimpleNamespace(emit=lambda _e: None))
+    guard = McpGuard(session, gate=make_gate(), trace_dir=tmp_path)
+    held = guard.execute_tool("desktop_type", remote_desktop.desktop_type, "one\ntwo", False)
+    guard._windows.clear()
+    guard.gate.resolve(held["approval_id"], True)
+    assert not guard.execute_tool("desktop_type", remote_desktop.desktop_type, "one\ntwo", False)["ok"]
+    assert not pc.got
+
+
+def test_windows_refusing_once_is_not_the_end(pc, monkeypatch):
+    tries = []
+    monkeypatch.setattr(front_window, "_raise_window",
+                        lambda _h: tries.append(1) or (len(tries) == 3 and setattr(pc, "front", APP)))
+    pc.front = ASKING
+    assert front_window.go_back_to(APP) and len(tries) == 3
 
 
 @pytest.mark.skipif(os.name != "nt" or not os.environ.get("CI"), reason="moves real windows, so only on CI's own PC")
@@ -139,9 +160,10 @@ def test_real_windows_change_places(monkeypatch):
 
     try:
         app = open_window("orvima test app")
-        open_window("orvima test approval")
-        assert front_window.go_back_to(app)
-        assert front_window.front_window().title == "orvima test app"
+        asking = open_window("orvima test approval")
+        for window in (app, asking, app, asking, app):
+            assert front_window.go_back_to(window), front_window.front_window()
+            assert front_window.front_window().title == window.title
         opened[0].kill()
         opened[0].wait()
         assert not front_window.go_back_to(app)
