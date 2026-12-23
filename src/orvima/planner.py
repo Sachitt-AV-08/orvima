@@ -29,6 +29,14 @@ RETRY_WAITS = (1.0, 3.0, 8.0)
 _RETRY_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
 
 
+def _image_mime(image_b64: str) -> str:
+    """The real type of an encoded screenshot. Claude refuses a wrong label.
+
+    Desktop frames are JPEG and phone ones PNG; base64 of a JPEG starts "/9j/".
+    """
+    return "image/jpeg" if image_b64.startswith("/9j/") else "image/png"
+
+
 class PlannerReplyError(RuntimeError):
     """The model answered, but not with one usable action."""
 
@@ -417,6 +425,9 @@ class LLMPlanner(Planner):
     """What actually makes Orvima 'do anything': an LLM reads the latest snapshot
     and history and names the next single tool call or says it is done."""
 
+    #: Ask the agent loop to attach the page as each action left it.
+    wants_page = True
+
     def __init__(
         self,
         *,
@@ -461,7 +472,7 @@ class LLMPlanner(Planner):
         if image_b64 and not is_local:
             user_content = [
                 {"type": "text", "text": user_text},
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
+                {"type": "image_url", "image_url": {"url": f"data:{_image_mime(image_b64)};base64,{image_b64}"}},
             ]
         else:
             user_content = user_text
@@ -502,7 +513,7 @@ class LLMPlanner(Planner):
 
         parts: list[dict] = [{"text": user_text}]
         if image_b64:
-            parts.append({"inline_data": {"mime_type": "image/png", "data": image_b64}})
+            parts.append({"inline_data": {"mime_type": _image_mime(image_b64), "data": image_b64}})
         payload: dict = {
             "system_instruction": {"parts": [{"text": sys_text}]},
             "contents": [{"role": "user", "parts": parts}],
@@ -544,7 +555,7 @@ class LLMPlanner(Planner):
         if image_b64:
             content_blocks.append({
                 "type": "image",
-                "source": {"type": "base64", "media_type": "image/png", "data": image_b64},
+                "source": {"type": "base64", "media_type": _image_mime(image_b64), "data": image_b64},
             })
         content_blocks.append({"type": "text", "text": user_text})
         url = f"{self._base}/messages"
@@ -654,6 +665,9 @@ class LLMPlanner(Planner):
         for row in reversed(history or []):
             if row.get("kind") != "tool":
                 continue
+            if row.get("page"):
+                last_snapshot = LLMPlanner._snapshot_text(_redact_sensitive(row["page"]))
+                break
             result = row.get("result") or {}
             if (
                 result.get("ok")

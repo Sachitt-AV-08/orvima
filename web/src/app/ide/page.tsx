@@ -572,7 +572,7 @@ export default function OrvimaWorkbenchPage() {
           goal: remoteGoal,
           provider: androidProvider,
           model: androidModel.trim(),
-          max_steps: 10,
+          max_steps: 25,
         }),
       });
       setRemoteResult(res.data);

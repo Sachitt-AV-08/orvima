@@ -578,7 +578,7 @@ def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
         "scale_x": (w / sw) if sw > 0 else 1.0,
         "scale_y": (h / sh) if sh > 0 else 1.0,
         "items": [f"screen {w}x{h}"],
-        "screen_text": ocr_text or f"Desktop frame {w}x{h} ready.",
+        "screen_text": ocr_text or "Desktop frame ready.",
         "screenshot_b64": frame.get("b64", ""),
     }
 
@@ -746,6 +746,22 @@ def _screen_moved(before: dict[str, Any], after: dict[str, Any], args: dict[str,
         return True
 
 
+def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
+    """A snapshot as the brain should read it: sized like the image it is given.
+
+    Clicks are scaled up from image pixels to screen pixels, so quoting the
+    screen's own size here made a careful model aim past its target.
+    """
+    size = f"{snap.get('stream_width') or snap.get('width')}x{snap.get('stream_height') or snap.get('height')}"
+    return {
+        "ok": True,
+        "device": snap.get("device", ""),
+        "window": size,
+        "items": [f"screenshot {size}: give x and y in its pixels, from the top left"],
+        "screen_text": snap.get("screen_text", ""),
+    }
+
+
 def run_remote_brain_goal(
     peer_id: str,
     goal: str,
@@ -754,7 +770,7 @@ def run_remote_brain_goal(
     provider: str = "auto",
     model: str = "",
     base_url: str = "",
-    max_steps: int = 10,
+    max_steps: int = 25,
     gate: Any = None,
     planner: Any = None,
     dry_run: bool = False,
@@ -873,7 +889,8 @@ def run_remote_brain_goal(
             }
         )
     else:
-        history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
+        look = {"tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": _brain_view(snap)}
+        history.append({"kind": "tool", **look})
 
     for step in range(first_step, max_steps + 1):
         reason = interrupt.check_interrupted() if drives_this_pc else None
@@ -981,7 +998,8 @@ def run_remote_brain_goal(
             }
         snap = desktop_snapshot(pid)
         if snap.get("ok"):
-            history.append({"kind": "tool", "tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": snap})
+            look = {"tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": _brain_view(snap)}
+            history.append({"kind": "tool", **look})
 
     return {
         "ok": False,

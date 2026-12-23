@@ -615,6 +615,13 @@ class AgentLoop:
                 "result": result,
             }
         )
+        # Without this the planner is shown the page from before its own action:
+        # the field it just filled still looks empty, so it fills it again.
+        if result.get("ok") is True and name != "browse_snapshot" and getattr(self.planner, "wants_page", False):
+            try:
+                self.history[-1]["page"] = self.session.browser.snapshot()
+            except Exception:  # mid-navigation; the planner can still ask for one
+                pass
         sess.maybe_frame()
         return result
 

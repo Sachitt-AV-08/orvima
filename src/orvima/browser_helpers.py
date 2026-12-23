@@ -218,8 +218,12 @@ _OUTLINE_JS = """(() => {
       const ref = "e" + idx;
       try { el.setAttribute("data-orvima-ref", ref); } catch (_) {}
       const r = role(el);
-      const label = el.getAttribute("aria-label") || el.getAttribute("placeholder") ||
-                    el.getAttribute("title") || (el.tagName === "LABEL" ? text(el) : "");
+      // Most forms name a box with a separate <label>. Without it the box has no
+      // name at all, for the planner or for the stale-ref check.
+      const named = el.labels && el.labels.length ? text(el.labels[0]) : "";
+      const label = el.getAttribute("aria-label") || named || el.getAttribute("placeholder") ||
+                    el.getAttribute("title") || (el.tagName === "LABEL" ? text(el) : "") ||
+                    (el.matches("input,textarea,select") ? el.getAttribute("name") || "" : "");
       const own = text(el);
       // Redact password values in snapshots
       const isPassword = el.type === "password";
@@ -316,8 +320,12 @@ _IDENTITY_JS = """(ref) => {
     }
     return "";
   };
-  const label = el.getAttribute("aria-label") || el.getAttribute("placeholder") ||
-                el.getAttribute("title") || (el.tagName === "LABEL" ? text(el) : "");
+  // Most forms name a box with a separate <label>. Without it the box has no
+  // name at all, for the planner or for the stale-ref check.
+  const named = el.labels && el.labels.length ? text(el.labels[0]) : "";
+  const label = el.getAttribute("aria-label") || named || el.getAttribute("placeholder") ||
+                el.getAttribute("title") || (el.tagName === "LABEL" ? text(el) : "") ||
+                (el.matches("input,textarea,select") ? el.getAttribute("name") || "" : "");
   return {
     tag: el.tagName.toLowerCase(),
     type: (el.getAttribute("type") || el.type || "").toLowerCase(),

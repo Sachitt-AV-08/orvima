@@ -784,7 +784,7 @@ export default function OrvimaChatPage() {
           goal: promptText,
           provider,
           model: selectedModel,
-          max_steps: 8,
+          max_steps: 25,
         });
         const res = await fetch(`${normalizedBackend}/api/remote/brain`, {
           method: "POST",

@@ -251,7 +251,7 @@ class RemoteBrainRequest(BaseModel):
     provider: str = "auto"
     model: str = ""
     base_url: str = ""
-    max_steps: int = Field(default=10, ge=1, le=30)
+    max_steps: int = Field(default=25, ge=1, le=30)
     dry_run: bool = False
 
 
