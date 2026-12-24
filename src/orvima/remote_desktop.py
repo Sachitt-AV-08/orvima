@@ -33,6 +33,9 @@ from typing import Any
 
 from . import device_approvals, front_window
 
+#: Between two typed letters.
+TYPE_SECONDS = 0.012
+
 # Win32 SendInput structures (clean, dependency-free on Windows)
 _VK_MAP = {
     "enter": 0x0D,
@@ -93,10 +96,12 @@ _DESKTOP_BRAIN_PROMPT = (
     "or open websites (https://www.youtube.com, https://google.com). "
     "Once desktop_open returns ok=true (or a single-step action succeeds and no further action is needed), "
     "immediately return {\"done\": true, \"summary\": \"...\"} without repeating the same tool call. "
+    "Keys go to the window named as in front. If that is not the app you mean, click it or open it first. "
+    "Set submit to true on desktop_type only when the goal needs Enter pressed. "
     "Every desktop_click must include target_label: the exact visible text of the control at x,y "
     "(or a short description of an icon). Never guess it; clicks without it wait for a human. "
     "Read the notes, file or page a value comes from before you fill it in; never make a value up. "
-    "After sending, saving or submitting, look at the next screenshot. Say it worked only if the screen "
+    "After typing, sending, saving or submitting, look at the next screenshot. Say it worked only if the screen "
     "shows that it did, for example a confirmation. If nothing changed, the click missed: aim again. "
     "Other tools (desktop_click, desktop_type, desktop_hotkey, desktop_scroll) operate on the current screen."
 )
@@ -232,16 +237,86 @@ def _win32_type_text(text: str) -> None:
 
     KEYEVENTF_KEYUP = 0x0002
     KEYEVENTF_UNICODE = 0x0004
-    inputs = []
-    for ch in text:
-        code = ord(ch)
-        inputs.append(_INPUT(type=1, union=_INPUT_UNION(ki=_KEYBDINPUT(0, code, KEYEVENTF_UNICODE, 0, None))))
-        inputs.append(
-            _INPUT(type=1, union=_INPUT_UNION(ki=_KEYBDINPUT(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, None)))
-        )
-    if inputs:
-        arr = (_INPUT * len(inputs))(*inputs)
-        ctypes.windll.user32.SendInput(len(inputs), arr, ctypes.sizeof(_INPUT))
+    VK_RETURN = 0x0D
+    u32 = ctypes.windll.user32
+    front = u32.GetForegroundWindow()
+    for done, ch in enumerate(text.replace("\r\n", "\n").replace("\r", "\n")):
+        if u32.GetForegroundWindow() != front:
+            raise RuntimeError(f"another window came to the front, so typing stopped after {done} characters")
+        if ch == "\n":
+            keys = [(VK_RETURN, 0x1C, 0), (VK_RETURN, 0x1C, KEYEVENTF_KEYUP)]
+        else:
+            raw = ch.encode("utf-16-le", "surrogatepass")  # an emoji is two units
+            units = [int.from_bytes(raw[i : i + 2], "little") for i in range(0, len(raw), 2)]
+            keys = [(0, u, KEYEVENTF_UNICODE | up) for up in (0, KEYEVENTF_KEYUP) for u in units]
+        arr = (_INPUT * len(keys))(*(_INPUT(type=1, union=_INPUT_UNION(ki=_KEYBDINPUT(*k, 0, None))) for k in keys))
+        if u32.SendInput(len(keys), arr, ctypes.sizeof(_INPUT)) != len(keys):
+            raise RuntimeError(f"Windows refused the keys after {done} characters")
+        # All at once, Windows 11 Notepad reads the last letter over and over.
+        time.sleep(TYPE_SECONDS)
+
+
+def _win32_box_text() -> str | None:
+    """What is in the text box with the keyboard, or None where that cannot be read (web pages, most apps)."""
+    from ctypes import wintypes  # noqa: PLC0415
+
+    class _GUITHREADINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("flags", wintypes.DWORD),
+            *((n, wintypes.HWND) for n in ("active", "focus", "capture", "menu", "move", "caret")),
+            ("rect", wintypes.RECT),
+        ]
+
+    u32 = ctypes.WinDLL("user32")
+    info = _GUITHREADINFO(cbSize=ctypes.sizeof(_GUITHREADINFO))
+    if not u32.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.focus:
+        return None
+    return _win32_read_box(info.focus)
+
+
+def _win32_read_box(handle: int) -> str | None:
+    from ctypes import wintypes  # noqa: PLC0415
+
+    u32 = ctypes.WinDLL("user32")
+    u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    name = ctypes.create_unicode_buffer(64)
+    u32.GetClassNameW(handle, name, 64)
+    if "edit" not in name.value.lower():
+        return None
+    ask = u32.SendMessageTimeoutW
+    ask.argtypes = [
+        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+    ]
+    size = ctypes.c_size_t()
+    WM_GETTEXT, WM_GETTEXTLENGTH, ABORT_IF_HUNG = 0x000D, 0x000E, 0x0002
+    if not ask(handle, WM_GETTEXTLENGTH, 0, None, ABORT_IF_HUNG, 500, ctypes.byref(size)) or size.value > 200_000:
+        return None
+    text = ctypes.create_unicode_buffer(size.value + 1)
+    if not ask(handle, WM_GETTEXT, size.value + 1, text, ABORT_IF_HUNG, 500, ctypes.byref(size)):
+        return None
+    return text.value
+
+
+def _type_and_check(text: str) -> bool | None:
+    """Type, then read it back. None means the box cannot be read."""
+    def plain(value: str | None) -> str:
+        return (value or "").replace("\r\n", "\n").replace("\r", "\n")
+
+    before, wanted = _win32_box_text(), plain(text)
+    _win32_type_text(text)
+    if before is None or not wanted:
+        return None
+    end = time.monotonic() + 1.5
+    while True:
+        after = _win32_box_text()
+        if not after:  # moved on, or a password box, which tells nobody
+            return None
+        if plain(after).strip() == wanted.strip() or plain(after).count(wanted) > plain(before).count(wanted):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
 
 
 def _win32_hotkey(keys: list[str]) -> None:
@@ -286,10 +361,14 @@ def execute_local_input(action: str, params: dict[str, Any] | None = None) -> di
                 return {"ok": True, "action": "scroll", "delta": delta}
             if act == "type":
                 text = str(p.get("text", ""))
-                _win32_type_text(text)
+                arrived = _type_and_check(text)
+                if arrived is False:
+                    kept = " Enter was not pressed." if p.get("submit") else ""
+                    wrong = f"The text box does not show what was typed.{kept} Look at the screen."
+                    return {"ok": False, "error": wrong}
                 if p.get("submit"):
                     _win32_hotkey(["enter"])
-                return {"ok": True, "action": "type", "typed_len": len(text)}
+                return {"ok": True, "action": "type", "typed_len": len(text), "verified": bool(arrived)}
             if act in ("key", "hotkey"):
                 raw = p.get("keys") or p.get("key") or "enter"
                 keys = [str(k) for k in raw] if isinstance(raw, list) else str(raw).replace("+", " ").split()
@@ -653,12 +732,20 @@ def desktop_open(
     resolved = shortcuts.get(low, raw)
     if re.match(r"^[a-z0-9.-]+\.(com|org|net|io|in|dev|ai)(/.*)?$", resolved, re.I):
         resolved = f"https://{resolved}"
-    try:
+    def start() -> None:
         if os.name == "nt":
             os.startfile(resolved)  # noqa: S606
         else:
             subprocess.Popen(["xdg-open", resolved])
-        return {"ok": True, "opened": resolved, "peer_id": pid}
+
+    try:
+        front, came = front_window.open_and_wait(start, "" if "://" in resolved else resolved)
+        opened = {"ok": True, "opened": resolved, "peer_id": pid}
+        if front:
+            opened["window_in_front"] = front.title
+        if not came:
+            opened["note"] = "Its window may not be in front. Check the next screenshot before typing or clicking."
+        return opened
     except Exception as exc:
         return {"ok": False, "error": f"failed to open {resolved!r}: {exc}"}
 
@@ -798,10 +885,27 @@ def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
     return {
         "ok": True,
         "device": snap.get("device", ""),
-        "window": "",
+        "window": f"window in front: {snap['front_title']}" if snap.get("front_title") else "",
         "items": [],
         "screen_text": snap.get("screen_text", ""),
     }
+
+
+def _front_changed(looked_at: front_window.Window | None) -> bool:
+    """Whether another window is in front than the one in the last screenshot."""
+    now = front_window.front_window()
+    return bool(looked_at and now and now.handle != looked_at.handle)
+
+
+def _look(pid: str, history: list[dict[str, Any]]) -> tuple[dict[str, Any], front_window.Window | None]:
+    """A new screenshot for the brain, and the window that was in front in it."""
+    front = front_window.front_window() if pid in ("local", "local:desktop") else None
+    snap = desktop_snapshot(pid)
+    if snap.get("ok"):
+        snap["front_title"] = front.title if front else ""
+        look = {"tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": _brain_view(snap)}
+        history.append({"kind": "tool", **look})
+    return snap, front
 
 
 def run_remote_brain_goal(
@@ -903,7 +1007,9 @@ def run_remote_brain_goal(
     history: list[dict[str, Any]] = _state["history"] if _state else []
     steps_log: list[dict[str, Any]] = _state["steps_log"] if _state else []
     first_step = _state["step"] if _state else 1
+    looked_at = front_window.front_window() if drives_this_pc else None
     snap = desktop_snapshot(pid)
+    snap["front_title"] = looked_at.title if looked_at else ""
     if _state:
         if approved["tool"] == "desktop_click" and _screen_moved(_state["snap"], snap, approved.get("args") or {}):
             return {
@@ -974,6 +1080,14 @@ def run_remote_brain_goal(
         args = dict(decision.get("args") or {})
         if approved is not None:
             approved = None
+        elif drives_this_pc and tool_name in front_window.AIMED_TOOLS and _front_changed(looked_at):
+            # It decided while looking at another window.
+            missed = {"ok": False, "error": "Another window came to the front, so nothing was done. Look again."}
+            entry = {"step": step, "tool": tool_name, "args": args, "result": missed}
+            steps_log.append(entry)
+            history.append({"kind": "tool", **entry})
+            snap, looked_at = _look(pid, history)
+            continue
         elif gate is not None:
             verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
             if not getattr(verdict, "allowed", True):
@@ -1043,10 +1157,7 @@ def run_remote_brain_goal(
                 "summary": f"Opened {res.get('opened', 'target')}.",
                 "history": steps_log,
             }
-        snap = desktop_snapshot(pid)
-        if snap.get("ok"):
-            look = {"tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": _brain_view(snap)}
-            history.append({"kind": "tool", **look})
+        snap, looked_at = _look(pid, history)
 
     return {
         "ok": False,

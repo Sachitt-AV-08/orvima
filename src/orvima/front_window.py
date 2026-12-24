@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 #: Tools whose effect depends on what is in front.
@@ -25,6 +26,8 @@ LOST = (
 SETTLE_SECONDS = 0.4
 #: Windows can refuse once, or the other window can take the front back while it opens.
 TRIES = 5
+#: How long an app that was just opened gets to show its window.
+OPEN_SECONDS = 8.0
 
 
 class Window(NamedTuple):
@@ -76,6 +79,62 @@ def front_window() -> Window | None:
         return Window(int(handle), int(owner.value), title.value)
     except Exception:
         return None
+
+
+def _windows() -> dict[int, Window]:
+    """Every titled window on screen, by handle. Empty where that cannot be told."""
+    if os.name != "nt":
+        return {}
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    u32 = _user32()
+    u32.IsWindowVisible.argtypes = [wintypes.HWND]
+    found: dict[int, Window] = {}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def look(handle: int, _extra: int) -> bool:
+        if u32.IsWindowVisible(handle):
+            title = ctypes.create_unicode_buffer(u32.GetWindowTextLengthW(handle) + 1)
+            u32.GetWindowTextW(handle, title, len(title))
+            if title.value:
+                owner = wintypes.DWORD()
+                u32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+                found[int(handle)] = Window(int(handle), int(owner.value), title.value)
+        return True
+
+    u32.EnumWindows(look, 0)
+    return found
+
+
+def open_and_wait(start: Callable[[], Any], name: str = "") -> tuple[Window | None, bool]:
+    """Open something, then wait until its window is in front.
+
+    Windows opens an app behind the one in use when a background program asks
+    for it, so keys sent next went to the wrong app. Returns the window in front
+    and whether it is the one that opened.
+    """
+    first, before = front_window(), _windows()
+    start()
+    name = name.lower().removesuffix(".exe")
+    end = time.monotonic() + OPEN_SECONDS
+    while True:
+        now = front_window()
+        if now and (first is None or now.handle != first.handle):
+            return now, True
+        # Already in front, and it opened a page or tab in itself.
+        if now and first and name and name in now.title.lower() and now.title != first.title:
+            return now, True
+        new = [w for h, w in _windows().items() if h not in before]
+        new.sort(key=lambda w: name not in w.title.lower())
+        if new:
+            try:
+                _raise_window(new[0].handle)
+            except Exception:
+                return now, False
+        if time.monotonic() >= end:
+            return now, False
+        time.sleep(SETTLE_SECONDS)
 
 
 def _raise_window(handle: int) -> None:
