@@ -43,7 +43,12 @@ def test_the_installers_are_readable_in_any_console():
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="needs sh")
-def test_the_unix_installer_is_plain_sh():
+def test_the_unix_installer_is_plain_sh(tmp_path):
     script = read("install.sh")
     assert not re.search(r"\[\[|pipefail|\w+\+?=\(", script)
-    assert subprocess.run(["sh", "-n"], input=script, text=True, capture_output=True, timeout=30).returncode == 0
+    # From a file: fed through a pipe, sh once never answered on a Windows runner.
+    (tmp_path / "install.sh").write_bytes(script.encode("ascii"))
+    checked = subprocess.run(
+        ["sh", "-n", "install.sh"], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, timeout=120
+    )
+    assert checked.returncode == 0, checked.stderr
