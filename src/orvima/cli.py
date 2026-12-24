@@ -104,6 +104,13 @@ def check_bind(host: str) -> str | None:
     )
 
 
+def _keep_jobs(app) -> None:
+    """Standing jobs run for as long as this server does."""
+    from .standing import start_keeper  # noqa: PLC0415
+
+    start_keeper(app)
+
+
 def cmd_serve(host: str, port: int, mode: str) -> int:
     import uvicorn  # noqa: PLC0415
 
@@ -119,6 +126,7 @@ def cmd_serve(host: str, port: int, mode: str) -> int:
     from .api import create_app  # noqa: PLC0415 - lazy so --version stays light
 
     app = create_app(host)
+    _keep_jobs(app)
     print(f"orvima API listening on http://{host}:{port}  (docs at /docs)")
     print("new session -> POST /api/sessions  |  watch -> GET /api/sessions/{id}/events")
     if mode == "demo":
@@ -216,6 +224,7 @@ def cmd_jarvis(host: str = "127.0.0.1", port: int = 8301, mode: str = "real") ->
     from .api import create_app  # noqa: PLC0415
 
     app = create_app(host)
+    _keep_jobs(app)
     threading.Thread(
         target=lambda: uvicorn.run(app, host=host, port=port, log_level="warning"),
         daemon=True,
@@ -267,6 +276,7 @@ def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_
     from .api import create_app  # noqa: PLC0415
 
     app = create_app(host)
+    _keep_jobs(app)
     url = f"http://{host}:{port}/"
     threading.Thread(
         target=lambda: (time.sleep(0.7), _open_app_window(url)),
@@ -425,6 +435,112 @@ def cmd_crew(goal: str, plan_only: bool = False) -> int:
     why = f": {crew.error}" if crew.error else ""
     print(f"\n{crew.status.replace('_', ' ')} in {crew.public()['seconds']}s{why}")
     return 0 if crew.status == "done" else 1
+
+
+def cmd_live(goal: str, voice: bool = False) -> int:
+    """Work on this PC while the user steers from this terminal, or by voice."""
+    import threading  # noqa: PLC0415
+
+    from . import api, front_window, live  # noqa: PLC0415
+
+    try:
+        run = live.start(goal, gate=api.get_gate(), home=front_window.front_window())
+    except ValueError as exc:
+        print(exc)
+        return 2
+    print("Type to change what it does. wait, go on and stop work too. Moving the mouse takes over; Esc twice stops.")
+
+    def read() -> None:
+        for line in sys.stdin:
+            run.say(line)
+
+    threading.Thread(target=read, daemon=True, name="live-typing").start()
+    if voice:
+        print('Listening: start with "Orvima", or just say wait or stop. Yes has to be typed.')
+        threading.Thread(target=live.listen, args=(run,), daemon=True, name="live-voice").start()
+    shown = 1  # the goal, which the user just typed
+    try:
+        while True:
+            now = run.public()
+            for row in now["log"][shown:]:
+                if row["who"] == "orvima":
+                    print(f"  {row['text']}" + ("  Type yes or no." if row["text"].startswith("Needs your OK") else ""))
+            shown = len(now["log"])
+            if now["status"] in ("done", "failed", "stopped"):
+                return 0 if now["status"] == "done" else 1
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        run.stop()
+        print("\nstopped")
+        return 1
+
+
+def _at(moment: float) -> str:
+    return time.strftime("%a %d %b %H:%M", time.localtime(moment))
+
+
+def cmd_every(when: str, goal: str, uses: list[str]) -> int:
+    from . import standing  # noqa: PLC0415
+
+    try:
+        job = standing.add_job(when, goal, uses)
+    except ValueError as exc:
+        print(exc)
+        return 2
+    print(f"job {job['id']}: first run {_at(job['next_at'])}, while Orvima is running (orvima serve)")
+    for name in job["uses"]:
+        print(f"  it {standing.EXTRAS[name]}")
+    return 0
+
+
+def cmd_jobs(action: str, job_id: int) -> int:
+    from . import standing  # noqa: PLC0415
+
+    if action == "list":
+        for j in standing.jobs():
+            state = "paused" if j["paused"] else "running now" if j["running"] else f"next {_at(j['next_at'])}"
+            print(f"{j['id']:4}  {j['when']:16} {state:24} {j['goal']}")
+        return 0
+    do = {
+        "remove": standing.remove_job, "run": standing.run_soon,
+        "pause": lambda i: standing.pause_job(i, True), "resume": lambda i: standing.pause_job(i, False),
+    }[action]
+    done = do(job_id)
+    print("ok" if done else f"there is no job {job_id} to {action}")
+    return 0 if done else 1
+
+
+def cmd_inbox(everything: bool = False) -> int:
+    from . import standing  # noqa: PLC0415
+
+    rows = standing.news(everything=everything)
+    for row in reversed(rows):
+        print(f"{_at(row['at'])}  {row['title']}")
+        if row["body"]:
+            print("  " + row["body"].replace("\n", "\n  "))
+    if not rows:
+        print("nothing new")
+    if not everything:
+        standing.mark_read()
+    return 0
+
+
+def cmd_memory(text: str = "", forget: int = 0) -> int:
+    from . import standing  # noqa: PLC0415
+
+    if forget:
+        gone = standing.forget(forget)
+        print("forgotten" if gone else f"there is no {forget}")
+        return 0 if gone else 1
+    if text:
+        try:
+            standing.remember(text)
+        except ValueError as exc:
+            print(exc)
+            return 2
+    for fact in standing.facts():
+        print(f"{fact['id']:4}  {fact['text']}")
+    return 0
 
 
 def _brief(data: dict) -> str:
@@ -818,6 +934,28 @@ def main(argv: list[str] | None = None) -> int:
     p_crew.add_argument("goal")
     p_crew.add_argument("--plan", action="store_true", help="show the split and stop")
 
+    p_live = sub.add_parser("live", help="work on this PC while you watch, talk to it and take over")
+    p_live.add_argument("goal")
+    p_live.add_argument("--voice", action="store_true", help="also listen to the microphone")
+
+    p_every = sub.add_parser("every", help='a standing job: orvima every "weekdays 08:00" "..."')
+    p_every.add_argument("when", help='"every 2 hours", "daily 18:30", "weekdays 8am", "monday 09:00"')
+    p_every.add_argument("goal")
+    p_every.add_argument("--mail", action="store_true", help="let it read your mail (sent to the free AI services)")
+    p_every.add_argument("--browser", dest="own_browser", action="store_true", help="let it use your signed-in browser")
+
+    p_jobs = sub.add_parser("jobs", help="see, pause, run or remove standing jobs")
+    p_jobs.add_argument("action", nargs="?", default="list", choices=["list", "pause", "resume", "run", "remove"])
+    p_jobs.add_argument("id", nargs="?", type=int, default=0)
+
+    p_inbox = sub.add_parser("inbox", help="what the standing jobs have to tell you")
+    p_inbox.add_argument("--all", action="store_true", help="also what you have read, and runs with nothing to tell")
+
+    p_remember = sub.add_parser("remember", help="tell Orvima something to keep in mind, or list what it knows")
+    p_remember.add_argument("text", nargs="?", default="")
+    p_forget = sub.add_parser("forget", help="remove one thing it remembers")
+    p_forget.add_argument("id", type=int)
+
     p_keys = sub.add_parser("keys", help="save free AI keys for the model pool, or check them")
     p_keys.add_argument("action", nargs="?", default="list", choices=["list", "add", "test"])
     p_keys.add_argument("service", nargs="?", default="", help="gemini, openrouter, nvidia or kilo")
@@ -900,6 +1038,19 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command == "crew":
             return cmd_crew(args.goal, plan_only=args.plan)
+        if args.command == "live":
+            return cmd_live(args.goal, voice=args.voice)
+        if args.command == "every":
+            uses = [name for name, on in (("mail", args.mail), ("browser", args.own_browser)) if on]
+            return cmd_every(args.when, args.goal, uses)
+        if args.command == "jobs":
+            return cmd_jobs(args.action, args.id)
+        if args.command == "inbox":
+            return cmd_inbox(everything=args.all)
+        if args.command == "remember":
+            return cmd_memory(args.text)
+        if args.command == "forget":
+            return cmd_memory(forget=args.id)
         if args.command == "keys":
             return cmd_keys(args.action, args.service)
         if args.command == "bench":

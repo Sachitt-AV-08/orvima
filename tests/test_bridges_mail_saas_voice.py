@@ -126,7 +126,7 @@ def test_mail_send_and_read_with_stubs(monkeypatch) -> None:
         def login(self, u, p):
             pass
 
-        def select(self, box):
+        def select(self, box, readonly=False):
             pass
 
         def search(self, _cs, _q):

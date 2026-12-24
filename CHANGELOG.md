@@ -14,15 +14,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An action held for approval carries on once it is approved, in the window it was meant for or not at all
 - Voice: hands-free call mode in the chat page
 
+- `orvima live "..."`: a job on your PC that you can steer while it runs. Type or say a change and it changes course,
+  dropping whatever it had decided before it heard you. Touch the mouse or keyboard and the PC is yours until you say
+  go on. Esc twice stops it. Steps it is already sure of are done together
+- `orvima every "weekdays 08:00" "..."`: standing jobs, with `orvima jobs` and `orvima inbox`. They only look unless
+  you add `--mail` or `--browser`, and you hear from one only when it has something to tell
+- `orvima remember` and `orvima forget`: what Orvima keeps in mind. Only you can add to it
+- Routes for all of these under `/api/live`, `/api/standing`, `/api/inbox` and `/api/memory`
+
 ### Fixed
 - Opened apps are brought to the front before anything is typed
 - Windows 11 Notepad received wrong letters. Typed text is now read back where the text box allows it
 - Desktop clicks landed beside their target on scaled screens, and a missed click could be reported as sent
 - The approval gate had gaps for desktop, phone and MCP actions
+- Reading mail marked it as read
 - Installers: work without Git, update an older install, and no longer report success after a failure
 
 ### Known limits
 - Desktop control is new. On a real screen only opening an app and typing has been tried
+- `orvima live` and its `--voice` option have been tested only on a pretend PC with a pretend microphone
+- Standing jobs run only while an Orvima server is running
 - Desktop jobs send pictures of the screen to the AI service whose key you added
 
 ## [0.3.0] - 2026-10-26

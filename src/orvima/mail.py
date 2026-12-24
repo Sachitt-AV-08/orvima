@@ -174,7 +174,7 @@ def mail_read(
         else:
             m = imaplib.IMAP4(cfg["host"], cfg["port"], timeout=30)
         m.login(cfg["user"], cfg["password"])
-        m.select("INBOX")
+        m.select("INBOX", readonly=True)  # looking must not mark mail as read
         _, data = m.search(None, "ALL")
         all_uids = data[0].split() if data and data[0] else []
         # Clamp count to available messages
