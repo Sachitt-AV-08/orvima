@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Opened apps are brought to the front before anything is typed, also when they were already open behind the others
 - Windows 11 Notepad received wrong letters. Where the text box can be read, each letter now waits for the one before,
   and the whole text is read back
+- `orvima live` never started its first step when another program, or Git Bash, started it through a pipe
 - Desktop clicks landed beside their target on scaled screens, and a missed click could be reported as sent
 - The approval gate had gaps for desktop, phone and MCP actions
 - Reading mail marked it as read

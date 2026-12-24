@@ -16,6 +16,7 @@ import socket
 import sys
 import time
 import urllib.request
+from collections.abc import Iterator
 
 from . import __version__
 from .browser import DEFAULT_PROFILE, bundled_chromium_path, detect_channel
@@ -437,6 +438,35 @@ def cmd_crew(goal: str, plan_only: bool = False) -> int:
     return 0 if crew.status == "done" else 1
 
 
+def _typed_lines() -> Iterator[str]:
+    """What is typed or piped in, line by line.
+
+    On Windows, a read that is waiting on a pipe holds up every library that loads meanwhile, and the
+    picture code loads after the job starts. So on a pipe, look for words first and read only what is there.
+    """
+    if os.name == "nt":
+        import ctypes  # noqa: PLC0415
+        import msvcrt  # noqa: PLC0415
+        from ctypes import wintypes  # noqa: PLC0415
+
+        try:
+            fd = sys.stdin.fileno()
+            pipe, ready, had = wintypes.HANDLE(msvcrt.get_osfhandle(fd)), wintypes.DWORD(), b""
+        except (AttributeError, OSError, ValueError):
+            yield from sys.stdin
+            return
+        # Fails at once for a terminal or a file, which are safe to wait on, and for a pipe that was closed.
+        while ctypes.windll.kernel32.PeekNamedPipe(pipe, None, 0, None, ctypes.byref(ready), None):
+            if not ready.value:
+                time.sleep(0.05)
+                continue
+            *lines, had = (had + os.read(fd, ready.value)).split(b"\n")
+            yield from (line.decode("utf-8", "replace") for line in lines)
+        if had:
+            yield had.decode("utf-8", "replace")
+    yield from sys.stdin
+
+
 def cmd_live(goal: str, voice: bool = False) -> int:
     """Work on this PC while the user steers from this terminal, or by voice."""
     import threading  # noqa: PLC0415
@@ -451,7 +481,7 @@ def cmd_live(goal: str, voice: bool = False) -> int:
     print("Type to change what it does. wait, go on and stop work too. Moving the mouse takes over; Esc twice stops.")
 
     def read() -> None:
-        for line in sys.stdin:
+        for line in _typed_lines():
             run.say(line)
 
     threading.Thread(target=read, daemon=True, name="live-typing").start()
