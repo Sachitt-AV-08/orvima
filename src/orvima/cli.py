@@ -478,7 +478,9 @@ def cmd_live(goal: str, voice: bool = False) -> int:
     except ValueError as exc:
         print(exc)
         return 2
-    print("Type to change what it does. wait, go on and stop work too. Moving the mouse takes over; Esc twice stops.")
+    # The mouse and Esc can only be watched on Windows.
+    take_over = "Moving the mouse takes over; Esc twice stops." if os.name == "nt" else "Ctrl+C here stops it."
+    print(f"Type to change what it does. wait, go on and stop work too. {take_over}")
 
     def read() -> None:
         for line in _typed_lines():

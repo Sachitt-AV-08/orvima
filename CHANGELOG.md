@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop control is new. On a real screen only opening an app and typing has been tried
 - `orvima live` has typed one line into Notepad on one real PC, with a change halfway. `--voice` has been tested only
   with a pretend microphone
+- Taking over with the mouse or keyboard, and Esc twice, work on Windows only. Elsewhere, Ctrl+C or `stop` in the
+  terminal stops `orvima live`
 - Standing jobs run only while an Orvima server is running
 - Desktop jobs send pictures of the window they work in, with its tabs, to the AI service whose key you added.
   Working across two windows at once needs `ORVIMA_WHOLE_SCREEN=1`, which sends all of the screen

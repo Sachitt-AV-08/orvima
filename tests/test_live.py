@@ -248,14 +248,15 @@ def test_a_finished_run_takes_the_next_request(pc):
 
 
 def test_esc_twice_stops_it(pc, monkeypatch):
-    began = time.monotonic()
+    looks = iter([False, True, False, True])
 
-    def pressed():  # down, up, down, a tenth of a second each
-        return int((time.monotonic() - began) * 10) in (1, 3)
+    def pressed():  # by looks, not by the clock, so a slow machine cannot miss a press
+        own_thread = threading.current_thread().name.startswith("live-")
+        return False if own_thread else next(looks, False)  # the job itself is waiting for the model
 
     monkeypatch.setattr(remote_desktop._UserInterruptMonitor, "_is_esc_down", staticmethod(pressed))
     gate = threading.Event()
-    run, _ = _start(lambda _g: gate.wait(1) or _type("a"))
+    run, _ = _start(lambda _g: gate.wait(5) or _type("a"))
     _wait(lambda: run._stop)
     gate.set()
     assert _over(run).status == "stopped"
