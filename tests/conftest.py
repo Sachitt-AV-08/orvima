@@ -73,8 +73,11 @@ def desktop_events(monkeypatch):
     # Nor pull windows to the front while the developer is working.
     monkeypatch.setattr(front_window, "front_window", lambda: front_window.Window(1, 1, "App"))
     monkeypatch.setattr(front_window, "_raise_window", lambda handle: None)
+    monkeypatch.setattr(front_window, "_windows", dict)
+    monkeypatch.setattr(front_window, "OPEN_SECONDS", 0)
     events: list[tuple] = []
     for name in ("_win32_move_cursor", "_win32_click", "_win32_scroll", "_win32_type_text", "_win32_hotkey"):
         monkeypatch.setattr(remote_desktop, name, lambda *a, _n=name[7:], **k: events.append((_n, *a)))
+    monkeypatch.setattr(remote_desktop, "_win32_box_text", lambda: None)
     monkeypatch.setattr("os.startfile", lambda target: events.append(("open", target)), raising=False)
     return events

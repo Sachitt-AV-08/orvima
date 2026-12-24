@@ -17,7 +17,7 @@ from orvima.mcp_guard import McpGuard
 from orvima.sentinel_gate import make_gate
 
 APP, ASKING = Window(10, 1, "notes.txt - Notepad"), Window(20, 2, "Approve?")
-REAL = front_window.front_window, front_window._raise_window
+REAL = front_window.front_window, front_window._raise_window, front_window._windows
 
 
 @pytest.fixture
@@ -138,10 +138,54 @@ def test_windows_refusing_once_is_not_the_end(pc, monkeypatch):
     assert front_window.go_back_to(APP) and len(tries) == 3
 
 
+def test_an_app_that_opens_behind_is_brought_to_the_front(pc, monkeypatch):
+    """The first try on a real screen: Notepad opened, but the keys were aimed at the app in use."""
+    monkeypatch.setattr(front_window, "OPEN_SECONDS", 5)
+    windows, pc.front = {ASKING.handle: ASKING}, ASKING
+    monkeypatch.setattr(front_window, "_windows", lambda: dict(windows))
+    monkeypatch.setattr("os.startfile", lambda _t: windows.update({APP.handle: APP}), raising=False)
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: windows.update({APP.handle: APP}))
+    opened = remote_desktop.desktop_open("notepad")
+    assert opened["window_in_front"] == APP.title and "note" not in opened
+
+
+def test_an_app_that_never_shows_is_not_called_in_front(pc, monkeypatch):
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: None)
+    pc.front = ASKING
+    opened = remote_desktop.desktop_open("notepad")
+    assert opened["window_in_front"] == ASKING.title and "may not be in front" in opened["note"]
+
+
+def test_the_brain_is_told_which_window_is_in_front(pc):
+    seen = []
+
+    class Brain(_Planner):
+        def decide(self, _goal, history, **_k):
+            seen.append(history[-1]["result"]["window"])
+            return {"done": True, "summary": "ok"}
+
+    remote_desktop.run_remote_brain_goal("local:desktop", "g", planner=Brain("", {}), gate=make_gate())
+    assert seen == [f"window in front: {APP.title}"]
+
+
+def test_keys_are_not_sent_if_another_window_came_up_while_deciding(pc):
+    class Brain(_Planner):
+        def decide(self, *_a, **_k):
+            pc.front = ASKING
+            return super().decide()
+
+    done = remote_desktop.run_remote_brain_goal(
+        "local:desktop", "g", planner=Brain("desktop_type", {"text": "hello"}), gate=make_gate()
+    )
+    assert not pc.got and "Another window" in done["history"][0]["result"]["error"]
+
+
 @pytest.mark.skipif(os.name != "nt" or not os.environ.get("CI"), reason="moves real windows, so only on CI's own PC")
 def test_real_windows_change_places(monkeypatch):
     monkeypatch.setattr(front_window, "front_window", REAL[0])
     monkeypatch.setattr(front_window, "_raise_window", REAL[1])
+    monkeypatch.setattr(front_window, "_windows", REAL[2])
+    monkeypatch.setattr(front_window, "OPEN_SECONDS", 20)
     show = (
         "import sys,tkinter as t;w=t.Tk();w.title(sys.argv[1]);w.geometry('300x200');"
         "w.after(50,w.focus_force);w.mainloop()"
@@ -164,6 +208,12 @@ def test_real_windows_change_places(monkeypatch):
         for window in (app, asking, app, asking, app):
             assert front_window.go_back_to(window), front_window.front_window()
             assert front_window.front_window().title == window.title
+        # One that opens without asking for the front.
+        quiet = show.replace("w.after(50,w.focus_force);", "w.lower();")
+        front, came = front_window.open_and_wait(
+            lambda: opened.append(subprocess.Popen([sys.executable, "-c", quiet, "orvima test quiet"])), "orvima test"
+        )
+        assert came and front.title == "orvima test quiet", front
         opened[0].kill()
         opened[0].wait()
         assert not front_window.go_back_to(app)
