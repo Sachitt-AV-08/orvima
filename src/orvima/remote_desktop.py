@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import ctypes
 import io
 import os
@@ -31,12 +32,17 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
-from . import device_approvals, front_window
+from . import device_approvals, front_window, window_only
+
+#: The window the user talks to a live run from. The brain is never shown it.
+TALKING_FROM: contextvars.ContextVar[Any] = contextvars.ContextVar("orvima_talking_from", default=None)
 
 #: Between two typed letters.
 TYPE_SECONDS = 0.012
 #: How long one letter may take to show up in a box that can be read.
 LETTER_SECONDS = 0.3
+#: How long Notepad may take to show what was in it, and to start an empty note.
+NOTE_SECONDS = 2.0
 
 # Win32 SendInput structures (clean, dependency-free on Windows)
 _VK_MAP = {
@@ -98,7 +104,9 @@ _DESKTOP_BRAIN_PROMPT = (
     "or open websites (https://www.youtube.com, https://google.com). "
     "Once desktop_open returns ok=true (or a single-step action succeeds and no further action is needed), "
     "immediately return {\"done\": true, \"summary\": \"...\"} without repeating the same tool call. "
-    "Keys go to the window named as in front. If that is not the app you mean, click it or open it first. "
+    "The screenshot shows only the window in front; the rest of the screen is black on purpose. "
+    "Keys go to that window. If it is not the app you mean, use desktop_open. "
+    "desktop_open('notepad') starts an empty note; notes from before are in its other tabs. "
     "Set submit to true on desktop_type only when the goal needs Enter pressed. "
     "Every desktop_click must include target_label: the exact visible text of the control at x,y "
     "(or a short description of an icon). Never guess it; clicks without it wait for a human. "
@@ -147,12 +155,22 @@ def capture_desktop_frame(
     quality: int = 72,
     max_width: int = 1280,
     fmt: str = "jpeg",
+    only_window: bool = False,
 ) -> dict[str, Any]:
-    """Capture desktop screen and return bytes + base64 + scaled/physical dimensions."""
+    """Capture desktop screen and return bytes + base64 + scaled/physical dimensions.
+
+    `only_window` blacks out everything but the window in front. Every picture an
+    AI gets is taken that way, unless the user asked for the whole screen.
+    """
     try:
         from PIL import ImageGrab
 
-        img = ImageGrab.grab(all_screens=False)
+        only_window = only_window and not window_only.whole_screen_allowed()
+        empty = ""
+        if only_window:
+            img, empty = window_only.grab(lambda: ImageGrab.grab(all_screens=False), hide=TALKING_FROM.get())
+        else:
+            img = ImageGrab.grab(all_screens=False)
         phys_w, phys_h = img.size
         send_img = img
         if max_width > 0 and phys_w > max_width:
@@ -178,6 +196,8 @@ def capture_desktop_frame(
             "stream_height": send_img.size[1],
             "bytes": raw,
             "b64": base64.b64encode(raw).decode("ascii"),
+            "for_ai": only_window or window_only.whole_screen_allowed(),
+            "empty": empty,
         }
     except Exception as exc:
         return {"ok": False, "error": f"desktop capture failed: {exc}"}
@@ -356,6 +376,33 @@ def _type_and_check(text: str) -> bool | None:
         if time.monotonic() >= end:
             return False
         time.sleep(0.1)
+
+
+def _on_an_empty_note(notepad: front_window.Window) -> bool | None:
+    """Notepad reopens what was in it. Start an empty note, so typing never lands in one of the user's.
+
+    None means it cannot be told what is in the box.
+    """
+    if os.name != "nt":
+        return None
+    text, end = _win32_box_text(), time.monotonic() + NOTE_SECONDS
+    while time.monotonic() < end:  # until it has put back what it had
+        time.sleep(NOTE_SECONDS / 8)
+        last, text = text, _win32_box_text()
+        if text is not None and text == last:
+            break
+    if not text:
+        return None if text is None else True
+    now = front_window.front_window()
+    if now is None or now.handle != notepad.handle:
+        return False
+    _win32_hotkey(["ctrl", "n"])
+    end = time.monotonic() + NOTE_SECONDS
+    while _win32_box_text() != "":
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 def _win32_hotkey(keys: list[str]) -> None:
@@ -618,15 +665,23 @@ def list_all_peers() -> list[dict[str, Any]]:
     return [local_entry, *remote_desktops, *phones]
 
 
-def peer_frame(peer_id: str = "local:desktop", *, quality: int = 72, max_width: int = 1280) -> dict[str, Any]:
-    """Grab one live frame from a local desktop, remote PC relay, or Android phone."""
+def peer_frame(
+    peer_id: str = "local:desktop", *, quality: int = 72, max_width: int = 1280, only_window: bool = False
+) -> dict[str, Any]:
+    """Grab one live frame from a local desktop, remote PC relay, or Android phone.
+
+    The owner watching a PC sees all of it. An AI gets `only_window`.
+    """
     from .android import android_screenshot
 
     pid = (peer_id or "local:desktop").strip()
     if pid in ("local", "local:desktop"):
-        return capture_desktop_frame(quality=quality, max_width=max_width, fmt="jpeg")
+        return capture_desktop_frame(quality=quality, max_width=max_width, fmt="jpeg", only_window=only_window)
     if pid.startswith("peer:") or REMOTE_HUB.has_peer(pid):
-        res = REMOTE_HUB.call(pid, "frame", {"quality": quality, "max_width": max_width})
+        res = REMOTE_HUB.call(pid, "frame", {"quality": quality, "max_width": max_width, "only_window": only_window})
+        if only_window and res.get("ok") and not res.get("for_ai"):
+            old = "The Orvima on that PC is older and would show the AI its whole screen. Update it there first."
+            return {"ok": False, "error": old}
         if res.get("ok") and res.get("b64"):
             res["bytes"] = base64.b64decode(res["b64"])
         return res
@@ -672,8 +727,8 @@ def peer_input(peer_id: str, action: str, params: dict[str, Any] | None = None) 
 
 
 def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
-    """Capture desktop screenshot + OCR text (using vision module if available)."""
-    frame = peer_frame(peer_id, max_width=1280)
+    """Capture the window in front and read its text. The rest of the screen is black."""
+    frame = peer_frame(peer_id, max_width=1280, only_window=True)
     if not frame.get("ok"):
         return frame
     ocr_text = ""
@@ -702,7 +757,7 @@ def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
         "scale_x": (w / sw) if sw > 0 else 1.0,
         "scale_y": (h / sh) if sh > 0 else 1.0,
         "items": [f"screen {w}x{h}"],
-        "screen_text": ocr_text or "Desktop frame ready.",
+        "screen_text": frame.get("empty") or ocr_text or "Desktop frame ready.",
         "screenshot_b64": frame.get("b64", ""),
     }
 
@@ -780,8 +835,11 @@ def desktop_open(
     try:
         front, came = front_window.open_and_wait(start, "" if "://" in resolved else resolved)
         opened = {"ok": True, "opened": resolved, "peer_id": pid}
-        if front:
+        if came and front:
             opened["window_in_front"] = front.title
+            if resolved == "notepad.exe" and _on_an_empty_note(front) is False:
+                wrong = "Notepad shows a note from before and would not start an empty one, so do not type there."
+                return {"ok": False, "error": wrong}
         if not came:
             opened["note"] = "Its window may not be in front. Check the next screenshot before typing or clicking."
         return opened
@@ -961,9 +1019,15 @@ def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _title(front: front_window.Window | None) -> str:
+    """What the brain is told is in front. Not the window the user talks to it from."""
+    home = TALKING_FROM.get()
+    return "" if front is None or (home and home.handle == front.handle) else front.title
+
+
 def _glance(pid: str) -> dict[str, Any]:
     """The screen as it is now, without the slow reading of its text."""
-    return {"screenshot_b64": peer_frame(pid, max_width=1280).get("b64", "")}
+    return {"screenshot_b64": peer_frame(pid, max_width=1280, only_window=True).get("b64", "")}
 
 
 def _types_into_own_window(control: Any, looked_at: front_window.Window | None, tool: str) -> bool:
@@ -985,7 +1049,7 @@ def _look(pid: str, history: list[dict[str, Any]]) -> tuple[dict[str, Any], fron
     front = front_window.front_window() if pid in ("local", "local:desktop") else None
     snap = desktop_snapshot(pid)
     if snap.get("ok"):
-        snap["front_title"] = front.title if front else ""
+        snap["front_title"] = _title(front)
         look = {"tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": _brain_view(snap)}
         history.append({"kind": "tool", **look})
     return snap, front
@@ -1097,7 +1161,7 @@ def run_remote_brain_goal(
     first_step = _state["step"] if _state else 1
     looked_at = front_window.front_window() if drives_this_pc else None
     snap = desktop_snapshot(pid)
-    snap["front_title"] = looked_at.title if looked_at else ""
+    snap["front_title"] = _title(looked_at)
     if _state:
         if approved["tool"] == "desktop_click" and _screen_moved(_state["snap"], snap, approved.get("args") or {}):
             return {
@@ -1400,6 +1464,7 @@ def run_remote_node(
                             quality=int(params.get("quality", 72)),
                             max_width=int(params.get("max_width", 1280)),
                             fmt="jpeg",
+                            only_window=bool(params.get("only_window")),
                         )
                         res.pop("bytes", None)
                     elif action == "input":

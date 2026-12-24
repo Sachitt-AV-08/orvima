@@ -153,7 +153,8 @@ def test_an_app_that_never_shows_is_not_called_in_front(pc, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: None)
     pc.front = ASKING
     opened = remote_desktop.desktop_open("notepad")
-    assert opened["window_in_front"] == ASKING.title and "may not be in front" in opened["note"]
+    # The name of some other window is nobody's business.
+    assert ASKING.title not in str(opened) and "may not be in front" in opened["note"]
 
 
 def test_the_brain_is_told_which_window_is_in_front(pc):

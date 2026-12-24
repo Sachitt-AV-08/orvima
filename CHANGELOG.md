@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Routes for all of these under `/api/live`, `/api/standing`, `/api/inbox` and `/api/memory`
 
 ### Fixed
+- An AI working on your PC was sent the whole screen. It now gets the window in front and black for the rest, and
+  never the window you talk to it from. When that cannot be told apart, it gets nothing
+- "Open Notepad" could put new text into a note from before. It now starts an empty one
 - Opened apps are brought to the front before anything is typed, also when they were already open behind the others
 - Windows 11 Notepad received wrong letters. Where the text box can be read, each letter now waits for the one before,
   and the whole text is read back
@@ -35,9 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop control is new. On a real screen only opening an app and typing has been tried
 - `orvima live` has typed one line into Notepad on one real PC, with a change halfway. `--voice` has been tested only
   with a pretend microphone
-- "Open Notepad" shows the notes you had open last, and typing can land in one of them
 - Standing jobs run only while an Orvima server is running
-- Desktop jobs send pictures of the screen to the AI service whose key you added
+- Desktop jobs send pictures of the window they work in, with its tabs, to the AI service whose key you added.
+  Working across two windows at once needs `ORVIMA_WHOLE_SCREEN=1`, which sends all of the screen
 
 ## [0.3.0] - 2026-10-26
 

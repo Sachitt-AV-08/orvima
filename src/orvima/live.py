@@ -236,6 +236,7 @@ class LiveRun:
         del self.log[:-200]
 
     def _work(self) -> None:
+        rd.TALKING_FROM.set(self.home)  # for this thread, which is this run's own
         over = threading.Event()
         try:
             screen = crew._LANES["screen"]

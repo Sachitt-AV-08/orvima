@@ -241,7 +241,7 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "android_open_settings": ToolBehaviour(False, False, True, False, "opens an Android system Settings panel"),
     "android_open_url": ToolBehaviour(False, True, False, True, "opens a URL or deep link intent on Android"),
     # Remote Desktop (AnyDesk-style) tools
-    "desktop_snapshot": ToolBehaviour(True, False, True, False, "captures desktop screenshot and OCR text; read-only"),
+    "desktop_snapshot": ToolBehaviour(True, False, True, False, "shows the window in front, with its text; read-only"),
     "desktop_click": ToolBehaviour(False, True, False, False, "clicks desktop coordinates; changes OS state"),
     "desktop_type": ToolBehaviour(False, True, False, False, "types text into focused desktop window; changes state"),
     "desktop_open": ToolBehaviour(
