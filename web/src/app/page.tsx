@@ -195,8 +195,8 @@ const INSTALL_CMDS: Record<InstallTab, { label: string; code: string; note: stri
   },
   dev: {
     label: "For Developers",
-    code: "pip install orvima[mcp] && orvima mcp --packs core --watch",
-    note: "Drop-in MCP server for Claude, Cursor, and Codex with live watch dashboard.",
+    code: 'uv tool install "orvima[mcp] @ https://github.com/Sachitt-AV-08/orvima/archive/main.zip"',
+    note: "MCP server for Claude, Cursor, and Codex. Then, for Claude Code: claude mcp add orvima -- orvima mcp",
   },
 };
 

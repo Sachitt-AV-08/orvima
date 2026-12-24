@@ -5,6 +5,26 @@ All notable changes to Orvima will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-24
+
+### Added
+- `orvima crew "..."`: one request split into tasks that run side by side, on free models from Gemini, NVIDIA,
+  OpenRouter and Kilo. `orvima keys add|list|test` saves and checks the keys.
+- Desktop control: open apps, type, click, scroll and press keys, with approval before risky steps
+- An action held for approval carries on once it is approved, in the window it was meant for or not at all
+- Voice: hands-free call mode in the chat page
+
+### Fixed
+- Opened apps are brought to the front before anything is typed
+- Windows 11 Notepad received wrong letters. Typed text is now read back where the text box allows it
+- Desktop clicks landed beside their target on scaled screens, and a missed click could be reported as sent
+- The approval gate had gaps for desktop, phone and MCP actions
+- Installers: work without Git, update an older install, and no longer report success after a failure
+
+### Known limits
+- Desktop control is new. On a real screen only opening an app and typing has been tried
+- Desktop jobs send pictures of the screen to the AI service whose key you added
+
 ## [0.3.0] - 2026-10-26
 
 ### Added
