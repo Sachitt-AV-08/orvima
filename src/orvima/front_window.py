@@ -125,7 +125,11 @@ def open_and_wait(start: Callable[[], Any], name: str = "") -> tuple[Window | No
         # Already in front, and it opened a page or tab in itself.
         if now and first and name and name in now.title.lower() and now.title != first.title:
             return now, True
-        new = [w for h, w in _windows().items() if h not in before]
+        # Or an app that was open behind the others, and opened a page or tab in itself.
+        new = [
+            w for h, w in _windows().items()
+            if h not in before or (name and name in w.title.lower() and _plain(w.title) != _plain(before[h].title))
+        ]
         new.sort(key=lambda w: name not in w.title.lower())
         if new:
             try:

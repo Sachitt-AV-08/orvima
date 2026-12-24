@@ -35,6 +35,8 @@ from . import device_approvals, front_window
 
 #: Between two typed letters.
 TYPE_SECONDS = 0.012
+#: How long one letter may take to show up in a box that can be read.
+LETTER_SECONDS = 0.3
 
 # Win32 SendInput structures (clean, dependency-free on Windows)
 _VK_MAP = {
@@ -210,7 +212,13 @@ def _win32_scroll(delta: int, x: int | None = None, y: int | None = None) -> Non
     u32.mouse_event(0x0800, 0, 0, int(delta) * 120, 0)
 
 
-def _win32_type_text(text: str) -> None:
+def _win32_type_text(text: str, shown: Callable[[], int | None] = lambda: None) -> None:
+    """Type it. `shown` gives how much is in the box now, or None where that cannot be read.
+
+    Windows keeps one typed letter at a time for the app to pick up. An app that is
+    still opening picks up late and gets a later letter instead: "from" came out as
+    "rrom". So where the box can be read, each letter waits for the one before.
+    """
     # Use SendInput KEYEVENTF_UNICODE with full MOUSEINPUT/KEYBDINPUT union (40 bytes on 64-bit Windows)
     class _MOUSEINPUT(ctypes.Structure):
         _fields_ = [
@@ -249,6 +257,7 @@ def _win32_type_text(text: str) -> None:
     VK_RETURN = 0x0D
     u32 = ctypes.windll.user32
     front = u32.GetForegroundWindow()
+    length, late = shown(), 0
     for done, ch in enumerate(text.replace("\r\n", "\n").replace("\r", "\n")):
         if u32.GetForegroundWindow() != front:
             raise RuntimeError(f"another window came to the front, so typing stopped after {done} characters")
@@ -263,10 +272,19 @@ def _win32_type_text(text: str) -> None:
             raise RuntimeError(f"Windows refused the keys after {done} characters")
         # All at once, Windows 11 Notepad reads the last letter over and over.
         time.sleep(TYPE_SECONDS)
+        if length is None or late >= 3:  # three in a row: this box does not count like that
+            continue
+        end = time.monotonic() + LETTER_SECONDS
+        while (now := shown()) in (None, length) and time.monotonic() < end:
+            time.sleep(0.004)
+        if now in (None, length):
+            late += 1
+        else:
+            length, late = now, 0
 
 
-def _win32_box_text() -> str | None:
-    """What is in the text box with the keyboard, or None where that cannot be read (web pages, most apps)."""
+def _win32_focused() -> int | None:
+    """The box with the keyboard."""
     from ctypes import wintypes  # noqa: PLC0415
 
     class _GUITHREADINFO(ctypes.Structure):
@@ -281,7 +299,19 @@ def _win32_box_text() -> str | None:
     info = _GUITHREADINFO(cbSize=ctypes.sizeof(_GUITHREADINFO))
     if not u32.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.focus:
         return None
-    return _win32_read_box(info.focus)
+    return int(info.focus)
+
+
+def _win32_box_text() -> str | None:
+    """What is in the text box with the keyboard, or None where that cannot be read (web pages, most apps)."""
+    box = _win32_focused()
+    return _win32_read_box(box) if box else None
+
+
+def _win32_box_length() -> int | None:
+    box = _win32_focused()
+    text = _win32_read_box(box) if box else None
+    return None if text is None else len(text)
 
 
 def _win32_read_box(handle: int) -> str | None:
@@ -313,7 +343,7 @@ def _type_and_check(text: str) -> bool | None:
         return (value or "").replace("\r\n", "\n").replace("\r", "\n")
 
     before, wanted = _win32_box_text(), plain(text)
-    _win32_type_text(text)
+    _win32_type_text(text, (lambda: None) if before is None else _win32_box_length)
     if before is None or not wanted:
         return None
     end = time.monotonic() + 1.5

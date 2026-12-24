@@ -23,8 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Routes for all of these under `/api/live`, `/api/standing`, `/api/inbox` and `/api/memory`
 
 ### Fixed
-- Opened apps are brought to the front before anything is typed
-- Windows 11 Notepad received wrong letters. Typed text is now read back where the text box allows it
+- Opened apps are brought to the front before anything is typed, also when they were already open behind the others
+- Windows 11 Notepad received wrong letters. Where the text box can be read, each letter now waits for the one before,
+  and the whole text is read back
 - Desktop clicks landed beside their target on scaled screens, and a missed click could be reported as sent
 - The approval gate had gaps for desktop, phone and MCP actions
 - Reading mail marked it as read
@@ -32,7 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known limits
 - Desktop control is new. On a real screen only opening an app and typing has been tried
-- `orvima live` and its `--voice` option have been tested only on a pretend PC with a pretend microphone
+- `orvima live` has typed one line into Notepad on one real PC, with a change halfway. `--voice` has been tested only
+  with a pretend microphone
+- "Open Notepad" shows the notes you had open last, and typing can land in one of them
 - Standing jobs run only while an Orvima server is running
 - Desktop jobs send pictures of the screen to the AI service whose key you added
 

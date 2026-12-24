@@ -220,3 +220,16 @@ def test_real_windows_change_places(monkeypatch):
     finally:
         for process in opened:
             process.kill()
+
+
+def test_an_app_already_open_behind_the_others_is_brought_forward(monkeypatch):
+    """Notepad opens a new tab in the window it has, so no new window ever shows up."""
+    chat = front_window.Window(1, 10, "Chat")
+    state = {"front": chat, "title": "old - Notepad"}
+    monkeypatch.setattr(front_window, "SETTLE_SECONDS", 0)
+    monkeypatch.setattr(front_window, "OPEN_SECONDS", 2)
+    monkeypatch.setattr(front_window, "front_window", lambda: state["front"])
+    monkeypatch.setattr(front_window, "_windows", lambda: {1: chat, 2: front_window.Window(2, 20, state["title"])})
+    monkeypatch.setattr(front_window, "_raise_window", lambda h: state.update(front=front_window._windows()[h]))
+    front, came = front_window.open_and_wait(lambda: state.update(title="new - Notepad"), "notepad.exe")
+    assert came and front.title == "new - Notepad"
