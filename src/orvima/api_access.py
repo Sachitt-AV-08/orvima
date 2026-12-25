@@ -48,11 +48,13 @@ _LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
 
 def configured_token() -> str | None:
     """The owner's API token, or None. Blank counts as unset."""
-    return os.environ.get("ORVIMA_API_TOKEN", "").strip() or None
+    return os.environ.get("ORVIMA_API_TOKEN", "").strip() or (_run_token if _locked else None)
 
 
 #: Made for this run when ORVIMA_API_TOKEN is not set. Not in the environment, which other programs inherit.
 _run_token: str | None = None
+#: Whether every request that acts needs that token, as in the laptop app.
+_locked = False
 #: Where this program serves the pages a person says yes on.
 _approval_ports: set[int] = set()
 
@@ -74,6 +76,17 @@ def open_approvals(port: int) -> str:
     _run_token = _run_token or secrets.token_urlsafe(32)
     # After the #, so it is never sent to a server. The page takes it out of the address at once.
     return f"{page}#token={_run_token}"
+
+
+def lock(port: int) -> str:
+    """Make every request that acts on this port need a token, and return it: the owner's, or one for this run."""
+    global _run_token, _locked
+    note_approval_port(port)
+    owners = configured_token()
+    if owners:
+        return owners
+    _run_token, _locked = _run_token or secrets.token_urlsafe(32), True
+    return _run_token
 
 
 def is_approval_address(url: str) -> bool:

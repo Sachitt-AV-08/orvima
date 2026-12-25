@@ -128,7 +128,13 @@ def cmd_serve(host: str, port: int, mode: str) -> int:
 
     app = create_app(host)
     _keep_jobs(app)
-    print(f"orvima API listening on http://{host}:{port}  (docs at /docs)")
+    from . import webchat  # noqa: PLC0415
+
+    if webchat.mounted(app):
+        print(f"Open Orvima in your browser: http://{host}:{port}")
+        print("The control page is at /control, and the API docs are at /docs")
+    else:
+        print(f"orvima API listening on http://{host}:{port}  (docs at /docs)")
     print("new session -> POST /api/sessions  |  watch -> GET /api/sessions/{id}/events")
     if mode == "demo":
         print("demo mode: every session runs against the offline acme.dev simulator")
@@ -263,7 +269,11 @@ def _open_app_window(url: str) -> None:
 
 
 def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_hud: bool = False) -> int:
-    """Start the Orvima Studio IDE server and open it in a dedicated app window."""
+    """Orvima in a window of its own. Without the window parts, in a browser window without its bars."""
+    from . import laptop  # noqa: PLC0415
+
+    if laptop.ready() and mode == "real" and not with_hud and is_loopback(host) and port == 8301:
+        return laptop.run()
     import threading  # noqa: PLC0415
     import time  # noqa: PLC0415
 
@@ -284,7 +294,7 @@ def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_
         daemon=True,
         name="orvima-app-window",
     ).start()
-    print(f"orvima app listening on {url} (Studio IDE + Errands + Sentinel + Traces)")
+    print(f"orvima app listening on {url}")
     if with_hud:
         threading.Thread(
             target=lambda: uvicorn.run(app, host=host, port=port, log_level="warning"),
@@ -635,6 +645,9 @@ def _doctor_fix() -> None:
     """Best-effort repair for missing optional components."""
     import subprocess
 
+    if getattr(sys, "frozen", False):
+        print("  This is the laptop app: its parts come with it. To repair it, install it again.")
+        return
     python = sys.executable
     extras = []
     voice_libs = []
@@ -1057,7 +1070,7 @@ def main(argv: list[str] | None = None) -> int:
     p_jarvis.add_argument("--port", type=int, default=8301)
     p_jarvis.add_argument("--mode", choices=["real", "demo"], default=None)
 
-    p_app = sub.add_parser("app", help="open Orvima Studio IDE as a standalone desktop app window")
+    p_app = sub.add_parser("app", help="open Orvima as an app, in a window of its own")
     p_app.add_argument("--host", default="127.0.0.1")
     p_app.add_argument("--port", type=int, default=8301)
     p_app.add_argument("--mode", choices=["real", "demo"], default=None)

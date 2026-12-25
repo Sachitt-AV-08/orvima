@@ -10,9 +10,10 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__
+from . import __version__, webchat
 from .agent import AgentLoop, SessionStore  # noqa: F401
 from .api_access import RemoteAccessMiddleware
 from .api_crew import register_crew_routes
@@ -209,6 +210,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         allow_headers=["*"],
     )
     app.state.store = store
+    webchat.mount(app)
     app.state.get_gate = get_gate
 
     # ----------------------------------------------------------- meta ----
@@ -349,11 +351,18 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
     # -------------------------------------------------------- dashboard ----
     @app.get("/", include_in_schema=False)
-    def dashboard():
-        """The control dashboard: watch sessions live, pause, cancel, approve.
+    def front():
+        """Orvima Chat. An install without its pages gets the control page instead."""
+        if not webchat.mounted(app):
+            return dashboard()
+        # An empty token tells the chat it is on its owner's own Orvima. With a password set, it has to ask for it.
+        return RedirectResponse("/chat/" if configured_token() else "/chat/#token=")
 
-        Served at the root so `orvima serve` really does give you a local UI at
-        `http://127.0.0.1:8301` and not just an API. Like the phone page it adds
+    @app.get("/control", include_in_schema=False)
+    def dashboard():
+        """The control page: watch sessions live, pause, cancel, approve.
+
+        For people who want the details behind the chat. Like the phone page it adds
         no authority over the endpoints it calls; unlike the phone page it can
         drive the agent loop (pause/resume/cancel are token-guarded).
         """

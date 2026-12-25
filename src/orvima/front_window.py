@@ -31,13 +31,17 @@ OPEN_SECONDS = 8.0
 
 
 #: The pages a person says yes on: their titles start like this in every browser.
-_APPROVAL_TITLES = ("orvima \u00b7 approvals", "orvima \u00b7 control", "orvima \u00b7 hud")
+_APPROVAL_TITLES = ("orvima \u00b7 approvals", "orvima \u00b7 control", "orvima \u00b7 hud", "orvima chat")
+#: Set by the laptop app: a window of this very process is one of those pages, whatever its title.
+own_windows_approve = False
 
 
 def approval_page_in_front() -> bool:
     """Whether a click or key now would land on Orvima's own approval page."""
     now = front_window()
-    return now is not None and _plain(now.title).lower().startswith(_APPROVAL_TITLES)
+    if now is None:
+        return False
+    return (own_windows_approve and now.owner == os.getpid()) or _plain(now.title).lower().startswith(_APPROVAL_TITLES)
 
 
 class Window(NamedTuple):

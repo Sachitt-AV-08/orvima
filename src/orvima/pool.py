@@ -47,6 +47,8 @@ class Service:
     env: tuple[str, ...]
     #: (model, can read pictures, usual seconds per answer), best first.
     models: tuple[tuple[str, bool, float], ...]
+    #: Where a person gets a free key.
+    get: str = ""
 
 
 #: Checked against each service on 2026-12-23. Models that took over a minute
@@ -57,6 +59,7 @@ SERVICES: tuple[Service, ...] = (
         ("ORVIMA_GEMINI_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
         # The strongest is the reserve: its free tier is 20 requests a day.
         (("gemini-3.5-flash-lite", True, 1.2), ("gemini-3.1-flash-lite", True, 1.7), ("gemini-4-hydrogen", True, 3.0)),
+        "https://aistudio.google.com/apikey",
     ),
     Service(
         "nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "openai",
@@ -66,6 +69,7 @@ SERVICES: tuple[Service, ...] = (
             ("nvidia/nemotron-3.5-super-vl-120b-a12b", True, 2.1),
             ("qwen/qwen4-35b-a3b", True, 3.2),
         ),
+        "https://build.nvidia.com/settings/api-keys",
     ),
     Service(
         "openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai",
@@ -75,6 +79,7 @@ SERVICES: tuple[Service, ...] = (
             ("nvidia/nemotron-3.5-super-vl:free", True, 1.7),
             ("google/gemma-4-31b-it:free", True, 5.0),
         ),
+        "https://openrouter.ai/settings/keys",
     ),
     Service(
         "kilo", "Kilo", "https://ai-gateway.kilo.ai/api/v1", "openai",
@@ -84,6 +89,7 @@ SERVICES: tuple[Service, ...] = (
             ("nvidia/nemotron-3.5-super-vl:free", True, 3.0),
             ("kilo-auto/free", False, 3.0),
         ),
+        "https://app.kilo.ai",
     ),
 )
 SERVICE_NAMES = tuple(s.name for s in SERVICES)
@@ -115,6 +121,25 @@ def save_key(name: str, key: str) -> Path:
     path.touch(mode=0o600, exist_ok=True)
     path.write_text(key.strip(), encoding="utf-8")
     return path
+
+
+def remove_key(name: str) -> None:
+    if name not in SERVICE_NAMES:
+        raise ValueError(f"unknown service {name!r}; have {', '.join(SERVICE_NAMES)}")
+    (keys_dir() / name).unlink(missing_ok=True)
+
+
+def try_key(name: str) -> str:
+    """Ask this service one tiny question. Empty when it answers, else why not."""
+    slots = [s for s in ModelPool.from_keys().slots if s.service.name == name]
+    why = "there is no key"
+    for slot in slots:
+        try:
+            slot.planner().reply("Reply only with JSON.", 'Reply with exactly {"ok": true}')
+            return ""
+        except Exception as exc:  # noqa: BLE001 - any trouble is the answer here
+            why = _rest_for(exc)[2]
+    return why
 
 
 class PoolStopped(RuntimeError):

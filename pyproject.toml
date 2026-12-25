@@ -46,6 +46,7 @@ voice = [
   # faster-whisper 1.2 cannot open files with a newer one.
   "av>=11,<18",
 ]
+app = ["pywebview>=6.0", "pystray>=0.19"]
 image = [
   "torch>=2.4",
   "diffusers>=0.30",
