@@ -1207,6 +1207,23 @@ These follow the same envelope. The lines below come from each tool's own descri
 | `media_generate_video` | Make a two-second silent clip from a description. With `forma_code`, turn that 3D model through a full circle. |
 | `media_generate_3d` | Build a 3D model (`.glb`, with a preview `.png`) from Forma code and check it is solid. |
 
+#### On your own Google Colab (optional)
+
+Off by default. `orvima colab on` sends `media_generate_image` and `media_generate_video` to a machine on your
+own Google Colab, through Google's official endpoint. 3D models, voice and the AI itself stay where they are.
+
+1. Install Google's `gcloud` and sign in with the command that `orvima colab status` prints.
+2. Run `orvima colab on`. It switches on only once the sign-in works.
+3. `orvima colab stop` gives the machine back; `orvima colab off` goes back to this computer.
+
+- **Free only.** Orvima asks for Colab's free T4 card. If your account is on a paid plan it opens nothing.
+- **Only for you.** Google does not allow giving other people access to your Colab, so over `/api` only the owner's
+  own requests use it. Guests' keys never do.
+- **Not always there.** Free cards are limited. When Colab refuses, this computer makes the picture and the
+  answer's `note` says why.
+- Your description goes to Google. Google forbids making deepfakes on Colab.
+- The first picture downloads about 8 GB to the Colab machine, the first clip about 30 GB, again for each new machine.
+
 ### Conversations and group calls (voice extra)
 
 | Tool | What it does |
@@ -1238,6 +1255,11 @@ number, no telephony provider and no charge.
 - **Limits:** six calls in ten minutes. The phone rings for 40 seconds. Only a phone linked with
   the owner's own key is rung, never one linked by a guest.
 - **Approval:** none, because it only reaches the owner.
+
+Ask for a call in the words of the task: "book the table and call me when it's done", "only call me if
+it fails", "if the price is under 500, ring me", "don't call me". Orvima rings then and not otherwise.
+Words meant for somebody else, such as text Ravi "call me when you're free", do not count. For a
+condition, Orvima rings when it came true or when the result does not say.
 
 To be called without asking each time, add `--call` to `orvima run` or `orvima crew`, or set
 `ORVIMA_CALL_WHEN_DONE=1`. It is off by default. Orvima then calls when the task ends, when it

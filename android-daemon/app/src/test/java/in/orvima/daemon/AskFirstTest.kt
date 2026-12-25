@@ -128,4 +128,17 @@ class AskFirstTest {
     fun aNewMessageIsStillTheSameChat() {
         assertTrue(AskFirst.sameScreen(chat, chat.copy(items = chat.items.drop(2).plus(chat.items[0]) + item("One more thing"))))
     }
+
+    @Test
+    fun aPictureOfAnotherChatIsNoticed() {
+        val w = AskFirst.GLANCE_WIDTH
+        val before = IntArray(w * 400) { 250 }
+        fun with(x: Int, y: Int, width: Int, height: Int) = before.copyOf().also { p ->
+            for (row in y until y + height) for (col in x until x + width) p[row * w + col] = 30
+        }
+        assertTrue("the clock", AskFirst.looksSame(before, with(5, 5, 20, 6)))
+        assertTrue("a cursor", AskFirst.looksSame(before, with(40, 200, 1, 9)))
+        assertFalse("a name", AskFirst.looksSame(before, with(10, 60, 12, 3)))
+        assertFalse("another size", AskFirst.looksSame(before, IntArray(10)))
+    }
 }

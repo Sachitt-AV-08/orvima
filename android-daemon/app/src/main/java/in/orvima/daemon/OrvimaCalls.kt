@@ -126,12 +126,18 @@ object OrvimaCalls {
         return reply
     }
 
+    /** A task on this phone has ended, and the person asked to be called about it. */
+    fun ringHere(context: Context, report: TaskReport) {
+        val app = context.applicationContext
+        Thread { ring(app, report, null, ringMillis(40)) }.start()
+    }
+
     /** Rings with a made-up report, from the app's settings. */
     fun tryIt(context: Context) {
         val app = context.applicationContext
         val report = TaskReport(
             "try-${System.currentTimeMillis()}", "Test call",
-            "This is a test call from Orvima. When a task ends on your computer, I will ring like this " +
+            "This is a test call from Orvima. When you ask me to call about a task, I will ring like this " +
                 "and tell you what happened. Nothing is waiting for you.",
         )
         Thread { ring(app, report, null, ringMillis(40)) }.start()
@@ -310,7 +316,7 @@ object OrvimaCalls {
         manager.createNotificationChannels(
             listOf(
                 NotificationChannel(ringingChannel, "Calls from Orvima", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Rings when a task on your computer ends or needs you"
+                    description = "Rings about a task when you asked to be called"
                     setSound(sound, ringtone)
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0, 1000, 1000, 1000, 1000)

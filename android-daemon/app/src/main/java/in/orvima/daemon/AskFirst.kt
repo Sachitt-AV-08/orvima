@@ -138,6 +138,15 @@ object AskFirst {
             .minByOrNull { val dx = (it.x - item.x).toLong(); val dy = (it.y - item.y).toLong(); dx * dx + dy * dy }
     }
 
+    const val GLANCE_WIDTH = 180
+
+    /** Two small pictures of the screen, leaving out the clock at the top. A blinking cursor is not a change; a name is. */
+    fun looksSame(before: IntArray, now: IntArray): Boolean {
+        if (before.size != now.size) return false
+        val top = before.size / GLANCE_WIDTH / 22 * GLANCE_WIDTH
+        return (top until before.size).count { kotlin.math.abs(before[it] - now[it]) > 45 } < 14
+    }
+
     fun sameScreen(before: ScreenLook, now: ScreenLook): Boolean {
         if (before.app.isEmpty() || before.app != now.app) return false
         val left = now.items.map { it.label }.toSet()

@@ -111,6 +111,7 @@ class CallActivity : Activity(), UnderSky {
 
     override fun onStart() {
         super.onStart()
+        OrvimaAccessibilityService.screenOpened()
         OrvimaCalls.onChange = { render() }
         main.post(clock)
     }
@@ -120,6 +121,7 @@ class CallActivity : Activity(), UnderSky {
         main.removeCallbacks(clock)
         holdNearEar(false)
         super.onStop()
+        OrvimaAccessibilityService.screenClosed(isChangingConfigurations)
     }
 
     override fun onDestroy() {

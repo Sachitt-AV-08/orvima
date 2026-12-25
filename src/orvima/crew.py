@@ -218,7 +218,8 @@ class Crew:
     # ---------------------------------------------------------------- run --
 
     def split(self) -> list[Task]:
-        asked = f"Request: {self.goal}{self._remembered()}"
+        goal = self.goal if self._caller is None else self._caller.told(self.goal)
+        asked = f"Request: {goal}{self._remembered()}"
         return self._pool.ask(
             split_prompt(self.kinds), asked, stopped=self._cancelled.is_set,
             parse=lambda raw: read_plan(raw, self.kinds),

@@ -11,7 +11,8 @@ Three rules hold everywhere below:
 * Passwords, codes and keys are taken out before a report is spoken, sent or shown.
 * Only the owner's phone rings, and only for the owner's tasks. A run rings when
   the code that started it for the owner hands it a `TaskCaller`; nothing rings
-  because of a setting alone.
+  because of a setting alone. The owner asks for one in their own words ("call me
+  when it's done", "only if it fails"), and it rings then and not otherwise.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .android_daemon import HUB
+from .call_wish import END, IF, NEVER, PROBLEM, Wish, call_wish, told, verdict
 
 ANSWERED, DECLINED, MISSED, NOT_REACHABLE = "answered", "declined", "missed", "not_reachable"
 #: The question was answered at the computer, so the phone stopped ringing.
@@ -395,8 +397,12 @@ class TaskCaller:
     (`finished`). Both return at once: the task never waits for the phone.
     """
 
-    def __init__(self, goal: str, *, tell: Callable[[str], None] | None = None, grace: float | None = None) -> None:
+    def __init__(
+        self, goal: str, *, tell: Callable[[str], None] | None = None, grace: float | None = None,
+        wish: Wish | None = None,
+    ) -> None:
         self.goal = goal
+        self.wish = wish or Wish(END)
         #: How the last call went, in words. Empty until there has been one.
         self.outcome = ""
         self._tell = tell or (lambda _said: None)
@@ -406,16 +412,23 @@ class TaskCaller:
         self._calls: list[threading.Thread] = []
         self._refused = False
 
+    def told(self, goal: str) -> str:
+        """The goal as the AI should read it: the ringing is not its job."""
+        return told(goal, call_wish(goal))
+
+    def _say(self, outcome: str) -> None:
+        self.outcome = outcome
+        try:
+            self._tell(outcome)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _ring(self, report: Callable[[], Report], call_id: str) -> None:
         try:
             said = ring(report(), call_id=call_id)
         except Exception as exc:  # noqa: BLE001 - a call must never break the task it is about
             said = _result(NOT_REACHABLE, error=type(exc).__name__)
-        self.outcome = said["summary"] + (f": {said['error']}" if said.get("error") else "")
-        try:
-            self._tell(self.outcome)
-        except Exception:  # noqa: BLE001
-            pass
+        self._say(said["summary"] + (f": {said['error']}" if said.get("error") else ""))
 
     def _start(self, report: Callable[[], Report], call_id: str = "") -> None:
         call = threading.Thread(
@@ -430,7 +443,7 @@ class TaskCaller:
 
         def late() -> None:
             with self._lock:
-                if self._asking.get(call_id) is not None:
+                if self._asking.get(call_id) is not None and self.wish.when != IF:
                     self._start(lambda: waiting_report(self.goal, tool, label, reason), call_id)
 
         timer = threading.Timer(self._grace, late)
@@ -462,6 +475,16 @@ class TaskCaller:
             return  # they stopped it themselves
         if result.get("denied") and self._refused:
             return  # they have just said no; there is nothing to tell them
+        if result.get("ok") is True:
+            if self.wish.when == PROBLEM:
+                self._say("your phone did not ring, because nothing went wrong")
+                return
+            if self.wish.when == IF:
+                true, facts = verdict(result.get("summary") or "")
+                if true is False:
+                    self._say(f"your phone did not ring, because this was not so: {self.wish.condition}")
+                    return
+                result = {**result, "summary": facts}
         steps = result.get("history") if rows is None else rows
         self._start(lambda: build_report(self.goal, result, steps))
 
@@ -483,6 +506,9 @@ class CallerForPart:
 
     def finished(self, result: dict[str, Any], rows: Iterable[Any] | None = None) -> None:
         return None
+
+    def told(self, goal: str) -> str:
+        return goal
 
 
 #: Held phone and PC actions -> (who to tell how the run ends, how to stop asking).
@@ -510,11 +536,16 @@ def wanted() -> bool:
 
 
 def for_owner(goal: str, asked: bool = False, tell: Callable[[str], None] | None = None) -> TaskCaller | None:
-    """A caller for a task the owner has just started, or None if they do not want calls.
+    """A caller for a task the owner has just started, or None if they did not ask to be called.
 
-    Use this only where the request is known to be the owner's.
+    They ask in the words of the task, with `asked` (a switch or a flag), or for
+    every task with `wanted`. Their words come first. Use this only where the
+    request is known to be the owner's.
     """
-    return TaskCaller(goal, tell=tell) if asked or wanted() else None
+    wish = call_wish(goal)
+    if wish is not None and wish.when == NEVER:
+        return None
+    return TaskCaller(goal, tell=tell, wish=wish) if wish or asked or wanted() else None
 
 
 # ------------------------------------------------------------------- tool --
@@ -527,7 +558,8 @@ _recent: deque[float] = deque()
 def call_owner(report: str, headline: str = "Task finished") -> dict:
     """Ring the owner's own phone, like a call from Orvima, and speak `report` when they answer.
 
-    Use it when a task the owner asked for has ended, failed, or needs them. No
+    Use it only when the owner asked to be called ("call me when it's done"),
+    and only at the moment they named. Otherwise answer where they asked. No
     phone number: their Orvima app rings over its link to this computer.
 
     report: a few plain sentences: what was asked, what was done, what was not

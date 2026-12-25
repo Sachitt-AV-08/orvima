@@ -298,6 +298,7 @@ class AgentLoop:
         sess.bus.emit({"type": "status", "status": "running"})
         sess.log("goal", goal=goal)
 
+        asked = goal if self.caller is None else self.caller.told(goal)
         # Try Errands recipe match first (no generative planning needed).
         errand_result = self._try_errand(goal)
         if errand_result is not None:
@@ -313,7 +314,7 @@ class AgentLoop:
                         break
                 if sess.status == "cancelled":
                     return self._cancelled(step - 1, goal)
-                decision = self.planner.decide(goal, self.history)
+                decision = self.planner.decide(asked, self.history)
                 if sess.status == "cancelled":
                     # Cancelled while the model was thinking: do not act on it.
                     return self._cancelled(step - 1, goal)

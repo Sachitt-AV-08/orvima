@@ -119,6 +119,22 @@ class OrvimaAccessibilityService : AccessibilityService() {
         /** Orvima's own screen is open, so the sun isn't needed. */
         @Volatile
         var appInFront: Boolean = false
+            private set
+        private var screensOpen = 0
+
+        /** Orvima's own screens say when they come and go. The next one starts before the last one stops. */
+        fun screenOpened() {
+            screensOpen++
+            appInFront = true
+            instance?.sun?.appOpened()
+        }
+
+        fun screenClosed(turning: Boolean) {
+            screensOpen = maxOf(0, screensOpen - 1)
+            if (screensOpen > 0) return
+            appInFront = false
+            if (!turning) instance?.sun?.appLeft()
+        }
 
         @Volatile
         var instance: OrvimaAccessibilityService? = null
@@ -233,9 +249,11 @@ class OrvimaAccessibilityService : AccessibilityService() {
         brainLogs.clear()
         appendLog("Goal: $goal")
         handler.post { sun.taskStarted(goal) }
+        val wish = CallWish.of(goal)
 
         Thread {
             var ending = ""
+            var worked = false
             try {
                 lastBrainStatus = "running: $goal"
                 updateNotification("AI running: ${goal.take(40)}")
@@ -273,6 +291,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
                     val prompt = buildString {
                         append("Goal: $goal\n")
+                        append(wish?.told() ?: "")
                         append("Device State: battery=${devState.optInt("battery_pct")}% wifi=${devState.optBoolean("wifi")} fg=${devState.optString("foreground_app")} media_vol=${devState.optInt("media_volume_pct")}%\n")
                         append("Screen Elements (ref [CFEIS] role 'label' @(x,y)):\n$compact\n")
                         if (history.length() > 0) append("Recent steps: $history\n")
@@ -296,7 +315,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                                 "- {\"tool\":\"mark\",\"args\":{\"target\":\"a1\",\"shape\":\"circle|underline\",\"say\":\"short words for the person\"}} (draws on their screen, presses nothing)\n" +
                                 (if (showMe) "The person wants to be SHOWN how and will press things themself. Use only mark, scroll, wait or done. Mark the one thing to press next.\n" else "") +
                                 "Or when finished:\n" +
-                                "- {\"done\":true,\"summary\":\"concise result for user\"}\n" +
+                                "- {\"done\":true,\"summary\":\"concise result for user\"}, with \"failed\":true added if the goal was not reached\n" +
                                 "Return ONLY valid JSON."
                         )
                     }
@@ -307,7 +326,10 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
                     val decision = callBrainLlm(brainUrl, brainKey, brainModel, prompt, b64Shot)
                     if (decision.optBoolean("done", false)) {
-                        val summary = decision.optString("summary", "done")
+                        val said = decision.optString("summary", "done")
+                        val summary = if (wish?.at == CallWhen.IF) CallWish.verdict(said).second else said
+                        worked = !decision.optBoolean("failed", false)
+                        wish?.report(goal, worked, said)?.let { OrvimaCalls.ringHere(this@OrvimaAccessibilityService, it) }
                         lastBrainStatus = "done ($step steps): $summary"
                         appendLog("Done: $summary")
                         ending = summary
@@ -344,6 +366,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     if (riskReason != null) {
                         lastBrainStatus = "Waiting for your yes: ${questionFor(tool, args, aim, look)}"
                         appendLog("Asked you first: ${questionFor(tool, args, aim, look)}")
+                        val seen = glance()
                         if (!askPerson(tool, args, aim, look, riskReason)) {
                             lastBrainStatus = "Not done: you said no, or didn't answer"
                             appendLog("No yes, so nothing was done")
@@ -352,7 +375,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                             return@Thread
                         }
                         if (tool.removePrefix("android_") in setOf("tap", "long_press", "tap_xy", "type", "key")) {
-                            val again = sameThingNow(look, aim)
+                            val again = sameThingNow(look, aim, seen)
                             if (again == null) {
                                 appendLog("The screen changed after your yes, so I didn't press anything.")
                                 history.put(
@@ -407,6 +430,10 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 pendingGate = null
                 brainRunning.set(false)
                 val how = ending
+                // Not after Stop: whoever pressed it is holding the phone.
+                if (!worked && !brainStopRequested.get()) {
+                    wish?.report(goal, false, how)?.let { OrvimaCalls.ringHere(this@OrvimaAccessibilityService, it) }
+                }
                 handler.post {
                     sun.taskEnded(how)
                     onTaskEnd?.invoke(how)
@@ -495,6 +522,53 @@ class OrvimaAccessibilityService : AccessibilityService() {
         }.start()
     }
 
+    /** The screen as a small grey picture, without anything of Orvima's on it. Kept only to compare. */
+    private fun glance(): IntArray? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        synchronized(screenshotLock) {
+            handler.post { sun.unseen(true) }
+            Thread.sleep(90)
+            var small: IntArray? = null
+            try {
+                for (attempt in 1..3) {
+                    val latch = CountDownLatch(1)
+                    takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            try {
+                                val full = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                    ?.copy(Bitmap.Config.ARGB_8888, false)
+                                if (full != null) {
+                                    val w = AskFirst.GLANCE_WIDTH
+                                    val h = w * full.height / full.width
+                                    val dots = IntArray(w * h)
+                                    Bitmap.createScaledBitmap(full, w, h, true).getPixels(dots, 0, w, 0, 0, w, h)
+                                    small = IntArray(dots.size) { i ->
+                                        val c = dots[i]
+                                        ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10
+                                    }
+                                }
+                                screenshot.hardwareBuffer.close()
+                            } catch (_: Exception) {
+                            } finally {
+                                latch.countDown()
+                            }
+                        }
+
+                        override fun onFailure(errorCode: Int) = latch.countDown()
+                    })
+                    latch.await(3, TimeUnit.SECONDS)
+                    if (small != null) break
+                    Thread.sleep(450) // Android allows only so many in a second.
+                }
+            } finally {
+                handler.post { sun.unseen(false) }
+            }
+            return small
+        }
+    }
+
+    private fun freshLook() = lookOf(captureSnapshot(false))
+
     private fun lookOf(snap: JSONObject): ScreenLook {
         val elements = snap.optJSONArray("elements") ?: JSONArray()
         return ScreenLook(
@@ -565,23 +639,38 @@ class OrvimaAccessibilityService : AccessibilityService() {
      * What the yes was for, as it is on the screen now, or null if the screen has moved on. Answering in Orvima
      * puts Orvima in front, so go back to the app first.
      */
-    private fun sameThingNow(before: ScreenLook, aim: ScreenItem?): ScreenItem? {
-        Thread.sleep(350)
-        var now = lookOf(captureSnapshot(false))
-        if (now.app == packageName && before.app != packageName) {
-            packageManager.getLaunchIntentForPackage(before.app)?.let {
-                startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                // The app may need a moment to draw again.
-                for (attempt in 1..5) {
-                    Thread.sleep(700)
-                    now = lookOf(captureSnapshot(false))
-                    if (AskFirst.sameScreen(before, now)) break
-                }
+    private fun sameThingNow(before: ScreenLook, aim: ScreenItem?, seen: IntArray?): ScreenItem? {
+        fun fits(now: ScreenLook): ScreenItem? =
+            // Nothing to aim at (a key, or typing where the cursor is) still needs the same screen.
+            if (aim != null) AskFirst.stillThere(before, aim, now)
+            else if (AskFirst.sameScreen(before, now)) ScreenItem("", "", "", 0, 0) else null
+
+        var wentBack = false
+        var looks = 0
+        var fitted = 0
+        // Screens slide in and out, and an app may need a moment to draw again, longer if it was left.
+        while (looks++ < if (wentBack) 14 else 4) {
+            Thread.sleep(if (looks == 1) 350 else 600)
+            val now = freshLook()
+            val found = fits(now)
+            if (found != null) {
+                // Chrome can go on describing a page for seconds after it has changed, so the picture has to be the
+                // one they said yes to. Where it never holds still (a film), the words have to stay the same for longer.
+                val picture = glance()
+                if (seen != null && picture != null && AskFirst.looksSame(seen, picture)) return found
+                if (++fitted >= 5) return found
+                if (!wentBack) looks = 1
+                continue
+            }
+            fitted = 0
+            if (!wentBack && now.app == packageName && before.app != packageName) {
+                val back = packageManager.getLaunchIntentForPackage(before.app) ?: return null
+                startActivity(back.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                wentBack = true
+                looks = 0
             }
         }
-        // Nothing to aim at (a key, or typing where the cursor is) still needs the same screen.
-        if (aim == null) return if (AskFirst.sameScreen(before, now)) ScreenItem("", "", "", 0, 0) else null
-        return AskFirst.stillThere(before, aim, now)
+        return null
     }
 
     private fun executeOnDeviceTool(tool: String, args: JSONObject): JSONObject {
@@ -957,6 +1046,8 @@ class OrvimaAccessibilityService : AccessibilityService() {
     }
 
     private fun captureSnapshot(tappableOnly: Boolean): JSONObject {
+        // As the app has it now, not as Android remembers it: a web page can change, or fill in, without a word.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) clearCache() else rootInActiveWindow?.refresh()
         // Touching Orvima's own sun or question can make that the active window. The app under it is what counts.
         val activeRoot = rootInActiveWindow?.takeIf { it.window?.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
             ?: windows?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }?.root

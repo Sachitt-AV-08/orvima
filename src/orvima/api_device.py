@@ -22,11 +22,11 @@ from .api_schemas import (
 )
 
 
-def _then_call(goal: str, run: Callable[[], dict], wanted: bool = True) -> dict:
+def _then_call(goal: str, run: Callable[[str], dict], wanted: bool = True) -> dict:
     """Run a phone or PC goal for the owner, then ring them about it if they asked for that."""
     caller = task_call.for_owner(goal) if wanted else None
     try:
-        result = run()
+        result = run(goal if caller is None else caller.told(goal))
     except Exception as exc:
         if caller is not None:
             caller.finished({"ok": False, "error": str(exc)})
@@ -89,8 +89,8 @@ def register_device_routes(app: FastAPI) -> None:
 
         provider_key = body.api_key or request.headers.get("X-Provider-Key", "").strip()
         try:
-            return _then_call(body.goal, lambda: run_android_goal(
-                body.goal,
+            return _then_call(body.goal, lambda goal: run_android_goal(
+                goal,
                 device=body.device,
                 api_key=provider_key,
                 provider=body.provider,
@@ -213,9 +213,9 @@ def register_device_routes(app: FastAPI) -> None:
 
         provider_key = body.api_key or request.headers.get("X-Provider-Key", "").strip()
         try:
-            return _then_call(body.goal, lambda: run_remote_brain_goal(
+            return _then_call(body.goal, lambda goal: run_remote_brain_goal(
                 body.peer_id,
-                body.goal,
+                goal,
                 api_key=provider_key,
                 provider=body.provider,
                 model=body.model,

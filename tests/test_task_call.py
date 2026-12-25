@@ -6,6 +6,7 @@ import base64
 import threading
 import time
 import urllib.error
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 from orvima import api, cli, crew, device_approvals, task_call, tool_annotations
 from orvima.agent import AgentLoop, SessionStore
 from orvima.android_daemon import AndroidDaemonHub
+from orvima.call_wish import call_wish
 from orvima.pool import SERVICES, ModelPool, Slot
 from orvima.sentinel_gate import GateResult
 from orvima.task_call import Report, TaskCaller, build_report, safe_to_say
@@ -514,3 +516,62 @@ def test_a_browser_that_will_not_open_rings_as_a_failure(rung, monkeypatch):
     monkeypatch.setattr(SessionStore, "create", lambda self, mode: (_ for _ in ()).throw(RuntimeError("no browser")))
     assert cli.main(["run", "look", "--mode", "real", "--call"]) == 1
     assert "No browser. No step was completed." in rung[0].text
+
+
+# ------------------------------------------------- asked for in plain words --
+
+WISHES = [
+    line.split("\t")
+    for line in (Path(__file__).parent / "call_wishes.tsv").read_text(encoding="utf-8").splitlines() if line.strip()
+]
+
+
+@pytest.mark.parametrize(("when", "condition", "text"), WISHES, ids=[w[2][:40] for w in WISHES])
+def test_it_understands_who_is_to_be_called_and_when(when, condition, text):
+    found = call_wish(text)
+    assert ((found.when, found.condition) if found else ("none", "")) == (when, condition)
+
+
+def _ended(goal, result, **options):
+    caller = task_call.for_owner(goal, **options)
+    if caller is None:
+        return None
+    caller.finished(result, [])
+    caller.wait()
+    return caller.outcome
+
+
+DONE = {"ok": True, "summary": "All tidy."}
+FAILED = {"ok": False, "error": "The disk is full."}
+
+
+def test_the_words_of_the_task_decide_whether_it_rings(rung, monkeypatch):
+    assert _ended("Tidy up and call me when it's done", DONE) and rung.pop().headline == "Task finished"
+    assert "nothing went wrong" in _ended("Tidy up. Only call me if it fails", DONE)
+    assert rung == []
+    assert _ended("Tidy up. Only call me if it fails", FAILED) and rung.pop().headline == "Task did not finish"
+    monkeypatch.setenv("ORVIMA_CALL_WHEN_DONE", "1")
+    assert _ended("Tidy up. Don't call me", DONE, asked=True) is None
+    assert "nothing went wrong" in _ended("Tidy up. Only call me if it fails", DONE)
+    assert rung == []
+
+
+def test_a_condition_rings_only_when_it_came_true(rung):
+    goal = "Check the shoes. If the price is under 500, ring me"
+    assert "was not so: the price is under 500" in _ended(goal, {"ok": True, "summary": "NO: they cost 799."})
+    assert rung == []
+    _ended(goal, {"ok": True, "summary": "YES: they cost 450."})
+    assert "It is finished. They cost 450." in rung.pop().text
+    _ended(goal, {"ok": True, "summary": "They cost 450."})
+    assert len(rung) == 1, "when it is not known, a call is better than silence"
+
+
+def test_the_ai_is_not_asked_to_do_the_ringing(rung):
+    heard = []
+    plan = _Plan({"done": True, "summary": "Sent."})
+    plan.decide = lambda goal, _history: heard.append(goal) or {"done": True, "summary": "Sent."}
+    goal = "Send it, then call me"
+    session = SessionStore().create(mode="demo")
+    AgentLoop(session, planner=plan, caller=task_call.for_owner(goal)).run(goal)
+    assert "Do not place or arrange that call" in heard[0] and session.goal == goal
+    assert task_call.for_owner("Tidy up") is None

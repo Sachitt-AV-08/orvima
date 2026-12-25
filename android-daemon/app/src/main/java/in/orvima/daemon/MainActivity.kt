@@ -327,9 +327,9 @@ class MainActivity : Activity(), UnderSky {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(sectionLabel("Calls from Orvima"))
         box.addView(TextView(this).apply {
-            text = "Orvima can ring this phone when a task on your computer ends or needs you, and tell you what " +
-                "happened. It is not a phone number and costs nothing. It needs the link to your " +
-                "computer and the phone permission below."
+            text = "Ask in your own words: “… and call me when it's done”, or “only call me if it fails”. Orvima rings this " +
+                "phone then, and not otherwise. It is not a phone number and costs nothing. For tasks on your " +
+                "computer, this phone has to be linked to it."
             textSize = 15f
             setTextColor(OrvimaColors.TEXT_3)
             setPadding(dp(4f), 0, dp(4f), dp(8f))
@@ -387,16 +387,14 @@ class MainActivity : Activity(), UnderSky {
         OrvimaColors.use(isEvening())
         visible = true
         renderChatMessages()
-        OrvimaAccessibilityService.appInFront = true
-        OrvimaAccessibilityService.instance?.sun?.appOpened()
+        OrvimaAccessibilityService.screenOpened()
         showAllowed(callNoticesRef, mayNotify())
         showAllowed(callScreenRef, OrvimaCalls.canFillScreen(this))
     }
 
     override fun onStop() {
         visible = false
-        OrvimaAccessibilityService.appInFront = false
-        if (!isChangingConfigurations) OrvimaAccessibilityService.instance?.sun?.appLeft()
+        OrvimaAccessibilityService.screenClosed(isChangingConfigurations)
         super.onStop()
     }
 
