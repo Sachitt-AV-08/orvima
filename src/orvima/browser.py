@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import time
 from pathlib import Path
 
@@ -156,6 +157,19 @@ _ENTER_JS = """
 """
 
 
+def _why_not_started(said: str) -> str:
+    """What to do about it, instead of Playwright's box and the browser's whole command line."""
+    if "Executable doesn't exist" in said or "is not found at" in said:
+        return "there is none here. Install Chrome, Edge or Brave, or run: playwright install chromium"
+    # 21: the profile is in use. 0: it handed the page to the browser that has it, and left.
+    if re.search(r"exitCode=(21|0)\b|existing browser session|ProcessSingleton", said):
+        return (
+            "another Orvima has it open. Quit that one first, or set ORVIMA_PROFILE to another folder for a "
+            "separate browser"
+        )
+    return said.partition("\nBrowser logs:")[0].strip()[:600]
+
+
 class BrowserController(NavigationBackend):
     """Owns a browser + one active page, over Playwright."""
 
@@ -285,7 +299,7 @@ class BrowserController(NavigationBackend):
             raise  # already actionable - don't bury the real cause
         except Exception as exc:  # pragma: no cover - launch failures vary
             self._teardown_playwright()
-            raise BrowserError(f"could not start a browser: {exc}") from exc
+            raise BrowserError(f"could not start a browser: {_why_not_started(str(exc))}") from exc
 
     def _teardown_playwright(self) -> None:
         """Stop the Playwright driver after a failed start.

@@ -185,3 +185,27 @@ def test_a_model_on_this_computer_needs_no_key_and_keeps_the_talk_here(web, serv
 
     assert voice_call._answer([{"role": "user", "text": "hi"}]) == "from here"
     assert meeting._ask("s", "u", str, lambda: False) == "from here"
+
+
+def test_no_browser_and_a_second_copy_are_said_in_words():
+    # What Playwright and Chromium really said on Windows, shortened.
+    from orvima.browser import _why_not_started
+
+    none = "BrowserType.launch_persistent_context: Executable doesn't exist at C:\\x\\chrome.exe\n╔══╗\n║ Looks like"
+    assert "Install Chrome" in _why_not_started(none) and "╔" not in _why_not_started(none)
+    logs = "\nBrowser logs:\n\n<launching> chrome.exe --disable-sync\n  - <process did exit: exitCode={}, signal=null>"
+    closed = "BrowserType.launch_persistent_context: Target page, context or browser has been closed" + logs
+    assert "another Orvima has it open" in _why_not_started(closed.format(21))
+    other = _why_not_started(closed.format(127))
+    assert other.endswith("has been closed") and "--disable" not in other
+
+
+def test_no_microphone_is_said_in_words(monkeypatch):
+    from orvima import voice_call
+
+    def none(*_a, **_kw):
+        raise OSError("Error querying device -1")
+
+    monkeypatch.setattr(voice_call, "_AUDIO_AVAILABLE", True)
+    monkeypatch.setattr(voice_call, "sd", SimpleNamespace(rec=none, InputStream=none, play=none), raising=False)
+    assert "No microphone could be used" in voice_call.voice_call_record(0.1)["error"]

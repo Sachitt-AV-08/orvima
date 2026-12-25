@@ -63,6 +63,9 @@ def _get_whisper_model():
     return _whisper_model
 
 
+_NO_MICROPHONE = "No microphone could be used. Connect one, or allow it in the privacy settings, then try again"
+
+
 def _record_audio(duration: float = 5.0, sample_rate: int = 16000) -> np.ndarray:
     """Record audio from the default microphone."""
     if not _AUDIO_AVAILABLE:
@@ -72,7 +75,7 @@ def _record_audio(duration: float = 5.0, sample_rate: int = 16000) -> np.ndarray
         sd.wait()
         return audio.flatten()
     except Exception as exc:
-        raise RuntimeError(f"Microphone recording failed: {exc}") from None
+        raise RuntimeError(f"{_NO_MICROPHONE} ({exc})") from None
 
 
 def _play_audio(audio_path: str):
@@ -84,7 +87,7 @@ def _play_audio(audio_path: str):
         sd.play(data, sr)
         sd.wait()
     except Exception as exc:
-        raise RuntimeError(f"Audio playback failed: {exc}") from None
+        raise RuntimeError(f"The sound could not be played. Check the speakers in the sound settings ({exc})") from None
 
 
 def _record_turn(
@@ -98,7 +101,7 @@ def _record_turn(
         with sd.InputStream(samplerate=sample_rate, channels=1, dtype="float32", blocksize=block) as mic:
             return _until_quiet(lambda: mic.read(block)[0].flatten(), max_seconds, patience, going=going)
     except Exception as exc:
-        raise RuntimeError(f"Microphone recording failed: {exc}") from None
+        raise RuntimeError(f"{_NO_MICROPHONE} ({exc})") from None
 
 
 def _until_quiet(
