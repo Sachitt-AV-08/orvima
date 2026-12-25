@@ -22,6 +22,7 @@ from .api_schemas import (
     _refuse_custom_target,
     _require_token,
 )
+from .errors import ai_trouble
 
 #: Stands for the worker inside this server; nothing listens there.
 OWN_WORKER = "http://orvima.internal"
@@ -665,7 +666,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
             except HTTPException:
                 raise
             except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"no free model answered: {exc}") from exc
+                said = str(exc)
+                raise HTTPException(status_code=502, detail=f"{said[:1].upper()}{said[1:]}.") from exc
             return {
                 "ok": True, "provider": "pool", "model": "your free keys", "backend": "saved keys",
                 "latency_ms": round((time.monotonic() - t0) * 1000), "reply": reply,
@@ -700,11 +702,12 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 ]))
                 reply = ""
                 for gm in gem_cands:
-                    url = f"{base}/models/{gm}:generateContent?key={key}"
+                    url = f"{base}/models/{gm}:generateContent"
                     req = urllib.request.Request(
                         url,
                         data=json.dumps(payload_dict).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
+                        # Not in the address, which error texts repeat.
+                        headers={"Content-Type": "application/json", "x-goog-api-key": key},
                     )
                     try:
                         with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
@@ -760,7 +763,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 raw_reply = msg_obj.get("content") or msg_obj.get("reasoning") or msg_obj.get("reasoning_content") or ""
                 reply = re.sub(r"<think>[\s\S]*?</think>", "", str(raw_reply)).strip() or str(raw_reply).strip()
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"backend chat failed: {exc}") from exc
+            raise HTTPException(status_code=502, detail=ai_trouble(exc, base)) from exc
 
         return {
             "ok": True,
@@ -792,7 +795,12 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         def _sse():
             t0 = time.monotonic()
             if proto != "openai":
-                res = _execute_chat(request, body)
+                try:
+                    res = _execute_chat(request, body)
+                except HTTPException as exc:
+                    # The answer has already begun, so a refusal has to be said inside it.
+                    yield f"data: {json.dumps({'error': str(exc.detail), 'done': True})}\n\n"
+                    return
                 done_payload = {
                     "done": True,
                     "model": model_name,
@@ -859,7 +867,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 }
                 yield f"data: {json.dumps(done_payload)}\n\n"
             except Exception as exc:
-                yield f"data: {json.dumps({'error': str(exc), 'done': True})}\n\n"
+                said = str(exc.detail) if isinstance(exc, HTTPException) else ai_trouble(exc, base)
+                yield f"data: {json.dumps({'error': said, 'done': True})}\n\n"
 
         return StreamingResponse(
             _sse(),

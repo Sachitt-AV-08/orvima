@@ -25,6 +25,7 @@ from typing import Any, TypeVar
 
 import httpx
 
+from .errors import WRONG_KEY
 from .planner import LLMPlanner, Planner, PlannerReplyError
 
 T = TypeVar("T")
@@ -184,11 +185,16 @@ class Slot:
         return planner
 
 
+_UNREACHED = "could not be reached"
+#: How long to keep trying when no service can be reached at all: that is the internet, not the models.
+OFFLINE_SECONDS = 12.0
+
+
 def _rest_for(exc: Exception) -> tuple[float, bool, str]:
     """(seconds to rest, whether the key itself is the problem, plain reason)."""
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
-        if code in (401, 403):
+        if code in (401, 403) or (code == 400 and WRONG_KEY.search(exc.response.text)):
             return 3600.0, True, "key refused"
         if code == 402:
             return 3600.0, False, "needs payment"
@@ -203,6 +209,8 @@ def _rest_for(exc: Exception) -> tuple[float, bool, str]:
         if code >= 500:
             return 30.0, False, "service down"
         return 600.0, False, f"refused the request ({code})"
+    if isinstance(exc, httpx.ConnectError):
+        return 5.0, False, _UNREACHED
     if isinstance(exc, httpx.TransportError):
         return 30.0, False, "no answer in time"
     if isinstance(exc, PlannerReplyError):
@@ -280,7 +288,8 @@ class ModelPool:
         # a blind one would change how the job is done half way through. With no
         # such model at all, a blind one still works by keyboard.
         picture = picture and any(s.sees for s in self.slots)
-        deadline = time.monotonic() + MAX_WAIT_SECONDS
+        started = time.monotonic()
+        deadline = started + MAX_WAIT_SECONDS
         tried: set[int] = set()
         answers: queue.SimpleQueue[tuple[Slot, Any, Exception | None]] = queue.SimpleQueue()
         asked = 0  # still being waited for
@@ -299,6 +308,9 @@ class ModelPool:
                 elif asked == 0:
                     with self._lock:
                         soonest = min(s.rest_until[picture] for s in self.slots if s.sees or not picture)
+                        offline = all(s.trouble == _UNREACHED for s in self.slots if s.sees or not picture)
+                    if offline and now > started + OFFLINE_SECONDS:
+                        raise NoModelError("no AI service could be reached. Check this computer's internet connection")
                     if max(soonest, now) > deadline:
                         raise NoModelError("no free model is available right now: " + self._troubles(picture))
                     tried.clear()
@@ -337,10 +349,14 @@ class ModelPool:
         answers.put((slot, answer, None))
 
     def _troubles(self, picture: bool) -> str:
+        fit = [s for s in self.slots if s.sees or not picture]
+        why = {s.service.title: {o.trouble or "resting" for o in fit if o.service is s.service} for s in fit}
         return ", ".join(
-            f"{s.service.title} {s.model.split('/')[-1]} ({s.trouble or 'resting'})"
-            for s in self.slots
-            if s.sees or not picture
+            # One line for a service whose models all have the same trouble, such as a refused key.
+            f"{title} ({', '.join(same)})" if len(same) == 1 else ", ".join(
+                f"{title} {s.model.split('/')[-1]} ({s.trouble or 'resting'})" for s in fit if s.service.title == title
+            )
+            for title, same in why.items()
         )
 
     def ask(self, system: str, user: str, *, stopped: Callable[[], bool] = lambda: False, parse: Any = str) -> Any:
