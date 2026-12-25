@@ -250,6 +250,7 @@ class AgentLoop:
         max_attempts: int | None = None,
         gate=None,
         approval_timeout: float = 300.0,
+        caller=None,
     ):
         """Run a goal under a step budget and a separate attempt budget.
 
@@ -262,6 +263,9 @@ class AgentLoop:
         ``gate`` is an optional Sentinel gate (see :mod:`orvima.sentinel_gate`).
         With one, each step is classified and only the actions that warrant it
         wait for a human; without one, every step waits, exactly as before.
+
+        ``caller`` rings the owner's phone when the run stops to ask or ends
+        (see :mod:`orvima.task_call`). Pass one only for the owner's own tasks.
         """
         from .planner import planner_for
 
@@ -279,8 +283,15 @@ class AgentLoop:
         self._lock = threading.Lock()
         #: how long a run waits for a human before giving up on the step
         self.approval_timeout = approval_timeout
+        self.caller = caller
 
     def run(self, goal: str) -> dict:
+        result = self._run(goal)
+        if self.caller is not None:
+            self.caller.finished(result, self.history)
+        return result
+
+    def _run(self, goal: str) -> dict:
         sess = self.session
         sess.goal = goal
         sess.status = "running"
@@ -521,47 +532,15 @@ class AgentLoop:
             }
         )
         sess.log("approval_requested", step=step, tool=name, request_id=request_id)
+        answered = None
+        if self.caller is not None:
+            answered = self.caller.waiting(name, str(judged.get("target_label") or ""), result.reason)
+        approved = self._wait_for_answer(step, request_id)
+        if answered is not None:
+            answered(approved)
 
-        # Bounded wait. The loop previously ran until a verdict arrived or the
-        # session was explicitly cancelled, which meant a session deleted out
-        # from under it - `store.delete()` never sets `cancelled` - left this
-        # thread spinning at 20 Hz for the life of the process. A run that is
-        # nobody's business any more should stop being anybody's business.
-        deadline = time.monotonic() + self.approval_timeout
-        while True:
-            with self._lock:
-                if request_id in self._approvals:
-                    approved = self._approvals.pop(request_id)
-                    break
-            if sess.status in ("cancelled", "error", "done"):
-                sess.log("approval_abandoned", step=step, request_id=request_id, why=sess.status)
-                self._withdraw(request_id)
-                return False
-            if self.gate is not None:
-                # Leaving the queue is not itself a signal: `resolve()` pops the
-                # request before this loop wakes, so an answered request looks
-                # identical to an expired one from here. The gate records which
-                # it was.
-                if self.gate.lapsed(request_id):
-                    sess.log("approval_expired", step=step, request_id=request_id)
-                    return False
-                if not any(r.id == request_id for r in self.gate.pending(sess.id)):
-                    with self._lock:
-                        answered = request_id in self._approvals
-                    if not answered:
-                        sess.log("approval_dropped", step=step, request_id=request_id)
-                        return False
-            if time.monotonic() > deadline:
-                sess.log(
-                    "approval_timeout",
-                    step=step,
-                    request_id=request_id,
-                    timeout=self.approval_timeout,
-                )
-                self._withdraw(request_id)
-                return False
-            time.sleep(0.05)
-
+        if approved is None:
+            return False
         if not approved:
             sess.status = "running"
             sess.bus.emit({"type": "status", "status": sess.status})
@@ -590,6 +569,48 @@ class AgentLoop:
         sess.bus.emit({"type": "status", "status": sess.status})
         sess.log("approval_resolved", step=step, request_id=request_id, approved=True)
         return True
+
+    def _wait_for_answer(self, step: int, request_id: str) -> bool | None:
+        """The human's yes or no, or None if there was no answer to act on."""
+        sess = self.session
+        # Bounded wait. The loop previously ran until a verdict arrived or the
+        # session was explicitly cancelled, which meant a session deleted out
+        # from under it - `store.delete()` never sets `cancelled` - left this
+        # thread spinning at 20 Hz for the life of the process. A run that is
+        # nobody's business any more should stop being anybody's business.
+        deadline = time.monotonic() + self.approval_timeout
+        while True:
+            with self._lock:
+                if request_id in self._approvals:
+                    return self._approvals.pop(request_id)
+            if sess.status in ("cancelled", "error", "done"):
+                sess.log("approval_abandoned", step=step, request_id=request_id, why=sess.status)
+                self._withdraw(request_id)
+                return None
+            if self.gate is not None:
+                # Leaving the queue is not itself a signal: `resolve()` pops the
+                # request before this loop wakes, so an answered request looks
+                # identical to an expired one from here. The gate records which
+                # it was.
+                if self.gate.lapsed(request_id):
+                    sess.log("approval_expired", step=step, request_id=request_id)
+                    return None
+                if not any(r.id == request_id for r in self.gate.pending(sess.id)):
+                    with self._lock:
+                        answered = request_id in self._approvals
+                    if not answered:
+                        sess.log("approval_dropped", step=step, request_id=request_id)
+                        return None
+            if time.monotonic() > deadline:
+                sess.log(
+                    "approval_timeout",
+                    step=step,
+                    request_id=request_id,
+                    timeout=self.approval_timeout,
+                )
+                self._withdraw(request_id)
+                return None
+            time.sleep(0.05)
 
     def resolve_approval(self, request_id: str, approved: bool) -> bool:
         """Hand a verdict back to a blocked run. True if it was waiting."""

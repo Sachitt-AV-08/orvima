@@ -239,6 +239,14 @@ class AndroidRunRequest(BaseModel):
     max_steps: int = Field(default=12, ge=1, le=30)
 
 
+class PhoneCallRequest(BaseModel):
+    """A report to read to the owner over their linked phone."""
+
+    text: str = Field(min_length=1, max_length=4000)
+    headline: str = Field(default="Task finished", max_length=80)
+    call_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,64}$")
+
+
 class RemoteInputRequest(BaseModel):
     action: str = Field(min_length=1)
     params: dict = Field(default_factory=dict)

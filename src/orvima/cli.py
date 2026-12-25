@@ -285,13 +285,33 @@ def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_
     return 0
 
 
-def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
+def _phone_said(outcome: str) -> None:
+    print(f"\nphone: {outcome}", file=sys.stderr)
+
+
+def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False, call: bool = False) -> int:
+    from .task_call import for_owner  # noqa: PLC0415
+
+    caller = for_owner(goal, asked=call, tell=_phone_said)
+    try:
+        return _run_here(goal, mode, max_steps, notify, caller)
+    finally:
+        if caller is not None:
+            caller.wait()
+
+
+def _run_here(goal: str, mode: str, max_steps: int, notify: bool, caller) -> int:
     from .agent import AgentLoop, SessionStore  # noqa: PLC0415
 
     store = SessionStore()
-    sess = store.create(mode=mode)
     try:
-        result = AgentLoop(sess, max_steps=max_steps).run(goal)
+        sess = store.create(mode=mode)
+    except Exception as exc:
+        if caller is not None:
+            caller.finished({"ok": False, "error": str(exc)}, [])
+        raise
+    try:
+        result = AgentLoop(sess, max_steps=max_steps, caller=caller).run(goal)
         if not result.get("ok"):
             _out(result)
             return 1
@@ -383,18 +403,20 @@ def _test_keys() -> int:
     return 0 if any(ok for ok, _ in results) else 1
 
 
-def cmd_crew(goal: str, plan_only: bool = False) -> int:
+def cmd_crew(goal: str, plan_only: bool = False, call: bool = False) -> int:
     """Run a split request here, asking in this terminal before anything risky."""
     from . import api, device_approvals  # noqa: PLC0415
     from .crew import Crew  # noqa: PLC0415
     from .pool import shared_pool  # noqa: PLC0415
+    from .task_call import for_owner  # noqa: PLC0415
 
     pool = shared_pool()
     if not pool:
         print("no AI keys saved. Add one with: orvima keys add gemini")
         return 2
+    caller = None if plan_only else for_owner(goal, asked=call, tell=_phone_said)
     try:
-        crew = Crew(goal, pool=pool, store=api.store, gate=api.get_gate(), judge=api.judge_session)
+        crew = Crew(goal, pool=pool, store=api.store, gate=api.get_gate(), judge=api.judge_session, caller=caller)
     except ValueError as exc:
         print(exc)
         return 2
@@ -441,6 +463,8 @@ def cmd_crew(goal: str, plan_only: bool = False) -> int:
             print(f"\n{t.goal}\n  {t.result}")
     why = f": {crew.error}" if crew.error else ""
     print(f"\n{crew.status.replace('_', ' ')} in {crew.public()['seconds']}s{why}")
+    if caller is not None:
+        caller.wait()
     return 0 if crew.status == "done" else 1
 
 
@@ -825,15 +849,19 @@ def main(argv: list[str] | None = None) -> int:
     p_learn.add_argument("--out", default=None, help="destination .json path")
     p_learn.add_argument("--trigger", action="append", dest="triggers", help="trigger phrase (repeatable)")
 
+    call_help = "ring your linked phone when it ends or needs you (always: ORVIMA_CALL_WHEN_DONE=1)"
     p_run = sub.add_parser("run", help="run a goal as a headless agent loop")
     p_run.add_argument("goal")
     p_run.add_argument("--mode", default=None, choices=["demo", "real"])
     p_run.add_argument("--max-steps", type=int, default=20, help="cap on actions before giving up")
     p_run.add_argument("--notify", action="store_true", help="speak a local voice summary when done")
 
+    p_run.add_argument("--call", action="store_true", help=call_help)
+
     p_crew = sub.add_parser("crew", help="split one request into tasks and run them side by side")
     p_crew.add_argument("goal")
     p_crew.add_argument("--plan", action="store_true", help="show the split and stop")
+    p_crew.add_argument("--call", action="store_true", help=call_help)
 
     p_keys = sub.add_parser("keys", help="save free AI keys for the model pool, or check them")
     p_keys.add_argument("action", nargs="?", default="list", choices=["list", "add", "test"])
@@ -916,10 +944,11 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_learn(args.trace_file, name=args.name, out=args.out, triggers=args.triggers)
         if args.command == "run":
             return cmd_run(
-                args.goal, mode, args.max_steps, notify=(args.notify or os.environ.get("ORVIMA_VOICE_NOTIFY") == "1")
+                args.goal, mode, args.max_steps, notify=(args.notify or os.environ.get("ORVIMA_VOICE_NOTIFY") == "1"),
+                call=args.call,
             )
         if args.command == "crew":
-            return cmd_crew(args.goal, plan_only=args.plan)
+            return cmd_crew(args.goal, plan_only=args.plan, call=args.call)
         if args.command == "media":
             return cmd_media(args.action)
         if args.command == "keys":

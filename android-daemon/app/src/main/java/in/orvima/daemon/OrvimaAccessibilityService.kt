@@ -48,6 +48,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class PendingGateDecision(
     val tool: String,
@@ -72,6 +73,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
     private var webSocket: WebSocket? = null
     private val running = AtomicBoolean(false)
     private val reconnectQueued = AtomicBoolean(false)
+    private val linkNumber = AtomicInteger()
     private val brainStopRequested = AtomicBoolean(false)
     private val brainRunning = AtomicBoolean(false)
     private val lastRefs = ConcurrentHashMap<String, Pair<Int, Int>>()
@@ -591,6 +593,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
     private fun connectSocket() {
         if (!running.get()) return
         reconnectQueued.set(false)
+        // Closing the old link reports a failure too. Without this it would queue another reconnect, which
+        // closed the new link, and so on every four seconds.
+        val link = linkNumber.incrementAndGet()
         webSocket?.cancel()
         val prefs = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
         val isEmu = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") || Build.MODEL.contains("sdk_gphone")
@@ -644,11 +649,13 @@ class OrvimaAccessibilityService : AccessibilityService() {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                if (link != linkNumber.get()) return
                 connectionState = "retrying (${t.javaClass.simpleName})"
                 scheduleReconnect()
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (link != linkNumber.get()) return
                 connectionState = "closed ($code)"
                 if (code != 4401) scheduleReconnect()
             }
@@ -702,6 +709,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 "set_clipboard" -> setClipboardText(params.optString("text", ""))
                 "device_status" -> getDeviceStatus()
                 "screenshot" -> captureScreenshot()
+                "task_call", "task_call_sound", "task_call_cancel" -> OrvimaCalls.handle(this, action, params)
                 else -> JSONObject().put("ok", false).put("error", "unknown daemon action: $action")
             }
         } catch (e: Exception) {

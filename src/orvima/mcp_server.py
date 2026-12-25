@@ -33,6 +33,7 @@ from . import (
     prompts,
     remote_desktop,
     router,
+    task_call,
     tool_annotations,
     tools,
     vision,
@@ -64,6 +65,7 @@ ALL_PACKS = frozenset(
         "vision",
         "android",
         "remote",
+        "task_call",
     }
 )
 
@@ -395,6 +397,8 @@ def run(
         ("vision", vision.VISION_TOOLS_SIMPLE, True),
         ("android", android.ANDROID_TOOLS, True),
         ("remote", remote_desktop.REMOTE_TOOLS, True),
+        # Not guarded: it rings the owner's own phone and nobody else's.
+        ("task_call", task_call.TASK_CALL_TOOLS, True),
     ]
     for mod_name, mod_tools, available in _module_groups:
         if mod_name not in selected:

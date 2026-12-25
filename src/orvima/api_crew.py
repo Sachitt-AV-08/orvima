@@ -16,6 +16,7 @@ from . import crew
 from .api_schemas import _require_owner
 from .planner import PlannerReplyError
 from .pool import shared_pool
+from .task_call import for_owner
 
 
 class CrewRequest(BaseModel):
@@ -47,7 +48,7 @@ def register_crew_routes(app: FastAPI, store: Any, judge: Callable[[str], None])
             tasks = crew.read_plan(body.tasks) if body.tasks else None
             made = crew.Crew(
                 body.goal, pool=pool, store=store, gate=app.state.get_gate(), judge=judge, tasks=tasks,
-                max_steps=body.max_steps,
+                max_steps=body.max_steps, caller=for_owner(body.goal),
             )
         except (PlannerReplyError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

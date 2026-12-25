@@ -1215,3 +1215,39 @@ These follow the same envelope. The lines below come from each tool's own descri
 |---|---|
 | `voice_call_phone` | Dial a real phone number through a configured telephony provider. |
 | `voice_call_phone_status` | Get the status of a phone call placed by ``voice_call_phone``. |
+
+### Calls from Orvima to your phone
+
+| Tool | What it does |
+|---|---|
+| `call_owner` | Ring the owner's own phone, like a call from Orvima, and speak `report` when they answer. |
+
+The Orvima Android app does the ringing, over its link to this computer. There is no phone
+number, no telephony provider and no charge.
+
+- **Input:** `report` (a few plain sentences), `headline` (shown while it rings, also on the lock
+  screen; default `Task finished`).
+- **Output:** `outcome` is `answered`, `declined`, `missed` or `not_reachable`, and `summary` says
+  it in words. `ok` is `false` only for `not_reachable`. After a declined or missed call the report
+  waits in the phone's notifications, unless they are off for the app; `summary` then says so.
+- **Limits:** six calls in ten minutes. The phone rings for 40 seconds. Only a phone linked with
+  the owner's own key is rung, never one linked by a guest.
+- **Approval:** none, because it only reaches the owner.
+
+To be called without asking each time, add `--call` to `orvima run` or `orvima crew`, or set
+`ORVIMA_CALL_WHEN_DONE=1`. It is off by default. Orvima then calls when the task ends, when it
+fails, and when an approval has waited 12 seconds. The report comes from the recorded result, and
+says when a step could not be confirmed. If no phone is linked the task ends as usual and says the
+phone was not reachable.
+
+The app must be linked to a running `orvima serve`. Another process on this computer reaches the
+phone through it, at `http://127.0.0.1:8301` or `ORVIMA_SERVER_URL`:
+
+| Route | What it does |
+|---|---|
+| `POST /api/phone/call` | Ring the phone with `headline` and `text`. Answers when the call is answered, declined or missed. |
+| `DELETE /api/phone/call/{call_id}` | Stop a call that is still ringing. |
+
+Passwords, codes and keys that Orvima recognises are taken out first. The rest of the report is
+sent to the same online voice service that Orvima's voice already uses. If that fails, the phone
+reads the report with its own voice.
