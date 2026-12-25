@@ -146,6 +146,7 @@ def test_youtube_transcript_and_music_play_mocked(monkeypatch, tmp_path) -> None
         return r
 
     monkeypatch.setattr(subprocess, "run", _fake_subproc)
+    monkeypatch.setattr(media.shutil, "which", lambda name: name)  # yt-dlp need not be installed
     tr = media.youtube_transcript("https://youtube.com/watch?v=dQw4w9WgXcQ")
     assert tr["ok"] is True
     assert "Never gonna give you up" in tr["transcript"]
