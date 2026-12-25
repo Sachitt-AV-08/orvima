@@ -288,7 +288,10 @@ def _send_sound(phone: str, call_id: str, wav: bytes) -> int:
 
 
 def _result(outcome: str, **more: Any) -> dict[str, Any]:
-    return {"ok": outcome != NOT_REACHABLE, "outcome": outcome, "summary": _SAID[outcome], **more}
+    said = _SAID[outcome]
+    if more.get("note"):  # the phone could not leave the report, so do not say it did
+        said = f"{said.split(';')[0]}; {more['note']}"
+    return {"ok": outcome != NOT_REACHABLE, "outcome": outcome, "summary": said, **more}
 
 
 def ring_linked(report: Report, *, call_id: str = "", patience: float = 120.0) -> dict[str, Any]:
@@ -308,7 +311,7 @@ def ring_linked(report: Report, *, call_id: str = "", patience: float = 120.0) -
         said = HUB.call(phone, "task_call", {
             "call_id": call_id, "headline": safe_to_say(report.headline), "text": text, "sound_parts": parts,
             "ring_seconds": RING_SECONDS,
-        }, timeout=RING_SECONDS + 15.0)
+        }, timeout=RING_SECONDS + 25.0)
     finally:
         _line.release()
     outcome = said.get("outcome")
@@ -356,7 +359,7 @@ def ring(report: Report, *, call_id: str = "", patience: float = 120.0) -> dict[
     try:
         said = _server("/api/phone/call", {
             "headline": safe_to_say(report.headline), "text": safe_to_say(report.text), "call_id": call_id,
-        }, method="POST", timeout=patience + SPEECH_SECONDS + SENDING_SECONDS + RING_SECONDS + 20.0)
+        }, method="POST", timeout=patience + SPEECH_SECONDS + SENDING_SECONDS + RING_SECONDS + 35.0)
     except urllib.error.HTTPError as exc:
         why = {
             401: "the Orvima server wants ORVIMA_API_TOKEN, and this command does not have the right one",

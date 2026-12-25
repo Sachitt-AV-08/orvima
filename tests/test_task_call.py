@@ -106,6 +106,13 @@ def test_it_says_how_the_owner_took_it(_alone, outcome):
     assert task_call.call_owner("It is finished.")["outcome"] == outcome
 
 
+def test_a_report_that_could_not_be_left_is_not_said_to_be_there(_alone):
+    Phone(_alone, outcome={"ok": True, "outcome": "missed", "note": "notifications are off for the Orvima app"})
+    said = task_call.call_owner("It is finished.")
+    assert said["outcome"] == "missed" and "notifications are off" in said["summary"]
+    assert "is in its notifications" not in said["summary"]
+
+
 def test_without_the_sound_it_still_rings_and_the_phone_speaks(_alone, monkeypatch):
     phone = Phone(_alone, takes_sound=False)
     said = task_call.ring_linked(Report("Task finished", "Done."))
