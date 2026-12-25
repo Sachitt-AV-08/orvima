@@ -1,5 +1,5 @@
-const CACHE_NAME = "orvima-ide-v1";
-const SHELL_URLS = ["/ide/", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "orvima-v2";
+const SHELL_URLS = ["/chat/", "/ide/", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

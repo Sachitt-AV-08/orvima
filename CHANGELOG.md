@@ -5,6 +5,46 @@ All notable changes to Orvima will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-24
+
+### Added
+- `orvima crew "..."`: one request split into tasks that run side by side, on free models from Gemini, NVIDIA,
+  OpenRouter and Kilo. `orvima keys add|list|test` saves and checks the keys.
+- Desktop control: open apps, type, click, scroll and press keys, with approval before risky steps
+- An action held for approval carries on once it is approved, in the window it was meant for or not at all
+- Voice: hands-free call mode in the chat page
+
+- `orvima live "..."`: a job on your PC that you can steer while it runs. Type or say a change and it changes course,
+  dropping whatever it had decided before it heard you. Touch the mouse or keyboard and the PC is yours until you say
+  go on. Esc twice stops it. Steps it is already sure of are done together
+- `orvima every "weekdays 08:00" "..."`: standing jobs, with `orvima jobs` and `orvima inbox`. They only look unless
+  you add `--mail` or `--browser`, and you hear from one only when it has something to tell
+- `orvima remember` and `orvima forget`: what Orvima keeps in mind. Only you can add to it
+- Routes for all of these under `/api/live`, `/api/standing`, `/api/inbox` and `/api/memory`
+
+### Fixed
+- An AI working on your PC was sent the whole screen. It now gets the window in front and black for the rest, and
+  never the window you talk to it from. When that cannot be told apart, it gets nothing
+- "Open Notepad" could put new text into a note from before. It now starts an empty one
+- Opened apps are brought to the front before anything is typed, also when they were already open behind the others
+- Windows 11 Notepad received wrong letters. Where the text box can be read, each letter now waits for the one before,
+  and the whole text is read back
+- `orvima live` never started its first step when another program, or Git Bash, started it through a pipe
+- Desktop clicks landed beside their target on scaled screens, and a missed click could be reported as sent
+- The approval gate had gaps for desktop, phone and MCP actions
+- Reading mail marked it as read
+- Installers: work without Git, update an older install, and no longer report success after a failure
+
+### Known limits
+- Desktop control is new. On a real screen only opening an app and typing has been tried
+- `orvima live` has typed one line into Notepad on one real PC, with a change halfway. `--voice` has been tested only
+  with a pretend microphone
+- Taking over with the mouse or keyboard, and Esc twice, work on Windows only. Elsewhere, Ctrl+C or `stop` in the
+  terminal stops `orvima live`
+- Standing jobs run only while an Orvima server is running
+- Desktop jobs send pictures of the window they work in, with its tabs, to the AI service whose key you added.
+  Working across two windows at once needs `ORVIMA_WHOLE_SCREEN=1`, which sends all of the screen
+
 ## [0.3.0] - 2026-10-26
 
 ### Added

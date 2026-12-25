@@ -120,12 +120,6 @@ jobs:
 
             ### Installation
 
-            **From PyPI (recommended):**
-            ```bash
-            pip install orvima
-            pip install 'orvima[mcp]'
-            ```
-
             **From GitHub Release:**
             ```bash
             # Universal wheel (works on all Python 3.10+)
@@ -157,12 +151,14 @@ jobs:
             ```
 
             ### Changes
-            See commit history since last release.
+            See [CHANGELOG.md](https://github.com/Sachitt-AV-08/orvima/blob/${{ github.ref_name }}/CHANGELOG.md).
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   publish-to-pypi:
     needs: build-and-release
+    # Off until the project exists on PyPI and trusts this workflow.
+    if: vars.PUBLISH_TO_PYPI == 'true'
     runs-on: ubuntu-latest
     permissions:
       id-token: write

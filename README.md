@@ -50,7 +50,7 @@ python -m pip install -e ".[mcp]"
 
 ## What you can ask for
 
-88 tools are there by default, and 106 with the voice extra. An AI picks the ones a job needs.
+89 tools are there by default, and 107 with the voice extra. An AI picks the ones a job needs.
 
 | Ask it to | Tools | What you need |
 |---|---|---|

@@ -274,7 +274,7 @@ def test_remote_desktop_capture_input_hub_node_and_brain_loop(monkeypatch) -> No
         monkeypatch.setattr(
             remote_desktop,
             "_win32_type_text",
-            lambda t: recorded.append(("type", t)),
+            lambda t, *_: recorded.append(("type", t)),
         )
         monkeypatch.setattr(
             remote_desktop,

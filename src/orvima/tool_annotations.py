@@ -251,7 +251,7 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
         "but calling again rings again",
     ),
     # Remote Desktop (AnyDesk-style) tools
-    "desktop_snapshot": ToolBehaviour(True, False, True, False, "captures desktop screenshot and OCR text; read-only"),
+    "desktop_snapshot": ToolBehaviour(True, False, True, False, "shows the window in front, with its text; read-only"),
     "desktop_click": ToolBehaviour(False, True, False, False, "clicks desktop coordinates; changes OS state"),
     "desktop_type": ToolBehaviour(False, True, False, False, "types text into focused desktop window; changes state"),
     "desktop_open": ToolBehaviour(

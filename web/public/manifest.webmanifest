@@ -1,20 +1,19 @@
 {
-  "name": "Orvima Workbench IDE",
-  "short_name": "Orvima IDE",
-  "description": "Installable browser automation IDE, Bhaasm AI workspace, capability-aware media router, and per-user API key portal.",
-  "start_url": "/ide/",
+  "id": "/chat/",
+  "name": "Orvima",
+  "short_name": "Orvima",
+  "description": "Type it or say it. Orvima asks before it sends, pays or deletes.",
+  "start_url": "/chat/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#090a0f",
-  "theme_color": "#090a0f",
-  "categories": ["development", "utilities"],
+  "background_color": "#cdebea",
+  "theme_color": "#cdebea",
+  "categories": ["productivity", "utilities"],
   "icons": [
-    {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }

@@ -1,0 +1,1724 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Icon, IconName, Ring } from "./icons";
+import Stage, { GeneratedArtifact, LiveApproval } from "./Stage";
+import { useVoice } from "./useVoice";
+import "./chat.css";
+
+declare global {
+  interface Window {
+    sky?: (cv: HTMLCanvasElement, look: () => { x: number; y: number; r: number; night: number; rib?: number }) => () => void;
+  }
+}
+
+type ChatMode = "chat" | "agent" | "media";
+type MediaKind = "3d" | "image" | "video" | "voice";
+type ProviderChoice = "auto" | "bhaasm" | "pi" | "ollama" | "gemini" | "claude" | "openai";
+
+type Look = "auto" | "day" | "eve";
+
+interface Preset {
+  id: string;
+  label: string;
+  desc: string;
+  icon: IconName;
+  ask: string;
+  mode: ChatMode;
+  mediaKind?: MediaKind;
+}
+
+interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "error";
+  content: string;
+  ts: string;
+  model?: string;
+  latencyMs?: number;
+  meta?: string;
+  artifactUrl?: string;
+  artifactHtmlUrl?: string;
+}
+
+interface ChatThread {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  updatedAt: number;
+}
+
+const PI_TUNNEL_BACKEND = "https://api.orvima.in";
+
+const DEFAULT_BACKEND =
+  typeof process !== "undefined" && process.env.NEXT_PUBLIC_ORVIMA_API_URL
+    ? process.env.NEXT_PUBLIC_ORVIMA_API_URL
+    : "http://127.0.0.1:8301";
+
+const STORAGE_THREADS = "orvima_chat_threads_v2";
+
+const LOCAL_BACKEND = "http://127.0.0.1:8301";
+const STORAGE_LOOK = "orvima-look";
+
+const PRESETS: Preset[] = [
+  { id: "chat", label: "Chat", desc: "Answers, writing, sums and code", icon: "chat", ask: "Ask anything", mode: "chat" },
+  { id: "agent", label: "Device", desc: "Uses your computer or phone", icon: "device", ask: "What should I do?", mode: "agent" },
+  { id: "3d", label: "3D model", desc: "Something you can turn and print", icon: "cube", ask: "What should I model?", mode: "media", mediaKind: "3d" },
+  { id: "image", label: "Image", desc: "Needs an NVIDIA graphics card", icon: "image", ask: "Describe a picture", mode: "media", mediaKind: "image" },
+  { id: "video", label: "Clip", desc: "Two seconds long. Needs an NVIDIA graphics card", icon: "wave", ask: "Describe a clip", mode: "media", mediaKind: "video" },
+];
+
+const BRAINS: { id: ProviderChoice; label: string; desc: string; icon: IconName }[] = [
+  { id: "auto", label: "Auto", desc: "Picks the quickest one that can do it", icon: "auto" },
+  { id: "bhaasm", label: "Bhaasm", desc: "Orvima’s own small model", icon: "chat" },
+  { id: "ollama", label: "Ollama", desc: "A model on the computer Orvima runs on", icon: "pc" },
+  { id: "gemini", label: "Gemini", desc: "Google has a free key", icon: "web" },
+  { id: "claude", label: "Claude", desc: "Needs your key", icon: "web" },
+  { id: "openai", label: "OpenAI or Groq", desc: "Needs your key", icon: "web" },
+];
+
+/** "/home/me/models/bhaasm-v2-q4_k_m.gguf" is nobody's idea of a name. */
+function modelName(raw?: string) {
+  if (!raw) return "";
+  const file = raw.split(/[\\/]/).pop() || raw;
+  return file.replace(/\.gguf$/i, "").replace(/[-_.]q\d\w*$/i, "");
+}
+
+function renderInlineFormatting(text: string): React.ReactNode[] {
+  return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((tok, i) => {
+    if (tok.length >= 2 && tok.startsWith("`") && tok.endsWith("`")) return <code key={i}>{tok.slice(1, -1)}</code>;
+    if (tok.length >= 4 && tok.startsWith("**") && tok.endsWith("**")) return <strong key={i}>{tok.slice(2, -2)}</strong>;
+    return <span key={i}>{tok}</span>;
+  });
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [label, setLabel] = useState("Copy");
+  return (
+    <button
+      type="button"
+      className="btn"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setLabel("Copied");
+        } catch {
+          setLabel("Could not copy");
+        }
+        setTimeout(() => setLabel("Copy"), 1500);
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+function CodeBlockCard({ lang, code, onPreviewHtml }: { lang: string; code: string; onPreviewHtml: (html: string) => void }) {
+  const isHtml = lang.toLowerCase() === "html" || /^\s*<(!doctype html|html)/i.test(code);
+  return (
+    <div className="code">
+      <pre tabIndex={0} aria-label={lang ? `${lang} code` : "Code"}>
+        {code}
+      </pre>
+      <div className="acts">
+        {isHtml && (
+          <button type="button" className="btn k" onClick={() => onPreviewHtml(code)}>
+            Open it
+          </button>
+        )}
+        <CopyButton text={code} />
+      </div>
+    </div>
+  );
+}
+
+/** Group unfenced multi-line code patterns (e.g. `def foo():\n    ...`) into clean code cards cleanly. */
+function splitProseAndUnfencedCode(segment: string): { kind: "prose" | "code"; text: string; lang?: string }[] {
+  const lines = segment.split("\n");
+  const blocks: { kind: "prose" | "code"; text: string; lang?: string }[] = [];
+  let i = 0;
+  const codeStarterRe =
+    /^(def |async def |class |from \S+ import |import |@app\.|@router\.|function |const |let |export |<!DOCTYPE |<html)/;
+
+  while (i < lines.length) {
+    if (codeStarterRe.test(lines[i])) {
+      const collected: string[] = [lines[i]];
+      i++;
+      while (
+        i < lines.length &&
+        (lines[i].trim() === "" ||
+          /^[ \t]/.test(lines[i]) ||
+          /^(elif |else:|except|finally:|while |for |if |try:|return |await |@|\}|\)|<)/.test(lines[i]) ||
+          codeStarterRe.test(lines[i]))
+      ) {
+        collected.push(lines[i]);
+        i++;
+      }
+      while (collected.length > 0 && collected[collected.length - 1].trim() === "") collected.pop();
+      if (collected.length >= 2) {
+        const first = collected[0];
+        const guessedLang = first.startsWith("<") ? "html" : /\b(const|let|function|export)\b/.test(first) ? "ts" : "python";
+        blocks.push({ kind: "code", text: collected.join("\n"), lang: guessedLang });
+        continue;
+      }
+      blocks.push({ kind: "prose", text: collected.join("\n") });
+      continue;
+    }
+    const proseLines: string[] = [lines[i]];
+    i++;
+    while (i < lines.length && !codeStarterRe.test(lines[i])) {
+      proseLines.push(lines[i]);
+      i++;
+    }
+    blocks.push({ kind: "prose", text: proseLines.join("\n") });
+  }
+  return blocks;
+}
+
+function MessageBody({ content, onPreviewHtml }: { content: string; onPreviewHtml: (html: string) => void }) {
+  const segments = content.split(/(```[\w-]*\r?\n[\s\S]*?```)/g);
+  return (
+    <>
+      {segments.map((seg, idx) => {
+        if (seg.startsWith("```") && seg.endsWith("```")) {
+          const normalized = seg.replace(/\r\n/g, "\n");
+          const nl = normalized.indexOf("\n");
+          const lang = nl > 3 ? normalized.slice(3, nl).trim() : "";
+          const inner = nl >= 0 ? normalized.slice(nl + 1, -3).trimEnd() : normalized.slice(3, -3);
+          return <CodeBlockCard key={idx} lang={lang} code={inner} onPreviewHtml={onPreviewHtml} />;
+        }
+        return splitProseAndUnfencedCode(seg).map((sub, si) =>
+          sub.kind === "code" ? (
+            <CodeBlockCard key={`${idx}-${si}`} lang={sub.lang || "python"} code={sub.text} onPreviewHtml={onPreviewHtml} />
+          ) : (
+            sub.text.split("\n").map((line, li) => {
+              const t = line.trim();
+              const key = `${idx}-${si}-${li}`;
+              if (!t) return null;
+              if (/^#{1,4} /.test(t)) return <h3 key={key}>{renderInlineFormatting(t.replace(/^#+ /, ""))}</h3>;
+              if (/^[-*] /.test(t))
+                return (
+                  <p key={key} className="li">
+                    {renderInlineFormatting(t.slice(2))}
+                  </p>
+                );
+              return <p key={key}>{renderInlineFormatting(line)}</p>;
+            })
+          )
+        );
+      })}
+    </>
+  );
+}
+
+export default function OrvimaChatPage() {
+  const [threads, setThreads] = useState<ChatThread[]>([
+    { id: "main", title: "New chat", messages: [], updatedAt: Date.now() },
+  ]);
+  const [activeId, setActiveId] = useState("main");
+  const [input, setInput] = useState("");
+  const [mode, setMode] = useState<ChatMode>("chat");
+  const [mediaKind, setMediaKind] = useState<MediaKind>("3d");
+  const [activePresetId, setActivePresetId] = useState<string>("chat");
+  const [menu, setMenu] = useState<"mode" | "brain" | null>(null);
+  const [find, setFind] = useState("");
+  const [look, setLook] = useState<Look>("auto");
+  const [toast, setToast] = useState<{ text: string; act?: string; run?: () => void } | null>(null);
+  const [callWords, setCallWords] = useState("");
+  const [provider, setProvider] = useState<ProviderChoice>("auto");
+  const [selectedModel, setSelectedModel] = useState("");
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
+  const [providerKey, setProviderKey] = useState("");
+  const [orvimaApiKey, setOrvimaApiKey] = useState("");
+  const [backendUrl, setBackendUrl] = useState(DEFAULT_BACKEND);
+  // Nothing is fetched until the saved address is known, so a visitor's own
+  // computer is never contacted unless they chose it.
+  const [ready, setReady] = useState(false);
+  const [online, setOnline] = useState<boolean | null>(null);
+  const [remotePeers, setRemotePeers] = useState<{ id: string; kind: string; hostname: string; screen: string }[]>([]);
+  const [activePeer, setActivePeer] = useState("local:desktop");
+  const [pendingApprovals, setPendingApprovals] = useState<LiveApproval[]>([]);
+  const [gateStatus, setGateStatus] = useState("unknown");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<"screen" | "artifact" | "gate">("artifact");
+  const [artifact, setArtifact] = useState<GeneratedArtifact | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(false);
+  const [streaming, setStreaming] = useState(false);
+  const [holdProgress, setHoldProgress] = useState(0);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const logRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const settingsRef = useRef<HTMLDialogElement | null>(null);
+  const modeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const brainBtnRef = useRef<HTMLButtonElement | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdStartRef = useRef<number>(0);
+
+  const normalizedBackend = useMemo(
+    () => backendUrl.trim().replace(/\/+$/, "") || DEFAULT_BACKEND,
+    [backendUrl]
+  );
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeId) || threads[0],
+    [threads, activeId]
+  );
+
+  const activePreset = useMemo(
+    () => PRESETS.find((p) => p.id === activePresetId) || PRESETS[0],
+    [activePresetId]
+  );
+
+  // Orvima's own server is a small one for trying things out. It is not the
+  // visitor's computer, so it is never asked to use a device or make media.
+  const onPublicServer = normalizedBackend === PI_TUNNEL_BACKEND && !orvimaApiKey.trim();
+  const onThisComputer = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(normalizedBackend);
+  const wide = () => window.innerWidth > 1180;
+
+  // Hydrate persisted threads & settings
+  useEffect(() => {
+    try {
+      const savedBackend = localStorage.getItem("orvima_ide_backend");
+      const savedKey = localStorage.getItem("orvima_ide_provider_key");
+      const savedOrv = localStorage.getItem("orvima_ide_api_key");
+      const isRemoteHost =
+        typeof window !== "undefined" &&
+        window.location.hostname !== "127.0.0.1" &&
+        window.location.hostname !== "localhost";
+      const isStaleLocal = savedBackend && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(savedBackend);
+      const isStaleTunnel =
+        savedBackend &&
+        (savedBackend.includes(".lhr.life") || savedBackend.includes(".serveousercontent.com")) &&
+        savedBackend !== PI_TUNNEL_BACKEND;
+      const choseLocal = localStorage.getItem("orvima_where") === "local";
+      if (savedBackend && !isStaleTunnel && !(isRemoteHost && isStaleLocal && !choseLocal)) {
+        setBackendUrl(savedBackend);
+      } else if (isRemoteHost) {
+        setBackendUrl(PI_TUNNEL_BACKEND);
+      } else {
+        setBackendUrl(LOCAL_BACKEND);
+      }
+      if (savedKey) setProviderKey(savedKey);
+      if (savedOrv) setOrvimaApiKey(savedOrv);
+      const savedLook = localStorage.getItem(STORAGE_LOOK);
+      if (savedLook === "day" || savedLook === "eve") setLook(savedLook);
+
+      const raw = localStorage.getItem(STORAGE_THREADS);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ChatThread[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setThreads(parsed);
+          setActiveId(parsed[0].id);
+        }
+      }
+    } catch {
+      // Storage is blocked: use the public server unless this is a local copy.
+      if (!/^(127\.0\.0\.1|localhost)$/.test(window.location.hostname)) setBackendUrl(PI_TUNNEL_BACKEND);
+    }
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_THREADS, JSON.stringify(threads.slice(0, 20)));
+    } catch {
+      // ignore quota errors
+    }
+  }, [threads]);
+
+  // Kept apart from syncBackend: that one waits on model discovery, which can
+  // take seconds, and someone may be waiting for this answer.
+  const syncApprovals = useCallback(async () => {
+    const key = orvimaApiKey.trim();
+    const auth = { headers: key ? { "X-API-Key": key } : undefined };
+    const [aRes, dRes] = await Promise.all([
+      fetch(`${normalizedBackend}/api/approvals?gate=1`, auth).catch(() => null),
+      fetch(`${normalizedBackend}/api/device/approvals`, auth).catch(() => null),
+    ]);
+    const readJson = async (res: Response | null) => (res && res.ok ? await res.json().catch(() => null) : null);
+    const [aJson, dJson] = await Promise.all([readJson(aRes), readJson(dRes)]);
+    const toCard = (item: Record<string, unknown>, id: unknown, device: boolean): LiveApproval => {
+      const args = (item.args || {}) as Record<string, unknown>;
+      const tool = String(item.tool || "action");
+      const what = args.target_label || args.text || args.target || args.keys || args.key || args.selector || args.url;
+      return {
+        id: String(id || ""),
+        tool,
+        risk: String(item.risk || "outward"),
+        reason: String(item.reason || "Waiting for your OK"),
+        target: `${tool.replace(/^(browse|desktop|android)_/, "").replace(/_/g, " ")}${what ? ` "${what}"` : ""}`,
+        device,
+      };
+    };
+    setGateStatus(aJson ? (aJson.available ? "on" : "off") : "unknown");
+    setPendingApprovals([
+      ...(dJson?.pending || []).map((i: Record<string, unknown>) => toCard(i, i.approval_id, true)),
+      ...(aJson?.approvals || []).map((i: Record<string, unknown>) => toCard(i, i.id, false)),
+    ]);
+  }, [normalizedBackend, orvimaApiKey]);
+
+  const syncBackend = useCallback(async () => {
+    const key = orvimaApiKey.trim();
+    const auth = { headers: key ? { "X-API-Key": key } : undefined };
+    try {
+      const hRes = await fetch(`${normalizedBackend}/api/health`);
+      const hJson = await hRes.json().catch(() => ({}));
+      const isOk = Boolean(hRes.ok && hJson.ok);
+      setOnline(isOk);
+      const [bRes, pRes] = await Promise.all([
+        fetch(`${normalizedBackend}/api/brain`).catch(() => null),
+        onPublicServer ? null : fetch(`${normalizedBackend}/api/remote/peers`, auth).catch(() => null),
+      ]);
+
+      if (bRes && bRes.ok) {
+        const bJson = await bRes.json().catch(() => ({}));
+        const modelsList = Array.isArray(bJson?.ollama_models) ? (bJson.ollama_models as string[]) : [];
+        setOllamaModels(modelsList);
+      }
+
+      if (pRes && pRes.ok) {
+        const pJson = await pRes.json().catch(() => ({}));
+        if (Array.isArray(pJson.peers)) {
+          setRemotePeers(pJson.peers);
+          if (pJson.peers.length > 0 && !pJson.peers.some((p: { id: string }) => p.id === activePeer)) {
+            setActivePeer(String(pJson.peers[0].id));
+          }
+        }
+      }
+    } catch {
+      setOnline(false);
+    }
+  }, [normalizedBackend, activePeer, orvimaApiKey, onPublicServer]);
+
+  useEffect(() => {
+    // Wait for a pause in typing before trying a new address.
+    if (!ready) return;
+    const t = window.setTimeout(syncBackend, 250);
+    return () => window.clearTimeout(t);
+  }, [syncBackend, ready]);
+
+  // A hold can appear at any moment, so keep asking while the page is visible.
+  useEffect(() => {
+    if (!ready) return;
+    if (onPublicServer) {
+      setPendingApprovals([]);
+      setGateStatus("unknown");
+      return;
+    }
+    syncApprovals();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) syncApprovals();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [syncApprovals, onPublicServer, ready]);
+
+  const lastText = activeThread.messages[activeThread.messages.length - 1]?.content;
+  const nearEnd = useRef(true);
+  useEffect(() => {
+    nearEnd.current = true;
+  }, [activeThread.messages.length, activeId]);
+  useEffect(() => {
+    // Follow the answer as it is written, unless the reader has scrolled up.
+    const log = logRef.current;
+    if (log && nearEnd.current) log.scrollTop = log.scrollHeight;
+  }, [activeThread.messages.length, lastText, pendingApprovals.length]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), toast.act ? 6000 : 3600);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // The sky behind the glass: day or evening.
+  useEffect(() => {
+    const dark = window.matchMedia("(prefers-color-scheme: dark)");
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let night = document.documentElement.classList.contains("eve") ? 1 : 0;
+    let draw = () => {};
+    let frame = 0;
+    const go = () => {
+      const eve = look === "eve" || (look === "auto" && dark.matches);
+      const want = eve ? 1 : 0;
+      document.documentElement.classList.toggle("eve", eve);
+      const step = () => {
+        night = calm || Math.abs(want - night) < 0.006 ? want : night + (want - night) * 0.07;
+        draw();
+        if (night !== want) frame = requestAnimationFrame(step);
+      };
+      cancelAnimationFrame(frame);
+      step();
+    };
+    const begin = () => {
+      if (window.sky && canvasRef.current)
+        draw = window.sky(canvasRef.current, () => ({
+          x: window.innerWidth < 821 ? 0.82 : 0.7,
+          y: 0.3 + 0.4 * night,
+          r: window.innerWidth < 821 ? 0.36 : 0.3,
+          night,
+        }));
+      go();
+    };
+    if (window.sky) begin();
+    else {
+      go();
+      const tag = document.createElement("script");
+      tag.src = "/glass/sky.js";
+      tag.onload = begin;
+      document.head.appendChild(tag);
+    }
+    dark.addEventListener("change", go);
+    return () => {
+      cancelAnimationFrame(frame);
+      dark.removeEventListener("change", go);
+    };
+  }, [look]);
+
+  useEffect(() => {
+    const d = settingsRef.current;
+    if (settingsOpen && d && !d.open) d.showModal();
+  }, [settingsOpen]);
+
+  const wisprHistory = useMemo(
+    () =>
+      activeThread.messages
+        .filter(
+          (m): m is typeof m & { role: "user" | "assistant" } =>
+            (m.role === "user" || m.role === "assistant") && Boolean(m.content?.trim())
+        )
+        .slice(-12)
+        .map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+    [activeThread.messages]
+  );
+
+  const handleDictation = useCallback((text: string) => {
+    setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+    setTimeout(() => composerRef.current?.focus(), 20);
+  }, []);
+
+  const handleVoiceError = useCallback((msg: string) => {
+    const text = /"detail":|HTTP \d/i.test(msg)
+      ? /not found|404/i.test(msg)
+        ? "This Orvima server has no voice yet, so it can’t take calls."
+        : "Orvima couldn’t answer by voice just now. You can still type."
+      : /denied|not ?allowed/i.test(msg)
+      ? "Your browser is blocking the microphone. Allow it for this page, then try again."
+      : /no speech/i.test(msg)
+        ? "I didn’t hear anything. Try again a little closer."
+        : /not available|not found/i.test(msg)
+          ? "I can’t find a microphone here."
+          : /failed to fetch|networkerror/i.test(msg)
+            ? "I couldn’t reach Orvima, so the call ended."
+            : "Talking isn’t working right now. You can still type.";
+    setToast({ text });
+  }, []);
+
+  function updateThread(id: string, fn: (t: ChatThread) => ChatThread) {
+    setThreads((prev) => prev.map((t) => (t.id === id ? fn(t) : t)));
+  }
+
+  function newThread() {
+    const id = `t-${Date.now().toString(36)}`;
+    setThreads((prev) => [{ id, title: "New chat", messages: [], updatedAt: Date.now() }, ...prev]);
+    setActiveId(id);
+    setInput("");
+    setMenu(null);
+    setDrawerOpen(false);
+    setRailOpen(false);
+    setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 20);
+  }
+
+  function deleteThread(id: string) {
+    const gone = threads.find((t) => t.id === id);
+    const wasActive = activeId === id;
+    if (gone)
+      setToast({
+        text: "Chat deleted",
+        act: "Undo",
+        run: () => {
+          setThreads((prev) => [gone, ...prev.filter((t) => t.messages.length > 0)].sort((x, y) => y.updatedAt - x.updatedAt));
+          if (wasActive) setActiveId(id);
+        },
+      });
+    setThreads((prev) => {
+      const rest = prev.filter((t) => t.id !== id);
+      if (rest.length === 0) {
+        const fresh = { id: `t-${Date.now().toString(36)}`, title: "New chat", messages: [], updatedAt: Date.now() };
+        setActiveId(fresh.id);
+        return [fresh];
+      }
+      if (activeId === id) setActiveId(rest[0].id);
+      return rest;
+    });
+  }
+
+  function openHtmlArtifact(html: string) {
+    setArtifact({
+      id: `html-${Date.now()}`,
+      title: "Your page",
+      kind: "html",
+      html,
+      meta: "sandboxed",
+    });
+    setDrawerTab("artifact");
+    setDrawerOpen(true);
+  }
+
+  function applyPreset(preset: Preset) {
+    setMenu(null);
+    if (onPublicServer && preset.mode !== "chat") {
+      setToast({ text: `${preset.label} needs Orvima on your own computer`, act: "Set it up", run: () => setSettingsOpen(true) });
+      return;
+    }
+    setActivePresetId(preset.id);
+    setMode(preset.mode);
+    if (preset.mediaKind) setMediaKind(preset.mediaKind);
+    composerRef.current?.focus();
+  }
+
+  function describeDeviceRun(data: Record<string, unknown>) {
+    if (data.blocked_by_sentinel) {
+      return `**I’ve stopped.** ${data.reason}. Say yes or not now just above the message box.`;
+    }
+    return String(data.summary || data.error || "Done.");
+  }
+
+  async function resolveApproval(reqId: string, decision: "approve" | "deny") {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (orvimaApiKey.trim()) headers["X-API-Key"] = orvimaApiKey.trim();
+    const held = pendingApprovals.find((a) => a.id === reqId);
+    const threadId = activeThread.id;
+    // Gone at once, so a second press cannot answer it twice.
+    setPendingApprovals((list) => list.filter((a) => a.id !== reqId));
+    const say = (content: string, role: "assistant" | "error") =>
+      updateThread(threadId, (t) => ({
+        ...t,
+        messages: [...t.messages, { id: `appr-${reqId}`, role, content, ts: new Date().toISOString() }],
+      }));
+    try {
+      const base = held?.device ? "/api/device/approvals/" : "/api/approvals/";
+      const res = await fetch(`${normalizedBackend}${base}${encodeURIComponent(reqId)}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ approved: decision === "approve" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      if (held?.device) say(describeDeviceRun(data), "assistant");
+    } catch (err) {
+      say(`Your answer didn’t go through: ${err instanceof Error ? err.message : "no connection"}. Nothing was sent.`, "error");
+    }
+    await syncApprovals();
+  }
+
+  function troubleText(msg: string) {
+    if (/failed to fetch|networkerror|load failed/i.test(msg))
+      return onThisComputer
+        ? "I can’t reach Orvima on this computer. Start it with `orvima serve --mode real`, and if your browser asks to reach your local network, allow it."
+        : onPublicServer
+          ? "Orvima’s public server isn’t answering right now. Try again in a minute, or run Orvima on your own computer."
+          : `I can’t reach Orvima at ${normalizedBackend}. Check the address in Settings.`;
+    if (/token|401|403/i.test(msg)) return "Orvima wants its password. Add it in Settings, under Password.";
+    return `That didn’t work: ${msg}`;
+  }
+
+  function stopStreaming() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
+  }
+
+  async function sendPrompt(overridePrompt?: string, overrideMode?: ChatMode, overrideMedia?: MediaKind) {
+    const promptText = (overridePrompt ?? input).trim();
+    const targetMode = overrideMode ?? mode;
+    const targetMedia = overrideMedia ?? mediaKind;
+    if (!promptText || streaming) return;
+
+    if (!overridePrompt) {
+      setInput("");
+      if (composerRef.current) composerRef.current.style.height = "auto";
+    }
+    const threadId = activeThread.id;
+    const nowTs = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now().toString(36)}`,
+      role: "user",
+      content: promptText,
+      ts: nowTs,
+    };
+    const asstId = `a-${Date.now().toString(36)}`;
+    const asstMsg: ChatMessage = {
+      id: asstId,
+      role: "assistant",
+      content: "",
+      ts: nowTs,
+    };
+
+    const historyMsgs = activeThread.messages
+      .filter(
+        (m) =>
+          (m.role === "user" || m.role === "assistant") &&
+          m.content.trim().length > 0 &&
+          !m.content.startsWith("(The model sent back nothing")
+      )
+      .slice(-10)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    updateThread(threadId, (t) => ({
+      ...t,
+      title: t.messages.length === 0 ? promptText.slice(0, 48) : t.title,
+      updatedAt: Date.now(),
+      messages: [...t.messages, userMsg, asstMsg],
+    }));
+
+    setStreaming(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (orvimaApiKey.trim()) headers["X-API-Key"] = orvimaApiKey.trim();
+      if (providerKey.trim()) headers["X-Provider-Key"] = providerKey.trim();
+
+      if (targetMode === "media") {
+        const res = await fetch(`${normalizedBackend}/api/media/generate`, {
+          method: "POST",
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto" }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        }
+        const artUrl = data.url ? String(data.url) : undefined;
+        const summary = [
+          `Here’s your ${targetMedia === "3d" ? "3D model" : targetMedia === "video" ? "clip" : targetMedia}.`,
+          data.path ? `It’s saved at \`${data.path}\`` : "",
+          data.forma_code ? `\n\`\`\`python\n${data.forma_code}\n\`\`\`` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+        updateThread(threadId, (t) => ({
+          ...t,
+          messages: t.messages.map((m) =>
+            m.id === asstId
+              ? { ...m, content: summary, meta: "made" }
+              : m
+          ),
+        }));
+        setArtifact({
+          id: `media-${Date.now()}`,
+          title: promptText.slice(0, 44),
+          kind: targetMedia === "image" || targetMedia === "video" || targetMedia === "voice" ? targetMedia : "3d",
+          url: artUrl,
+          content: artUrl ? undefined : data.forma_code || JSON.stringify(data, null, 2),
+        });
+        setDrawerTab("artifact");
+        setDrawerOpen(true);
+        return;
+      }
+
+      if (targetMode === "agent") {
+        setDrawerTab("screen");
+        if (wide()) setDrawerOpen(true);
+        const bodyJson = JSON.stringify({
+          peer_id: activePeer,
+          goal: promptText,
+          provider,
+          model: selectedModel,
+          max_steps: 25,
+        });
+        const res = await fetch(`${normalizedBackend}/api/remote/brain`, {
+          method: "POST",
+          headers,
+          signal: controller.signal,
+          body: bodyJson,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        }
+        const out = describeDeviceRun(data);
+        updateThread(threadId, (t) => ({
+          ...t,
+          messages: t.messages.map((m) =>
+            m.id === asstId
+              ? { ...m, content: out }
+              : m
+          ),
+        }));
+        await syncApprovals();
+        return;
+      }
+
+      const payloadBody = {
+        prompt: promptText,
+        messages: historyMsgs,
+        provider,
+        model: selectedModel,
+        max_tokens: 900,
+      };
+      const res = await fetch(`${normalizedBackend}/api/chat/stream`, {
+        method: "POST",
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify(payloadBody),
+      });
+
+      if (!res.ok || !res.body) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+errData.detail || `HTTP ${res.status}`
+        );
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let accum = "";
+      let usedModel = "";
+      let latencyMs: number | undefined;
+
+      const processSseBlock = (block: string) => {
+        for (const rawLine of block.split("\n")) {
+          const trimmed = rawLine.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr || jsonStr === "[DONE]") continue;
+          let evt: Record<string, unknown>;
+          try {
+            evt = JSON.parse(jsonStr);
+          } catch {
+            continue;
+          }
+          if (evt.error) throw new Error(String(evt.error));
+          if (evt.model) usedModel = String(evt.model);
+          if (typeof evt.latency_ms === "number") latencyMs = evt.latency_ms;
+          if (evt.delta) {
+            accum += String(evt.delta);
+            updateThread(threadId, (t) => ({
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === asstId
+                  ? { ...m, content: accum, model: usedModel || undefined, latencyMs }
+                  : m
+              ),
+            }));
+          } else if (evt.done && evt.reply) {
+            accum = String(evt.reply);
+            updateThread(threadId, (t) => ({
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === asstId
+                  ? { ...m, content: accum, model: usedModel || undefined, latencyMs }
+                  : m
+              ),
+            }));
+          }
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (value) {
+          buf += decoder.decode(value, { stream: !done }).replace(/\r\n/g, "\n");
+          const parts = buf.split("\n\n");
+          buf = parts.pop() || "";
+          for (const chunk of parts) processSseBlock(chunk);
+        }
+        if (done) {
+          if (buf.trim()) processSseBlock(buf);
+          break;
+        }
+      }
+
+      if (!accum.trim()) {
+        const fbRes = await fetch(`${normalizedBackend}/api/chat`, {
+          method: "POST",
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify(payloadBody),
+        });
+        if (fbRes.ok) {
+          const fb = await fbRes.json().catch(() => ({}));
+          if (fb.reply) {
+            accum = String(fb.reply);
+            usedModel = String(fb.model || usedModel);
+            latencyMs = typeof fb.latency_ms === "number" ? fb.latency_ms : latencyMs;
+          }
+        }
+      }
+
+      const finalText = accum.trim()
+        ? accum
+        : "(The model sent back nothing. Try again, or pick another one at the top.)";
+
+      updateThread(threadId, (t) => ({
+        ...t,
+        messages: t.messages.map((m) =>
+          m.id === asstId ? { ...m, content: finalText, model: usedModel || undefined, latencyMs } : m
+        ),
+      }));
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        updateThread(threadId, (t) => ({
+          ...t,
+          messages: t.messages.map((m) =>
+            m.id === asstId ? { ...m, content: m.content.trim() || "Stopped." } : m
+          ),
+        }));
+        return;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      updateThread(threadId, (t) => ({
+        ...t,
+        messages: t.messages.map((m) =>
+          m.id === asstId
+            ? {
+                ...m,
+                role: "error",
+                content: troubleText(msg),
+              }
+            : m
+        ),
+      }));
+    } finally {
+      abortRef.current = null;
+      setStreaming(false);
+    }
+  }
+
+  function cancelHold() {
+    if (holdTimerRef.current !== null) {
+      window.clearInterval(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    setHoldProgress(0);
+  }
+
+  function startHoldApprove(approvalId: string) {
+    cancelHold();
+    holdStartRef.current = Date.now();
+    holdTimerRef.current = window.setInterval(() => {
+      const pct = Math.min(100, Math.round(((Date.now() - holdStartRef.current) / 600) * 100));
+      setHoldProgress(pct);
+      if (pct >= 100) {
+        cancelHold();
+        resolveApproval(approvalId, "approve");
+      }
+    }, 30);
+  }
+
+  const firstApproval = pendingApprovals[0] || null;
+  const activeBrain = BRAINS.find((b) => b.id === provider) || BRAINS[0];
+  const brainLabel = provider === "ollama" && selectedModel ? modelName(selectedModel) : activeBrain.label;
+  const whereName = onPublicServer ? "Orvima’s public server" : onThisComputer ? "This computer" : "Your Orvima server";
+  const whereState = online === null ? "Connecting" : online ? "Connected" : "Can’t reach it";
+
+  const startCallRef = useRef<() => void>(() => {});
+  const voice = useVoice({
+    backendUrl: normalizedBackend,
+    mode: onPublicServer ? "chat" : mode,
+    activePeer,
+    provider,
+    providerKey,
+    orvimaApiKey,
+    history: wisprHistory,
+    onDictation: handleDictation,
+    onConversationTurn: ({ transcript, reply, audioUrl, artifactUrl, artifactHtmlUrl, artifactHtml, artifactTitle, deviceAction }) => {
+      const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const said = reply || (artifactUrl ? "Your PDF is ready." : "I heard you, but I have no answer.");
+      setCallWords(said);
+      updateThread(activeThread.id, (t) => ({
+        ...t,
+        title: t.messages.length === 0 && transcript ? transcript.slice(0, 48) : t.title,
+        updatedAt: Date.now(),
+        messages: [
+          ...t.messages,
+          ...(transcript ? [{ id: `m-${Date.now()}-u`, role: "user" as const, content: transcript, ts }] : []),
+          {
+            id: `m-${Date.now()}-a`,
+            role: "assistant" as const,
+            content: said,
+            artifactUrl: artifactUrl || undefined,
+            artifactHtmlUrl: artifactHtmlUrl || undefined,
+            ts,
+          },
+        ],
+      }));
+      if (deviceAction) void syncBackend();
+      if (artifactHtml || artifactHtmlUrl || artifactUrl) {
+        setArtifact({
+          id: `doc-${Date.now()}`,
+          kind: "html",
+          title: artifactTitle || "Your document",
+          html: artifactHtml || undefined,
+          url: artifactHtmlUrl || artifactUrl || undefined,
+          downloadUrl: artifactUrl || undefined,
+          openUrl: artifactHtmlUrl || artifactUrl || undefined,
+        });
+        setDrawerTab("artifact");
+        setDrawerOpen(true);
+      } else if (audioUrl) {
+        setArtifact({
+          id: `voice-${Date.now()}`,
+          kind: "voice",
+          title: transcript ? transcript.slice(0, 44) : "Orvima’s answer",
+          url: audioUrl,
+        });
+      }
+    },
+    onError: handleVoiceError,
+    onShortcut: () => startCallRef.current(),
+  });
+  const dictating = !voice.calling && voice.state !== "idle";
+
+  const hangUpRef = useRef(voice.hangUp);
+  hangUpRef.current = voice.hangUp;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || settingsRef.current?.open) return;
+      if (menu) {
+        (menu === "mode" ? modeBtnRef : brainBtnRef).current?.focus();
+        setMenu(null);
+      } else if (voice.calling) hangUpRef.current();
+      else if (railOpen) setRailOpen(false);
+      else if (drawerOpen && window.innerWidth <= 1180) setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menu, voice.calling, railOpen, drawerOpen]);
+
+  function chooseWhere(where: "public" | "local" | "other") {
+    const url = where === "public" ? PI_TUNNEL_BACKEND : where === "local" ? LOCAL_BACKEND : "https://";
+    setBackendUrl(url);
+    setOnline(null);
+    if (where === "public" && mode !== "chat") {
+      setActivePresetId("chat");
+      setMode("chat");
+    }
+    save("orvima_where", where);
+    save("orvima_ide_backend", url);
+  }
+  function save(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // private window: it lasts until the tab closes
+    }
+  }
+
+  const shown = threads.filter((t) => t.title.toLowerCase().includes(find.trim().toLowerCase()));
+  const today = new Date().toDateString();
+  const groups = [
+    ["Today", shown.filter((t) => new Date(t.updatedAt).toDateString() === today)],
+    ["Earlier", shown.filter((t) => new Date(t.updatedAt).toDateString() !== today)],
+  ] as [string, ChatThread[]][];
+
+  function startVoice(kind: "call" | "dictate") {
+    if (onPublicServer) {
+      setToast({
+        text: kind === "call" ? "Calls need Orvima on your own computer" : "Talking to Orvima needs it on your own computer",
+        act: "Set it up",
+        run: () => setSettingsOpen(true),
+      });
+      return;
+    }
+    setCallWords("");
+    voice.start(kind);
+  }
+  const startCall = () => startVoice("call");
+  startCallRef.current = startCall;
+
+  const tiles: { text: string; art: React.ReactNode; run: () => void }[] = [
+    {
+      text: "Plan a dinner for six with no nuts",
+      art: (
+        <div className="art mini">
+          <i />
+          <i />
+          <i />
+          <i />
+        </div>
+      ),
+      run: () => sendPrompt("Plan a simple Indian dinner for six people with no nuts. List the dishes and how much of each to make.", "chat"),
+    },
+    {
+      text: "Build me a 25 minute timer",
+      art: <div className="art clock">25:00</div>,
+      run: () =>
+        sendPrompt(
+          "Build a 25 minute timer with start, pause and reset, as one self-contained HTML file inside a ```html code block. Keep it short.",
+          "chat"
+        ),
+    },
+    onPublicServer
+      ? {
+          text: "Write a kind note about a late invoice",
+          art: (
+            <div className="art note">
+              <Icon n="file" />
+            </div>
+          ),
+          run: () => sendPrompt("Write a short, kind message asking a client to pay an invoice that is two weeks late. Leave blanks for the names and the amount.", "chat"),
+        }
+      : {
+      text: "Call Orvima and talk",
+      art: (
+        <div className="art sunny">
+          <Ring />
+        </div>
+      ),
+      run: startCall,
+    },
+    {
+      text: "Let it use your computer",
+      art: (
+        <div className="art dev-art">
+          <Icon n="device" />
+        </div>
+      ),
+      run: () => (onPublicServer ? setSettingsOpen(true) : applyPreset(PRESETS[1])),
+    },
+  ];
+
+
+  const callTitle =
+    voice.state === "speaking"
+      ? "Orvima is talking"
+      : voice.state === "processing"
+        ? "One moment"
+        : voice.state === "listening"
+          ? voice.speechDetected
+            ? "I can hear you"
+            : "I’m listening"
+          : "Connecting";
+
+  return (
+    <>
+      <canvas id="wp" ref={canvasRef} aria-hidden="true" />
+      <div className={`app${drawerOpen ? " open" : ""}${railOpen ? " nav" : ""}`}>
+        <button type="button" className="scrim" aria-label="Close your chats" onClick={() => setRailOpen(false)} />
+
+        <nav className="pane rail" aria-label="Your chats">
+          <a className="brand" href="/">
+            <Ring />
+            Orvima
+          </a>
+          <button type="button" className="btn k" onClick={newThread}>
+            <Icon n="plus" />
+            New chat
+          </button>
+          <label className="find">
+            <Icon n="find" />
+            <input type="search" placeholder="Find a chat" aria-label="Find a chat" value={find} onChange={(e) => setFind(e.target.value)} />
+          </label>
+          <div className="list">
+            {shown.length === 0 && <h2>No chat has that name</h2>}
+            {groups.map(
+              ([day, list]) =>
+                list.length > 0 && (
+                  <div key={day}>
+                    <h2>{day}</h2>
+                    {list.map((th) => (
+                      <div key={th.id} className={`th${th.id === activeThread.id ? " on" : ""}`}>
+                        <button
+                          type="button"
+                          aria-current={th.id === activeThread.id ? "true" : undefined}
+                          onClick={() => {
+                            setActiveId(th.id);
+                            setRailOpen(false);
+                          }}
+                        >
+                          <b>{th.title}</b>
+                        </button>
+                        {(threads.length > 1 || th.messages.length > 0) && (
+                          <button type="button" className="ib x" aria-label={`Delete ${th.title}`} onClick={() => deleteThread(th.id)}>
+                            <Icon n="bin" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )
+            )}
+          </div>
+          <div className="dev">
+            <button
+              type="button"
+              onClick={() => {
+                setRailOpen(false);
+                setSettingsOpen(true);
+              }}
+            >
+              <Icon n={onPublicServer ? "web" : "pc"} />
+              <span>
+                {whereName}
+                <small>
+                  <i className={online ? "ok" : online === null ? "" : "off"} />
+                  {whereState}
+                </small>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRailOpen(false);
+                setSettingsOpen(true);
+              }}
+            >
+              <Icon n="gear" />
+              <span>Settings</span>
+            </button>
+          </div>
+        </nav>
+
+        <main className="pane main">
+          <div className="top">
+            <button type="button" className="ib menu" aria-label="Your chats" onClick={() => setRailOpen(true)}>
+              <Icon n="menu" />
+            </button>
+            <h1>{activeThread.title}</h1>
+            <button
+              type="button"
+              className="brain"
+              ref={brainBtnRef}
+              aria-haspopup="menu"
+              aria-expanded={menu === "brain"}
+              aria-label={`Who answers: ${brainLabel}`}
+              onClick={() => setMenu(menu === "brain" ? null : "brain")}
+            >
+              <Icon n={activeBrain.icon} />
+              <span>{brainLabel}</span>
+              <Icon n="down" />
+            </button>
+            <button type="button" className="btn l" aria-label="Call Orvima" onClick={startCall}>
+              <Icon n="call" />
+              <span>Call</span>
+            </button>
+            <button
+              type="button"
+              className="ib"
+              aria-label="Show what Orvima is looking at"
+              aria-expanded={drawerOpen}
+              onClick={() => {
+                if (!drawerOpen) setDrawerTab(artifact ? "artifact" : pendingApprovals.length ? "gate" : onPublicServer ? "artifact" : "screen");
+                setDrawerOpen(!drawerOpen);
+              }}
+            >
+              <Icon n="side" />
+            </button>
+          </div>
+
+          <div
+            className="log"
+            ref={logRef}
+            role="log"
+            aria-busy={streaming}
+            onScroll={(e) => {
+              const l = e.currentTarget;
+              nearEnd.current = l.scrollHeight - l.scrollTop - l.clientHeight < 90;
+            }}
+          >
+            {activeThread.messages.length === 0 ? (
+              <div className="hello">
+                <h2>What shall we get done?</h2>
+                <div className="tiles">
+                  {tiles.map((t) => (
+                    <button key={t.text} type="button" className="tile" onClick={t.run}>
+                      {t.art}
+                      <span>{t.text}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="in">
+                {activeThread.messages.map((m) =>
+                  m.role === "user" ? (
+                    <div key={m.id} className="u">
+                      {m.content}
+                    </div>
+                  ) : (
+                    <div key={m.id} className={`a${m.role === "error" ? " err" : ""}`}>
+                      {m.content ? (
+                        <MessageBody content={m.content} onPreviewHtml={openHtmlArtifact} />
+                      ) : (
+                        <div className="dots" role="status" aria-label="Orvima is thinking">
+                          <i />
+                          <i />
+                          <i />
+                        </div>
+                      )}
+                      {(m.artifactUrl || m.artifactHtmlUrl) && (
+                        <div className="acts">
+                          {m.artifactHtmlUrl && (
+                            <a className="btn" href={m.artifactHtmlUrl} target="_blank" rel="noreferrer">
+                              Open it
+                            </a>
+                          )}
+                          {m.artifactUrl && (
+                            <a className="btn" href={m.artifactUrl} target="_blank" rel="noreferrer">
+                              Open the PDF
+                            </a>
+                          )}
+                        </div>
+                      )}
+                      {m.role === "error" && (
+                        <div className="acts">
+                          <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
+                            Open Settings
+                          </button>
+                        </div>
+                      )}
+                      {m.role === "assistant" && m.content && !(streaming && m.content === lastText) && (
+                        <div className="foot-a">
+                          <CopyButton text={m.content} />
+                          {m.model && <small>{modelName(m.model)}</small>}
+                        </div>
+                      )}
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="foot">
+            {firstApproval && (
+              <section className="hold" aria-label="Orvima needs your yes">
+                <h2>May I {firstApproval.target}?</h2>
+                <p>{firstApproval.reason}</p>
+                <div className="acts">
+                  <button type="button" className="btn" onClick={() => resolveApproval(firstApproval.id, "deny")}>
+                    Not now
+                  </button>
+                  <button
+                    type="button"
+                    className="btn go"
+                    style={{ "--p": holdProgress / 100 } as React.CSSProperties}
+                    onPointerDown={(e) => {
+                      if (e.button === 0) startHoldApprove(firstApproval.id);
+                    }}
+                    onPointerUp={cancelHold}
+                    onPointerLeave={cancelHold}
+                    onPointerCancel={cancelHold}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onKeyDown={(e) => {
+                      if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
+                        e.preventDefault();
+                        startHoldApprove(firstApproval.id);
+                      }
+                    }}
+                    onKeyUp={cancelHold}
+                    onBlur={cancelHold}
+                  >
+                    <span>{holdProgress > 0 ? "Keep holding" : "Hold to say yes"}</span>
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {dictating && (
+              <div className="dict" role="status">
+                <div className="wave" aria-hidden="true">
+                  {voice.bars.map((v, i) => (
+                    <i key={i} style={{ height: `${Math.round(5 + v * 24)}px` }} />
+                  ))}
+                </div>
+                <span>{voice.state === "listening" ? "Say it. I’ll write it down." : "Writing it down"}</span>
+                {voice.state === "listening" && (
+                  <button type="button" className="btn k" onClick={voice.finishTurn}>
+                    Done
+                  </button>
+                )}
+              </div>
+            )}
+
+            <form
+              className="box"
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendPrompt();
+              }}
+            >
+              <textarea
+                ref={composerRef}
+                rows={1}
+                aria-label="Your message"
+                value={input}
+                placeholder={activePreset.ask}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  e.currentTarget.style.height = "auto";
+                  e.currentTarget.style.height = `${Math.min(150, e.currentTarget.scrollHeight)}px`;
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    sendPrompt();
+                  }
+                }}
+              />
+              <div className="ctl">
+                <button
+                  type="button"
+                  className="one"
+                  ref={modeBtnRef}
+                  aria-haspopup="menu"
+                  aria-expanded={menu === "mode"}
+                  aria-label={`What to make or do: ${activePreset.label}`}
+                  onClick={() => setMenu(menu === "mode" ? null : "mode")}
+                >
+                  <Icon n={activePreset.icon} />
+                  <span>{activePreset.label}</span>
+                  <Icon n="down" />
+                </button>
+                <div className="modes" role="group" aria-label="What to make or do">
+                  {PRESETS.map((p) => (
+                    <button key={p.id} type="button" aria-pressed={p.id === activePresetId} onClick={() => applyPreset(p)}>
+                      <Icon n={p.icon} />
+                      <span>{p.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="ib"
+                  aria-label="Say it instead of typing"
+                  disabled={voice.state !== "idle"}
+                  onClick={() => startVoice("dictate")}
+                >
+                  <Icon n="mic" />
+                </button>
+                {streaming ? (
+                  <button type="button" className="send" aria-label="Stop" onClick={stopStreaming}>
+                    <Icon n="stop" />
+                  </button>
+                ) : (
+                  <button type="submit" className="send" aria-label="Send to Orvima" disabled={!input.trim()}>
+                    <Icon n="up" />
+                  </button>
+                )}
+              </div>
+            </form>
+            <p className="say">
+              {onPublicServer
+                ? "A small model on Orvima’s public server. It can be wrong, so don’t send anything private."
+                : gateStatus === "on"
+                  ? "Orvima can be wrong. It asks before it sends, pays or deletes."
+                  : online
+                    ? "Orvima can be wrong. Its safety stop isn’t answering, so check what it does."
+                    : "Orvima can be wrong."}
+            </p>
+          </div>
+
+          {voice.calling && (
+            <section
+              className={`call ${voice.state === "speaking" ? "talk" : voice.state === "processing" ? "think" : "hear"}`}
+              aria-label="Call with Orvima"
+            >
+              <div className="orb">
+                <Ring />
+              </div>
+              <h2 role="status">{callTitle}</h2>
+              <p className="words">{callWords || "Just talk. I answer when you pause."}</p>
+              <div className="acts">
+                {voice.state === "listening" && voice.speechDetected && (
+                  <button type="button" className="btn" onClick={voice.finishTurn}>
+                    That’s all
+                  </button>
+                )}
+                {voice.state === "speaking" && (
+                  <button type="button" className="btn" onClick={voice.interrupt}>
+                    Let me speak
+                  </button>
+                )}
+                <button type="button" className="btn end" autoFocus onClick={voice.hangUp}>
+                  <Icon n="end" />
+                  Hang up
+                </button>
+              </div>
+            </section>
+          )}
+        </main>
+
+        <Stage
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          tab={drawerTab}
+          onTabChange={setDrawerTab}
+          backendUrl={normalizedBackend}
+          orvimaApiKey={orvimaApiKey}
+          remotePeers={onPublicServer ? [] : remotePeers}
+          activePeer={activePeer}
+          onPeerChange={setActivePeer}
+          artifact={artifact}
+          pendingApprovals={pendingApprovals}
+          gateStatus={gateStatus}
+          onResolveApproval={resolveApproval}
+          onRefresh={() => {
+            syncBackend();
+            if (!onPublicServer) syncApprovals();
+          }}
+        />
+      </div>
+
+      {menu === "mode" && (
+        <Pop
+          from={modeBtnRef.current}
+          now={activePresetId}
+          items={PRESETS}
+          onClose={() => setMenu(null)}
+          onPick={(id) => applyPreset(PRESETS.find((p) => p.id === id) || PRESETS[0])}
+        />
+      )}
+      {menu === "brain" && (
+        <Pop
+          from={brainBtnRef.current}
+          now={provider === "ollama" && selectedModel ? `ollama:${selectedModel}` : provider}
+          items={BRAINS.flatMap((b) =>
+            b.id !== "ollama"
+              ? [b]
+              : ollamaModels.map((m) => ({ id: `ollama:${m}`, label: modelName(m), desc: "On the computer Orvima runs on", icon: "pc" as IconName }))
+          )}
+          onClose={() => setMenu(null)}
+          onPick={(id) => {
+            setMenu(null);
+            if (id.startsWith("ollama:")) {
+              setProvider("ollama");
+              setSelectedModel(id.slice(7));
+              return;
+            }
+            setProvider(id as ProviderChoice);
+            setSelectedModel("");
+            if (["gemini", "claude", "openai"].includes(id) && !providerKey.trim())
+              setToast({ text: "This one needs your key", act: "Add it", run: () => setSettingsOpen(true) });
+          }}
+        />
+      )}
+
+      <dialog
+        ref={settingsRef}
+        aria-labelledby="sett"
+        onClose={() => {
+          setSettingsOpen(false);
+          syncBackend();
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) e.currentTarget.close();
+        }}
+      >
+        <header>
+          <h2 id="sett">Settings</h2>
+          <button type="button" className="ib" aria-label="Close settings" onClick={() => settingsRef.current?.close()}>
+            <Icon n="x" />
+          </button>
+        </header>
+        <div className="set">
+          <div>
+            <span>
+              <b>Look</b>
+              <small>Automatic follows your device</small>
+            </span>
+            <div className="seg" role="group" aria-label="Look">
+              {(
+                [
+                  ["day", "Day"],
+                  ["eve", "Evening"],
+                  ["auto", "Automatic"],
+                ] as [Look, string][]
+              ).map(([v, t]) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={look === v}
+                  onClick={() => {
+                    setLook(v);
+                    save(STORAGE_LOOK, v);
+                  }}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="col">
+            <span>
+              <b>Where Orvima runs</b>
+              <small>
+                {onPublicServer
+                  ? "The public server is for trying it out. Your messages go to it, and it can’t reach your devices."
+                  : onThisComputer
+                    ? "Your chats stay here, and Orvima can use this computer. The AI you pick still sees what it needs."
+                    : "Your own Orvima on another machine."}
+              </small>
+            </span>
+            <div className="seg" role="group" aria-label="Where Orvima runs">
+              <button type="button" aria-pressed={normalizedBackend === PI_TUNNEL_BACKEND} onClick={() => chooseWhere("public")}>
+                Public server
+              </button>
+              <button type="button" aria-pressed={onThisComputer} onClick={() => chooseWhere("local")}>
+                This computer
+              </button>
+              <button
+                type="button"
+                aria-pressed={normalizedBackend !== PI_TUNNEL_BACKEND && !onThisComputer}
+                onClick={() => chooseWhere("other")}
+              >
+                Another address
+              </button>
+            </div>
+            {normalizedBackend !== PI_TUNNEL_BACKEND && (
+              <label className="field">
+                Address
+                <input
+                  type="url"
+                  value={backendUrl}
+                  onChange={(e) => {
+                    setBackendUrl(e.target.value);
+                    save("orvima_ide_backend", e.target.value);
+                  }}
+                />
+              </label>
+            )}
+            <p className="state" role="status">
+              <i className={online ? "ok" : online === null ? "" : "off"} />
+              {online
+                ? "Connected"
+                : online === null
+                  ? "Connecting"
+                  : onThisComputer
+                    ? "Not running yet. Install Orvima, start it with the line below, and allow the local network if your browser asks."
+                    : "Can’t reach it"}
+            </p>
+            {onThisComputer && !online && (
+              <>
+                <pre tabIndex={0}>orvima serve --mode real</pre>
+                <a className="btn" href="/#install">
+                  How to install Orvima
+                </a>
+              </>
+            )}
+          </div>
+          <div className="col">
+            <label className="field">
+              <b>Your AI key</b>
+              <small>
+                Only if you pick Gemini, Claude, OpenAI or Groq. It’s kept in this browser and sent to{" "}
+                {onPublicServer ? "Orvima’s public server" : whereName === "This computer" ? "Orvima on this computer" : "your Orvima server"} with each
+                message.{onPublicServer ? " It’s safer to use your own computer for this." : ""}
+              </small>
+              <input
+                type="password"
+                autoComplete="off"
+                value={providerKey}
+                onChange={(e) => {
+                  setProviderKey(e.target.value);
+                  save("orvima_ide_provider_key", e.target.value);
+                }}
+              />
+            </label>
+          </div>
+          <div className="col">
+            <label className="field">
+              <b>Password</b>
+              <small>Only if you set ORVIMA_API_TOKEN when you started Orvima.</small>
+              <input
+                type="password"
+                autoComplete="off"
+                value={orvimaApiKey}
+                onChange={(e) => {
+                  setOrvimaApiKey(e.target.value);
+                  save("orvima_ide_api_key", e.target.value);
+                }}
+              />
+            </label>
+          </div>
+        </div>
+      </dialog>
+
+      {toast && (
+        <div className="toast" role="status">
+          <span>{toast.text}</span>
+          {toast.act && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.run?.();
+                setToast(null);
+              }}
+            >
+              {toast.act}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** A small menu next to the button that opened it. Arrow keys move, Escape closes. */
+function Pop({
+  from,
+  items,
+  now,
+  onPick,
+  onClose,
+}: {
+  from: HTMLElement | null;
+  items: { id: string; label: string; desc: string; icon: IconName }[];
+  now: string;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const p = ref.current;
+    if (!p || !from) return;
+    const r = from.getBoundingClientRect();
+    const below = r.bottom + 8 + p.offsetHeight <= window.innerHeight;
+    p.style.top = `${Math.max(8, below ? r.bottom + 8 : r.top - 8 - p.offsetHeight)}px`;
+    p.style.left = `${Math.max(12, Math.min(window.innerWidth - p.offsetWidth - 12, r.right - p.offsetWidth))}px`;
+    (p.querySelector<HTMLElement>("[aria-checked=true]") || p.querySelector("button"))?.focus();
+    const away = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!p.contains(t) && !from.contains(t)) onClose();
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+    // Placed once, when it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="pop"
+      role="menu"
+      onKeyDown={(e) => {
+        const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+        if (!step || !ref.current) return;
+        e.preventDefault();
+        const all = Array.from(ref.current.querySelectorAll("button"));
+        all[(all.indexOf(document.activeElement as HTMLButtonElement) + step + all.length) % all.length].focus();
+      }}
+    >
+      {items.map((it) => (
+        <button key={it.id} type="button" role="menuitemradio" aria-checked={it.id === now} onClick={() => onPick(it.id)}>
+          <Icon n={it.icon} />
+          <span>
+            {it.label}
+            <small>{it.desc}</small>
+          </span>
+          <Icon n="tick" className="tick" />
+        </button>
+      ))}
+    </div>
+  );
+}
