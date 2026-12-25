@@ -402,13 +402,6 @@ def run(
 
     import asyncio  # noqa: PLC0415
 
-    try:
-        import nest_asyncio  # noqa: PLC0415
-
-        nest_asyncio.apply()
-    except ImportError:
-        pass
-
     async def _serve() -> None:
         if hasattr(server, "create_initialization_options"):
             from mcp.server.stdio import stdio_server  # noqa: PLC0415
@@ -420,6 +413,14 @@ def run(
 
     loop = asyncio.get_event_loop_policy().get_event_loop()
     if loop.is_running():
+        # Only for a caller that is itself inside a loop. Applied always, it kept the thread
+        # that reads stdin from being told to stop, so the server outlived its AI app.
+        try:
+            import nest_asyncio  # noqa: PLC0415
+
+            nest_asyncio.apply()
+        except ImportError:
+            pass
         future = asyncio.ensure_future(_serve(), loop=loop)
         try:
             loop.run_until_complete(future)

@@ -37,13 +37,6 @@ try:
 except ImportError:
     _SCIPY_AVAILABLE = False
 
-try:
-    import nest_asyncio as _nest_asyncio
-    _NEST_ASYNCIO_AVAILABLE = True
-except ImportError:
-    _nest_asyncio = None
-    _NEST_ASYNCIO_AVAILABLE = False
-
 # Ultron style parameters
 # Each of these changes the pitch, speed and tone of the voice (_EMOTION_TWEAKS).
 _EMOTIONS = ("neutral", "cheerful", "sad", "excited", "friendly", "angry", "hopeful", "calm", "whispering")
@@ -266,16 +259,9 @@ def _threaded_if_running_loop(func):
 def _generate_audio_bytes(text: str, voice: str, rate: str, emotion: str | None = None) -> bytes:
     """Run Edge TTS to completion, even when called inside a running event loop."""
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(_edge_tts_generate(text, voice, rate, emotion=emotion))
-
-    if _NEST_ASYNCIO_AVAILABLE and _nest_asyncio is not None:
-        try:
-            _nest_asyncio.apply(loop)
-            return loop.run_until_complete(_edge_tts_generate(text, voice, rate, emotion=emotion))
-        except Exception:
-            pass
 
     result: dict = {}
 

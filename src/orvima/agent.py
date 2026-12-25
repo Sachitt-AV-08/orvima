@@ -774,18 +774,19 @@ class LazyBrowser:
     profile, and a profile can only be open once, so real MCP calls failed.
     """
 
+    #: Shared by all of them: every tool group has a LazyBrowser of its own, and they need the same browser.
+    _opening = threading.Lock()
+
     def __init__(self, session: Session) -> None:
         self._session = session
         self._browser = None
-        self._lock = threading.Lock()
 
     def resolve(self) -> Any:
         if self._browser is None:
-            with self._lock:
-                if self._browser is None:
-                    self._browser = getattr(self._session, "browser", None) or _make_browser(
-                        self._session.mode, self._session.start_url
-                    )
+            with self._opening:
+                if getattr(self._session, "browser", None) is None:
+                    self._session.browser = _make_browser(self._session.mode, self._session.start_url)
+                self._browser = self._session.browser
         return self._browser
 
     def __getattr__(self, name: str) -> Any:
@@ -815,6 +816,8 @@ class ThreadedBrowser:
     def __init__(self, factory: Any) -> None:
         self._factory = factory
         self._real: Any = None
+        #: On another page than the caller last saw, because the tab or the browser was closed.
+        self._moved = False
         self._closed = False
         self._owner: int | None = None
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orvima-browser")
@@ -828,9 +831,16 @@ class ThreadedBrowser:
             raise BrowserError("the browser for this session is closed")
         return self._pool.submit(fn).result()
 
-    def _target(self) -> Any:
+    #: Calls that show the caller the page it is on, and calls that change nothing.
+    _LOOKS = frozenset({"snapshot", "navigate", "extract", "open_tab", "switch_tab"})
+    _PASSIVE = frozenset({"words_on_target", "screenshot", "list_tabs", "eval_audit_trail"})
+
+    def _target(self, call: str = "") -> Any:
+        if call and callable(getattr(type(self._real), "check_page", None)):
+            self._moved = self._real.check_page() or self._moved
         if getattr(self._real, "gone", False) is True:
             # The browser was closed, crashed or updated itself. Open it again.
+            self._moved = True
             dead, self._real = self._real, None
             try:
                 dead.close()
@@ -839,6 +849,15 @@ class ThreadedBrowser:
         if self._real is None:
             self._owner = threading.get_ident()
             self._real = self._factory()
+        if self._moved and call and call not in self._PASSIVE:
+            self._moved = False
+            if call not in self._LOOKS:
+                from .errors import BrowserError
+
+                raise BrowserError(
+                    "the page Orvima was working on was closed, so nothing was done. "
+                    "Orvima is on another page now: take a snapshot, then go on from there."
+                )
         return self._real
 
     def start(self) -> None:
@@ -858,7 +877,7 @@ class ThreadedBrowser:
             return value
 
         def call(*args: Any, **kwargs: Any) -> Any:
-            return self._on_owner(lambda: value(*args, **kwargs))
+            return self._on_owner(lambda: getattr(self._target(name), name)(*args, **kwargs))
 
         return call
 

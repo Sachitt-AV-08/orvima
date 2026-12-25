@@ -162,9 +162,33 @@ def test_a_real_browser_that_was_closed_comes_back(real):
 
 
 def test_the_very_next_step_after_a_close_works(real):
-    """The mark is only set while Playwright is listening, so the first call still meets the dead browser."""
+    """Playwright only hears that the browser closed while it is asked something."""
     _quit(real)
     assert real.snapshot()["url"] == "about:blank"
+
+
+def test_nothing_is_done_on_a_page_the_caller_has_not_seen(real):
+    _quit(real)
+    with pytest.raises(BrowserError, match="take a snapshot"):
+        real.press("Enter")
+    assert real.press("Tab")["url"] == "about:blank", "told once, the caller knows"
+
+
+def test_a_closed_tab_is_replaced_by_another_tab_of_the_same_browser(real):
+    real.navigate("data:text/html,<title>First</title>")
+    real.open_tab("data:text/html,<title>Second</title>")
+    controller = real._real
+    real._on_owner(lambda: controller.page.close())
+    real.screenshot()  # the live view takes these by itself, so it does not count as having looked
+    with pytest.raises(BrowserError, match="take a snapshot"):
+        real.press("Enter")
+    assert real.snapshot()["title"] == "First"
+    assert real._real is controller, "the browser itself was still there"
+
+
+def test_the_only_tab_can_be_closed_too(real):
+    real._on_owner(lambda: real._real.page.close())
+    assert real.navigate("data:text/html,<title>New</title>")["title"] == "New"
 
 
 # ------------------------------------------------------- without a browser ----
@@ -189,8 +213,6 @@ def serve(monkeypatch, tmp_path):
     monkeypatch.setenv("ORVIMA_TRACE_DIR", str(tmp_path))
     monkeypatch.delenv("ORVIMA_ATTACH", raising=False)
     monkeypatch.setattr(mcp_server, "_server_class", lambda: _Server)
-    with contextlib.suppress(ImportError):
-        monkeypatch.setattr("nest_asyncio.apply", lambda *_a: None)  # it would stay on for every later test
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
@@ -256,6 +278,7 @@ def test_every_tool_group_shares_the_browser_that_opened_late(monkeypatch):
     browse_tools.resolve()
     screen_reader.resolve()
     assert len(made) == 1
+    assert session.browser is made[0], "the live view and the MCP resources read it from the session"
 
 
 def test_a_session_store_still_reports_a_missing_browser(monkeypatch):

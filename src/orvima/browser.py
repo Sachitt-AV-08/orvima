@@ -1211,6 +1211,24 @@ class BrowserController(NavigationBackend):
         self._teardown_playwright()
         self._closed = True
 
+    def check_page(self) -> bool:
+        """Is this browser on another tab than before, because its own was closed? Sets `gone` if all of it closed."""
+        if self.page is None:
+            return False
+        try:
+            self.page.wait_for_timeout(0)  # Playwright only hears that something closed while it is asked something
+        except Exception:  # noqa: BLE001 - why it failed is read below
+            pass
+        if not self.page.is_closed():
+            return False
+        try:
+            tabs = self._tabs()
+            self.page = tabs[-1] if tabs else self._context.new_page()
+            self.page.wait_for_timeout(0)
+        except Exception:  # noqa: BLE001 - no tab can be opened: the browser itself is closed
+            self.gone = True
+        return True
+
     def _require_open(self) -> None:
         """Fail loudly and usefully if the controller was already closed.
 
