@@ -88,6 +88,7 @@ class MainActivity : Activity(), UnderSky {
 
     // Shared View Refs
     private var topStatusDotRef: View? = null
+    private var meetingBtnRef: View? = null
     private var chatScreenRef: View? = null
     private var voiceScreenRef: View? = null
     private var phoneScreenRef: View? = null
@@ -174,6 +175,7 @@ class MainActivity : Activity(), UnderSky {
             navLabelRefs[key]?.setTextColor(if (active) OrvimaColors.TEXT else OrvimaColors.TEXT_2)
         }
 
+        meetingBtnRef?.visibility = if (tab == "chat") View.VISIBLE else View.GONE
         dimSky()
         if (tab == "voice") {
             startVoiceCallSession()
@@ -956,6 +958,29 @@ class MainActivity : Activity(), UnderSky {
         }
         topBar.addView(brandPill)
         topBar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        val meetingBtn = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 999f)
+            minimumHeight = dp(48f)
+            setPadding(dp(14f), 0, dp(17f), 0)
+            contentDescription = "Meeting with Nila"
+            addView(VectorIconView(this@MainActivity, "moon", OrvimaColors.TEXT), LinearLayout.LayoutParams(dp(21f), dp(21f)).apply { rightMargin = dp(8f) })
+            addView(TextView(this@MainActivity).apply {
+                text = "Meeting"
+                textSize = 17f
+                typeface = face(500)
+                maxLines = 1
+                setTextColor(OrvimaColors.TEXT)
+            })
+            setOnClickListener {
+                tts.stop() // or Nila would write it down
+                startActivity(Intent(this@MainActivity, MeetingActivity::class.java))
+            }
+        }
+        meetingBtnRef = meetingBtn
+        // On a narrow phone or with large text there is no room for the name beside it. The logo stays.
+        if (resources.configuration.screenWidthDp / resources.configuration.fontScale < 375) brandTxt.visibility = View.GONE
+        topBar.addView(meetingBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8f) })
         topBar.addView(newChatBtn)
 
         // Global SentinelGate Approval Card

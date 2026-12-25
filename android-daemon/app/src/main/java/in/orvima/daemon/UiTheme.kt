@@ -238,12 +238,37 @@ class VectorIconView(
                 canvas.drawLine(x(6f), y(11f), x(12f), y(5f), strokePaint)
                 canvas.drawLine(x(18f), y(11f), x(12f), y(5f), strokePaint)
             }
-            "mic" -> {
+            "back", "next" -> {
+                val far = if (kind == "back") 9f else 15f
+                path.reset()
+                path.moveTo(x(24f - far), y(5f))
+                path.lineTo(x(far), y(12f))
+                path.lineTo(x(24f - far), y(19f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "check" -> {
+                path.reset()
+                path.moveTo(x(5f), y(12.5f))
+                path.lineTo(x(10f), y(17.5f))
+                path.lineTo(x(19f), y(7f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "moon" -> {
+                path.reset()
+                path.moveTo(x(13.5f), y(3.2f))
+                path.cubicTo(x(1f), y(2.5f), x(0f), y(20.5f), x(12f), y(20.8f))
+                path.cubicTo(x(16.5f), y(20.8f), x(19.6f), y(18.4f), x(20.6f), y(15.2f))
+                path.cubicTo(x(13f), y(17f), x(8.6f), y(9.5f), x(13.5f), y(3.2f))
+                path.close()
+                canvas.drawPath(path, strokePaint)
+            }
+            "mic", "micoff" -> {
                 rect.set(x(9f), y(3f), x(15f), y(13f))
                 canvas.drawRoundRect(rect, s * 0.13f, s * 0.13f, strokePaint)
                 rect.set(x(6f), y(7f), x(18f), y(16.5f))
                 canvas.drawArc(rect, 0f, 180f, false, strokePaint)
                 canvas.drawLine(x(12f), y(16.5f), x(12f), y(21f), strokePaint)
+                if (kind == "micoff") canvas.drawLine(x(4f), y(3f), x(20f), y(21f), strokePaint)
             }
             "pen" -> {
                 path.reset()
