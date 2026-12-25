@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`screen_point`, `screen_draw`, `screen_clear`). You can draw too, or open a whiteboard. Windows only
 - Nila, a colleague for meetings: listens on your PC, keeps the notes, drafts the work, answers by name and shows ideas as
   slides. Nothing is sent until you press Send. Open it with Meeting in Orvima Chat
+- Your work, in Orvima Chat on your own Orvima: a list of every job you gave it, what it asked before acting and what you
+  answered, and the time you got back by your own numbers. It downloads as a sheet, and you can clear it or turn it off.
+  It is kept on your computer only. Jobs from other AI apps and from meetings are not in it
+- The same window sets up regular jobs, shows what they found, and shows what Orvima remembers about you
+- A short setup the first time you open Orvima Chat: add a free AI key, choose the voice, try a first job
 - Orvima as a laptop app for Windows: its own window, an icon by the clock, and an installer that needs neither Python nor
   an administrator (`packaging/laptop`). Every action on its server needs a password made for that run
 - `orvima serve` now opens Orvima Chat. The control page has moved from `/` to `/control`

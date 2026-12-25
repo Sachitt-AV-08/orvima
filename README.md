@@ -90,6 +90,16 @@ Press **Meeting** in Orvima Chat. Nila listens through your microphone and keeps
 - It needs the voice extra and an AI key
 - This is a first version. It has been tested with recorded practice meetings, not yet with a room full of people, and it can't hear you while it is speaking
 
+### Your work
+
+Press **Your work** in the side menu of Orvima Chat, on your own Orvima.
+
+- **Regular:** jobs that run by themselves, like the weather at 8 each morning, and what they found
+- **Done:** every job you gave Orvima, what it asked before acting, and what you answered. Say how long a job takes you by hand and it adds up the time you got back. It downloads as a sheet
+- **Remembers:** what Orvima keeps in mind about you. Only you can add to it
+
+It's kept on your computer. You can delete a line, clear the list or turn it off. Regular jobs run only while Orvima is open.
+
 ## How it knows when to stop
 
 Sentinel checks each step before it happens. Reading a page or typing a word goes straight through. Sending, paying, deleting or running something waits for you.
