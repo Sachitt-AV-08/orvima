@@ -6,7 +6,7 @@ const CHOICES = [
   ["sun", "Sun on the screen", "When Orvima’s window is away, a small sun shows what it’s doing. Click it to come back."],
   ["drawing", "Pointing and drawing", "Orvima can circle, underline and label things on your screen. It never clicks when it does."],
   ["voice", "Say it too", "Orvima can say a line about what it points at."],
-  ["motion", "Movement", "The sun glows and lines draw themselves. Off, everything just appears."],
+  ["motion", "Movement", "The sun’s water moves and lines draw themselves. Off, everything just appears."],
   ["in_shares", "Show in screen shares", "Others in a call see the sun and drawings too. Off, only you see them."],
 ] as const;
 

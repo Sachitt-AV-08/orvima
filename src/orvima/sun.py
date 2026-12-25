@@ -5,6 +5,7 @@ One small file holds the choices, so that the app and `orvima mcp`, which are tw
 
 from __future__ import annotations
 
+import ctypes
 import json
 import logging
 import os
@@ -20,7 +21,7 @@ DEFAULTS: dict[str, bool] = {
     "sun": True,  # the sun at the edge of the screen while Orvima's window is away
     "drawing": True,  # Orvima may point and draw on the screen
     "voice": True,  # and may say a line out loud with it
-    "motion": True,  # things move; off, they simply appear
+    "motion": True,  # things move; off, they simply appear. Until the person chooses, as Windows is set
     "in_shares": False,  # other people see the sun and the drawings when you share or record your screen
 }
 #: Where the sun sits: the screen's name, the left or right edge, and how far down.
@@ -32,6 +33,15 @@ _told: list[Callable[[dict[str, Any]], None]] = []
 
 def _file() -> Path:
     return Path.home() / ".orvima" / "sun.json"
+
+
+def windows_moves() -> bool:
+    """Whether "Animation effects" is on in Windows' own settings."""
+    if os.name != "nt":
+        return True
+    on = ctypes.c_int(1)
+    ctypes.WinDLL("user32").SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)
+    return bool(on.value)
 
 
 def _read() -> dict[str, Any]:
@@ -55,7 +65,13 @@ def _tidy(found: dict[str, Any]) -> dict[str, Any]:
 
 
 def settings() -> dict[str, Any]:
-    return _tidy(_read())
+    return _as_it_is(_read())
+
+
+def _as_it_is(found: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(found.get("motion"), bool):
+        found = {**found, "motion": windows_moves()}
+    return _tidy(found)
 
 
 def change(**what: Any) -> dict[str, Any]:
@@ -64,12 +80,14 @@ def change(**what: Any) -> dict[str, Any]:
     if unknown:
         raise ValueError(f"no such setting: {', '.join(sorted(unknown))}")
     with _LOCK:
-        now = _tidy({**_read(), **what})
+        found = {**_read(), **what}
+        now = _as_it_is(found)
+        kept = {k: v for k, v in now.items() if k != "motion" or isinstance(found.get("motion"), bool)}
         path = _file()
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             fresh = path.with_suffix(".new")
-            fresh.write_text(json.dumps(now, indent=1), encoding="utf-8")
+            fresh.write_text(json.dumps(kept, indent=1), encoding="utf-8")
             os.replace(fresh, path)
         except OSError:
             log.warning("could not remember the sun's settings", exc_info=True)
