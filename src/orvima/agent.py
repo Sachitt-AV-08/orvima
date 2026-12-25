@@ -572,7 +572,9 @@ class AgentLoop:
         # request was queued, which may be minutes ago. Classify once more
         # against the page as it is now, so an approval cannot be spent on an
         # element that has since been replaced.
-        recheck = self.gate.revalidate(sess.id, name, args, approved_risk=result.risk)
+        now = with_label(getattr(sess, "browser", None), name, args) if isinstance(args, dict) else args
+        extra = {"approved_args": judged} if now != args or judged != args else {}
+        recheck = self.gate.revalidate(sess.id, name, now, approved_risk=result.risk, **extra)
         sess.log("gate_recheck", step=step, tool=name, **recheck.as_log())
         if not recheck.allowed:
             sess.log(

@@ -48,44 +48,88 @@ from .errors import BrowserError
 from .identity import ElementIdentity, RefRegistry
 from .occlusion import uncover
 from .recovery import looks_irreversible
+from .sentinel_gate import UNSURE, _label_commits
 
-#: Read the names of a button in page order: what it is called, what it shows, what it hints.
+#: Finds what has the keyboard, and reads the names of a button: what it is called, what it shows, what it hints.
 _WORDS_JS = """
 (() => {
   const PRESSABLE = 'button,a[href],summary,[role=button],[role=menuitem],[role=link],[role=tab],[role=option],' +
     'input[type=submit],input[type=button],input[type=image],input[type=reset]';
+  const clean = list => [...new Set(list.map(t => String(t || '').replace(/\\s+/g, ' ').trim()).filter(Boolean))];
+  const up = n => n.parentElement || n.getRootNode().host || null;
+  const climb = (n, match) => { while (n && !n.matches(match)) n = up(n); return n; };
+  const labelledBy = n => (n.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean)
+    .map(id => n.getRootNode().getElementById?.(id)?.textContent).join(' ');
+  const pressables = root => [root, ...root.querySelectorAll('*')].flatMap(n =>
+    [...(n !== root && n.matches(PRESSABLE) ? [n] : []), ...(n.shadowRoot ? pressables(n.shadowRoot) : [])]);
+  const names = el => {
+    const own = n => [n.getAttribute('aria-label'), labelledBy(n), n.innerText,
+      /^(submit|button|image|reset)$/.test(n.type || '') ? n.value : '', n.title, n.alt];
+    const inside = [...el.querySelectorAll('img[alt],svg[aria-label],svg title')].slice(0, 3)
+      .map(n => n.getAttribute('alt') || n.getAttribute('aria-label') || n.textContent);
+    const hidden = el.shadowRoot ? pressables(el.shadowRoot).slice(0, 3).flatMap(names) : [];
+    const all = clean([...own(el), ...inside, ...hidden]);
+    if (!all.length && el.matches('button,input') && el.type === 'submit' && el.form) all.push('Submit');
+    return all.map(t => t.slice(0, 200));
+  };
   window.__orvimaWords = {
-    press: el => el.closest(PRESSABLE) || el,
-    names: el => {
-      const own = n => [n.getAttribute('aria-label'), n.innerText, /^(submit|button|image|reset)$/.test(n.type || '')
-        ? n.value : '', n.title, n.alt];
-      const inside = [...el.querySelectorAll('img[alt],svg[aria-label],svg title')].slice(0, 3)
-        .map(n => n.getAttribute('alt') || n.getAttribute('aria-label') || n.textContent);
-      const all = [...own(el), ...inside].map(t => String(t || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
-      if (!all.length && el.matches('button,input') && el.type === 'submit' && el.form) all.push('Submit');
-      return [...new Set(all)].map(t => t.slice(0, 200));
+    PRESSABLE, clean, up, climb, labelledBy, pressables, names,
+    press: el => climb(el, PRESSABLE) || el,
+    focused: () => {
+      let el = document.activeElement;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+      return el;
     },
-    PRESSABLE,
   };
 })();
 """
+_FOCUSED_JS = "() => {" + _WORDS_JS + "return window.__orvimaWords.focused()}"
+#: What Enter would press, and whether that is a guess: {words, unsure}.
 _ENTER_JS = """
 (() => {
-  const {names, PRESSABLE} = window.__orvimaWords;
-  const el = document.activeElement;
-  if (!el || el === document.body) return [];
-  if (el.matches(PRESSABLE)) return names(el);
-  const long = el.isContentEditable || el.tagName === 'TEXTAREA' || el.getAttribute('role') === 'textbox';
-  if (el.form && !long) {
-    const go = el.form.querySelector('button:not([type]),[type=submit],[type=image]');
-    return go ? names(go) : [];
+  const {PRESSABLE, clean, up, climb, labelledBy, pressables, names, focused} = window.__orvimaWords;
+  const el = focused(), sure = words => ({words, unsure: false});
+  if (!el || el === document.body || el === document.documentElement) return sure([]);
+  if (el.matches(PRESSABLE)) return sure(names(el));
+  const role = el.getAttribute('role') || '';
+  const many = el.isContentEditable || el.tagName === 'TEXTAREA';
+  const line = /^(textbox|searchbox|combobox)$/.test(role) || (el.tagName === 'INPUT' &&
+    !/^(checkbox|radio|range|color|file|hidden)$/.test(el.type));
+  const form = el.form || climb(el, 'form');
+  const go = form && [...form.elements, ...form.querySelectorAll('input[type=image]')]
+    .find(b => /^(submit|image)$/.test(b.type || ''));
+
+  const says = /(^|[^a-z])(search|query|q)([^a-z]|$)/i;
+  const region = climb(el, '[role=search],search');
+  if (!many && (region || el.type === 'search' || role === 'searchbox' || says.test(el.name || '') ||
+      (form && (says.test(form.getAttribute('name') || '') || says.test(form.getAttribute('action') || ''))))) {
+    const buttons = form ? [...pressables(form), ...[...form.elements].filter(b => b.matches(PRESSABLE))]
+      : region ? pressables(region) : near(1).buttons;
+    return sure(clean(buttons.flatMap(names)).filter(t => !/^submit( (the )?(search|query))?$/i.test(t)));
   }
-  if (!long) return [];
-  for (let box = el.parentElement, up = 0; box && up < 6; box = box.parentElement, up++) {
-    const near = [...box.querySelectorAll(PRESSABLE)].filter(b => b.getClientRects().length);
-    if (near.length) return near.slice(0, 12).flatMap(names);
+  if (!many && !line) return sure(go ? names(go) : []);  // a tick box, a list, plain text
+  if (!many && go) return sure(names(go));
+
+  /* A chat box: its Send button is somewhere around it, or there is none and Enter is the only way. */
+  function near(levels) {
+    const boxes = 'textarea,[contenteditable=""],[contenteditable=true],[role=textbox],' +
+      'input:not([type]),input[type=text]';
+    let buttons = [];
+    for (let box = up(el), n = 0; box && box !== document.documentElement && n < 6; box = up(box), n++) {
+      const others = [...box.querySelectorAll(boxes)].some(b => b !== el && !b.contains(el) && !el.contains(b));
+      if (buttons.length && (others || levels === 1)) break;
+      buttons = pressables(box).filter(b => b.getClientRects().length && !el.contains(b));
+    }
+    return {buttons: buttons.slice(0, 200)};
   }
-  return [];
+  const {buttons} = near(6), called = clean([el.getAttribute('aria-label'), labelledBy(el), el.placeholder,
+    el.getAttribute('aria-placeholder'), el.dataset.placeholder, ...[...(el.labels || [])].map(l => l.innerText)]);
+  const sends = new RegExp('reply|comment|\\\\bchat|\\\\bpost\\\\b|mensaje|mensagem|nachricht|messag|' +
+    'संदेश|सन्देश|消息|メッセージ|메시지|сообщени|رسالة', 'i');
+  return {
+    words: clean(buttons.flatMap(names)),
+    unsure: called.some(t => sends.test(t)) || buttons.some(b => !names(b).length) || (!many && !buttons.length),
+  };
 })()
 """
 
@@ -292,34 +336,53 @@ class BrowserController(NavigationBackend):
 
     #: How long a click waits for its target to appear.
     CLICK_WAIT_MS = 10000
-    #: A selector the approval gate found nothing behind. The next click on it is refused.
-    _unread = ""
+    #: What the approval gate last read: (selector, its names, or None when nothing could be read).
+    _judged: tuple[str, list[str] | None] | None = None
 
     def words_on_target(self, selector: str = "") -> list[str]:
         """Every name on what a click on `selector` would press, for the approval gate.
 
         With no selector: what pressing Enter would set off, which is the focused
-        button, the submit button of the focused form, or the buttons beside a
-        chat box, where Enter sends.
+        button, the submit button of the focused form, or the buttons around a
+        chat box, where Enter sends. The list ends in `UNSURE` when that is a guess.
         """
         if selector:
-            place = self._target(selector).locator(self._locate(selector)).first
-            script = "el => {" + _WORDS_JS + "const w = window.__orvimaWords; return w.names(w.press(el)); }"
-            self._unread = ""
-            try:
-                return place.evaluate(script, timeout=self.CLICK_WAIT_MS)
-            except Exception:
-                # A click waits for its target. Were this one to turn up now, nobody would have judged it.
-                self._unread = selector
-                raise
+            self._judged = (selector, None)
+            words = self._names_behind(self._target(selector), self._locate(selector), self.CLICK_WAIT_MS)
+            self._judged = (selector, words)
+            return words
+        found = self._focused_frame().evaluate(_WORDS_JS + _ENTER_JS)
+        return [*found["words"], *([UNSURE] if found["unsure"] else [])]
+
+    def _focused_frame(self):
         frame = self.page.main_frame
         for _ in range(4):
-            focused = frame.evaluate_handle("document.activeElement").as_element()
+            focused = frame.evaluate_handle(_FOCUSED_JS).as_element()
             inner = focused.content_frame() if focused else None
             if inner is None:
                 break
             frame = inner
-        return frame.evaluate(_WORDS_JS + _ENTER_JS)
+        return frame
+
+    @staticmethod
+    def _names_behind(target, selector: str, wait_ms: int) -> list[str]:
+        script = "el => {" + _WORDS_JS + "const w = window.__orvimaWords; return w.names(w.press(el)); }"
+        return target.locator(selector).first.evaluate(script, timeout=wait_ms)
+
+    def _refuse_if_changed(self, asked: str, target, selector: str) -> None:
+        """A click waits for its button, so the button can change after it was judged. Wait first, then look again."""
+        if _REF_SELECTOR_RE.match(asked):  # judged from the snapshot, which `_guard_ref` has just compared
+            words = self._names_behind(target, selector, self.CLICK_WAIT_MS)
+        elif self._judged is None or self._judged[0] != asked:
+            return
+        else:
+            words = self._judged[1]
+        if words is None:
+            raise BrowserError(f"click {asked!r} refused: nothing on the page matched it. Look again, then retry.")
+        target.click(selector, timeout=self.CLICK_WAIT_MS, trial=True)
+        new = [w for w in self._names_behind(target, selector, 1500) if w not in words and _label_commits(w)]
+        if new:
+            raise BrowserError(f"click {asked!r} refused: the button now says {new[0][:60]!r}. Look again, then retry.")
 
     def _guard_ref(self, selector: str) -> str:
         """Check that a ref still means what the last snapshot said it meant.
@@ -548,10 +611,7 @@ class BrowserController(NavigationBackend):
 
     def _perform_click(self, selector: str) -> dict:
         self._require_open()
-        if self._unread and selector == self._unread:
-            self._unread = ""
-            raise BrowserError(f"click '{selector}' refused: nothing on the page matched it. Look again, then retry.")
-        selector = self._guard_ref(selector)
+        asked, selector = selector, self._guard_ref(selector)
         target = self._target(selector)
         selector = self._locate(selector)
         # Move the page if a sticky or fixed header is covering the element.
@@ -575,7 +635,11 @@ class BrowserController(NavigationBackend):
         self._refuse_if_unreachable(selector, "click", moved)
         before_sig = self._dom_signature()
         try:
-            target.click(selector, timeout=10000)
+            self._refuse_if_changed(asked, target, selector)
+            target.click(selector, timeout=self.CLICK_WAIT_MS)
+            self._judged = None
+        except BrowserError:
+            raise
         except Exception as exc:
             raise BrowserError(
                 f"click {selector!r} failed: {exc}"
@@ -680,6 +744,15 @@ class BrowserController(NavigationBackend):
         moved = self._uncover_if_occluded(selector, target)
         self._refuse_if_unreachable(selector, "type into", moved)
         try:
+            pressed = target.locator(selector).first.evaluate(
+                "el => {" + _WORDS_JS + "const w = window.__orvimaWords, b = w.press(el);"
+                "return b.matches(w.PRESSABLE) && !el.isContentEditable && "
+                "!w.climb(el, 'textarea,select,[role=textbox],[role=searchbox],[role=combobox]') ? w.names(b) : null }",
+                timeout=10000,
+            )
+            if pressed is not None:
+                # Typing starts with a click, so this would press the button without the approval a click needs.
+                raise BrowserError(f"that is a button or link ({', '.join(pressed)[:80]}), not a text box")
             target.click(selector, timeout=10000)
             self.page.keyboard.type(text, delay=delay)
         except Exception as exc:
@@ -689,6 +762,25 @@ class BrowserController(NavigationBackend):
             raise BrowserError(f"typed into {selector!r} but could not read it back to verify")
         verified = value.strip() == text.strip()
         return {"typed": text, "value": value, "verified": verified, **self._state()}
+
+    def type_focused(self, text: str) -> dict:
+        """Type into whatever has the keyboard. `value` is read before a closing Enter, which may leave the page."""
+        self._require_open()
+        box = self._focused_frame().evaluate_handle(_FOCUSED_JS)
+        if not box.evaluate(
+            "el => !!el && (el.isContentEditable || el.matches('textarea,input,[role=textbox]')) && "
+            "!/^(submit|button|image|reset|checkbox|radio|file|range|color)$/.test(el.type)"
+        ):
+            raise BrowserError("no text box has the keyboard; pass 'ref' or 'selector'")
+        words = text.rstrip("\r\n")
+        try:
+            self.page.keyboard.type(words, delay=_type_delay_ms())
+            value = str(box.evaluate("el => el.isContentEditable ? el.innerText : el.value ?? el.innerText"))
+            if text != words:
+                self.page.keyboard.type(text[len(words):])
+        except Exception as exc:
+            raise BrowserError(f"typing into the focused box failed: {exc}") from exc
+        return {"typed": text, "value": value, "verified": words.strip() in value, **self._state()}
 
     def fill(self, selector: str, text: str) -> dict:
         self._require_open()
@@ -838,7 +930,7 @@ class BrowserController(NavigationBackend):
         (an expired link, a permission prompt) and must not look like a win.
         """
         self._require_open()
-        selector = self._guard_ref(selector)
+        asked, selector = selector, self._guard_ref(selector)
         target = self._target(selector)
         selector = self._locate(selector)
         # Measured before wiring: a download link under a sticky header spent
@@ -848,6 +940,12 @@ class BrowserController(NavigationBackend):
         # the failure is reported as "expired link" when the cause is a header.
         moved = self._uncover_if_occluded(selector, target)
         self._refuse_if_unreachable(selector, "click to download", moved)
+        try:
+            self._refuse_if_changed(asked, target, selector)
+        except BrowserError:
+            raise
+        except Exception:  # noqa: BLE001 - the click below waits again and says what is wrong
+            pass
         try:
             with self.page.expect_download(timeout=timeout_ms) as info:
                 target.click(selector, timeout=10000)

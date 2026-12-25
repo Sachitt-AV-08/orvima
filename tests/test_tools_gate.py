@@ -14,8 +14,9 @@ import pytest
 from orvima import tools
 from orvima.agent import AgentLoop, Session
 from orvima.browser import BrowserController
+from orvima.errors import BrowserError
 from orvima.mcp_guard import McpGuard
-from orvima.sentinel_gate import make_gate, with_label
+from orvima.sentinel_gate import NOTHING_SENT, UNSURE, make_gate, with_label
 
 pytest.importorskip("orvima.sentinel")
 
@@ -124,7 +125,7 @@ def test_a_button_named_by_another_element_is_held(ctl, gate):
 
 
 def test_a_button_that_appears_late_is_not_pressed_unasked(ctl, guard):
-    """The gate waits 1.5 seconds for the button and the click waits 10, so a slow page slips between them."""
+    """A click waits ten seconds for its button, so the gate has to wait for the same one."""
     ctl.page.set_content(
         "<div id=box></div><script>setTimeout(() => { box.innerHTML = "
         "`<button id=b onclick=\"document.title = 'PRESSED'\">Send</button>`; }, 2500)</script>"
@@ -132,6 +133,72 @@ def test_a_button_that_appears_late_is_not_pressed_unasked(ctl, guard):
     result = _click(guard, ctl)
     assert ctl.page.title() != "PRESSED", "Send was pressed and nobody was asked"
     assert result["ok"] is False
+
+
+GROWS_UP = (
+    "<button id=b disabled onclick=\"document.title = 'PRESSED'\">Loading</button>"
+    "<script>setTimeout(() => { b.disabled = false; b.textContent = 'Pay now'; }, 1500)</script>"
+)
+
+
+@pytest.mark.parametrize("by", ["selector", "ref"])
+def test_a_button_that_becomes_pay_while_the_click_waits_is_not_pressed(ctl, guard, by, tmp_path):
+    """The click waits until a button can be pressed, and by then it may say something else."""
+    ctl.page.set_content(GROWS_UP)
+    if by == "selector":
+        result = _click(guard, ctl)
+        again = _click(guard, ctl)
+        assert again["held"] is True, "looking again finds the new words"
+    else:
+        guard = McpGuard(guard.session, trace_dir=tmp_path)  # its own gate knows the last snapshot
+        snap = guard.execute_browser("browse_snapshot", tools.tool_browse_snapshot, ctl)
+        (ref,) = [i["ref"] for i in snap["items"] if i["tag"] == "button"]
+        result = guard.execute_browser("browse_click", tools.tool_browse_click, ctl, None, ref)
+    assert result["ok"] is False and "now says 'Pay now'" in result.get("error", ""), result
+    assert ctl.page.title() != "PRESSED"
+
+
+def test_trying_again_without_looking_again_does_not_get_through(ctl):
+    ctl.page.set_content("<p>empty</p>")
+    ctl.CLICK_WAIT_MS = 200
+    try:
+        with pytest.raises(Exception, match="Timeout"):
+            ctl.words_on_target("#b")
+        ctl.page.set_content(f"<button id=b onclick=\"{DONE}\">Send</button>")
+        for _ in range(2):
+            with pytest.raises(BrowserError, match="Look again"):
+                ctl.click("#b")
+        assert ctl.page.title() != "PRESSED"
+        assert ctl.words_on_target("#b") == ["Send"]
+        ctl.click("#b")
+        assert ctl.page.title() == "PRESSED"
+    finally:
+        del ctl.CLICK_WAIT_MS
+
+
+def test_words_that_change_and_stay_harmless_do_not_stop_a_click(ctl, guard):
+    ctl.page.set_content(
+        f"<button id=b disabled onclick=\"{DONE}\">Skip in 1</button>"
+        "<script>setTimeout(() => { b.disabled = false; b.textContent = 'Skip'; }, 500)</script>"
+    )
+    assert _click(guard, ctl)["ok"] is True
+    assert ctl.page.title() == "PRESSED"
+
+
+def test_other_tools_that_click_do_not_get_around_the_question(ctl, guard):
+    """Downloading and typing both start with a click."""
+    ctl.page.set_content(f"<button id=b onclick=\"{DONE}\"><span id=s>Send</span></button>")
+    assert guard.execute_browser("browse_download", tools.tool_browse_download, ctl, "#b")["held"] is True
+    for selector in ("#b", "#s"):
+        typed = guard.execute_browser("browse_type", tools.tool_browse_type, ctl, "", selector)
+        assert typed["ok"] is False and "button or link (Send)" in typed["error"]
+    assert ctl.page.title() != "PRESSED"
+
+
+def test_the_ai_cannot_say_what_the_button_says(ctl, gate):
+    ctl.page.set_content("<button id=b>Send</button>")
+    assert _verdict(gate, ctl, "browse_click", selector="#b", target_label="Cancel").allowed is False
+    assert _verdict(gate, ctl, "browse_type", text="rm x\n", selector="#b", target_label=NOTHING_SENT).allowed is False
 
 
 # ----------------------------------------------------------------- Enter ----
@@ -176,6 +243,9 @@ def test_enter_is_judged_by_the_button_it_would_press(ctl, gate, page):
         "<form><input id=f><button>Sign in</button></form>",
         "<button id=f>Show more</button>",
         "<p id=f tabindex=0>text</p><button>Send</button>",
+        "<textarea id=f placeholder='Your notes'></textarea>",
+        "<form name=search><input id=f><input type=submit></form>",
+        "<search><input id=f><button>Submit search</button></search>",
     ],
 )
 def test_enter_in_a_search_box_or_on_something_harmless_is_not_held(ctl, gate, page):
@@ -187,6 +257,73 @@ def test_enter_in_a_search_box_with_only_a_picture_on_its_button(ctl, gate):
     """Most search buttons are a bare magnifying glass; it is given the name "Submit" and then held."""
     _focus(ctl, "<form role=search><input id=f type=search><button type=submit><svg></svg></button></form>")
     assert _verdict(gate, ctl, "browse_press", key="Enter").allowed is True, ctl.words_on_target()
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<form role=search><input id=f type=search><button>Search</button><button>Buy now</button></form>",
+        "<form action='/research'><input id=f><button>Send</button></form>",
+        "<form><input id=f name=frequency><button>Order</button></form>",
+    ],
+)
+def test_calling_itself_a_search_does_not_hide_a_risky_button(ctl, gate, page):
+    _focus(ctl, page)
+    assert _verdict(gate, ctl, "browse_press", key="Enter").allowed is False, ctl.words_on_target()
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<div id=f contenteditable aria-label='Message #general'></div><button>Emoji</button>",
+        "<textarea id=f placeholder='संदेश लिखें'></textarea>",
+        "<input id=f placeholder='Type here'>",
+        "<form><input id=f></form>",
+        "<div><textarea id=f></textarea><button><svg></svg></button></div>",
+    ],
+    ids=["no-send-button", "hindi", "one-line", "form-without-button", "nameless-button"],
+)
+def test_when_it_is_not_clear_whether_enter_sends_a_person_is_asked(ctl, gate, page):
+    _focus(ctl, page)
+    assert UNSURE in ctl.words_on_target()
+    verdict = _verdict(gate, ctl, "browse_press", key="Enter")
+    assert verdict.allowed is False and "may send" in verdict.reason
+
+
+def test_send_is_found_behind_a_long_row_of_emoji(ctl, gate):
+    _focus(ctl, f"<div><textarea id=f></textarea>{'<button>Emoji</button>' * 40}<button>Send</button></div>")
+    assert _verdict(gate, ctl, "browse_press", key="Enter").allowed is False
+
+
+def _type(guard, ctl, text):
+    return guard.execute_browser("browse_type", tools.tool_browse_type, ctl, text)
+
+
+def test_typing_and_enter_in_the_box_with_the_keyboard_is_judged_by_that_box(ctl, guard):
+    _focus(ctl, f"<form role=search onsubmit=\"{DONE}\"><input id=f type=search><button>Search</button></form>")
+    typed = _type(guard, ctl, "blue shoes\n")
+    assert typed["ok"] is True and typed["value"] == "blue shoes" and typed["verified"] is True
+    assert ctl.page.title() == "PRESSED"
+
+    for button, box in (("Send", "input"), ("<svg></svg>", "textarea")):
+        _focus(ctl, f"<div><{box} id=f></{box}><button>{button}</button></div>")
+        assert _type(guard, ctl, "hello\n")["held"] is True
+        assert ctl.page.locator("#f").input_value() == ""
+        assert _type(guard, ctl, "hello")["value"] == "hello", "without Enter nothing is sent"
+
+
+def test_only_one_enter_at_the_end_can_be_judged(ctl, guard):
+    page = "<form role=search><input id=f type=search></form>"
+    for text in ("a\nb", "a\n\n", "\n\n", "a\nb\n"):
+        _focus(ctl, page)
+        assert _type(guard, ctl, text)["held"] is True, repr(text)
+
+
+def test_typing_with_nothing_to_type_in_is_an_error(ctl, guard):
+    ctl.page.set_content("<button id=f>Send</button>")
+    assert "no text box has the keyboard" in _type(guard, ctl, "x")["error"]
+    ctl.page.locator("#f").focus()
+    assert "no text box has the keyboard" in _type(guard, ctl, " ")["error"]
 
 
 def test_enter_inside_a_frame_is_judged_too(ctl, gate):
@@ -389,6 +526,26 @@ def test_a_button_that_changes_while_the_loop_waits_is_not_clicked():
     assert page.clicked == [], "the yes was for Send, and Delete account was clicked"
 
 
+def test_a_recipe_does_not_press_a_button_that_changed_while_it_waited():
+    from orvima.errands.core import ApprovalRequest
+    from orvima.errands.orvima_bridge import GateApprover, OrvimaBrowser
+
+    page, gate = _Page("Send"), make_gate(classifier_mode="off")
+    approver = GateApprover(gate, "s1", timeout=5, poll=0.01, browser=OrvimaBrowser(page))
+    request = ApprovalRequest(step_id="s", tool="browse_click", args={"selector": "#b"}, risk="outward", reason="r")
+    answers: list[bool] = []
+    for changed in ("Send", "Delete account"):
+        page.label = "Send"
+        thread = threading.Thread(target=lambda: answers.append(approver(request)), daemon=True)
+        thread.start()
+        asked = _asked(gate, thread)
+        page.label = changed
+        approver.resolve(asked.id, True)
+        thread.join(5)
+    assert answers == [True, False]
+    assert gate._approval_memory == {}, "each yes is used up"
+
+
 # ------------------------------------------------------ pages that break ----
 
 
@@ -404,7 +561,8 @@ class _Broken:
 )
 def test_a_page_that_raises_does_not_crash_the_gate(browser, gate):
     for tool, args in (("browse_click", {"selector": "#b"}), ("browse_press", {"key": "Enter"})):
-        assert with_label(browser, tool, args) == args
+        unread = isinstance(browser, _Broken) and tool == "browse_press"
+        assert with_label(browser, tool, args) == {**args, **({"target_label": UNSURE} if unread else {})}
         assert gate.check(tool, with_label(browser, tool, args)).risk
     named = with_label(browser, "browse_click", {"selector": "text=Delete account"})
     assert gate.check("browse_click", named).allowed is False, "the selector's own words still count"
