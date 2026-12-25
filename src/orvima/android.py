@@ -877,7 +877,9 @@ def run_android_goal(
                 "instant": True,
                 "device": res.get("device", device),
                 "steps": 1,
-                "summary": res.get("error") or f"Executed {tool_name} instantly.",
+                "summary": res.get("error") or (
+                    f"Opened {args['url']}." if tool_name == "android_open_url" else f"Executed {tool_name} instantly."
+                ),
                 "history": [{"step": 1, "tool": tool_name, "args": args, "result": res}],
             }
 

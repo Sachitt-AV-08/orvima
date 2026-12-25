@@ -31,9 +31,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote_plus, unquote_plus
 
 from . import device_approvals, front_window, window_only
 from .api_access import APPROVAL_PAGE_REFUSED
+from .instant_grammar import BROWSERS, SEARCH
 
 #: The window the user talks to a live run from. The brain is never shown it.
 TALKING_FROM: contextvars.ContextVar[Any] = contextvars.ContextVar("orvima_talking_from", default=None)
@@ -107,8 +109,12 @@ _DESKTOP_BRAIN_PROMPT = (
     'Add "failed": true to the second if the goal was not reached. '
     "Use desktop_open(target=...) to launch apps (notepad, calc, chrome, msedge, explorer, settings) "
     "or open websites (https://www.youtube.com, https://google.com). "
-    "Once desktop_open returns ok=true (or a single-step action succeeds and no further action is needed), "
-    "immediately return {\"done\": true, \"summary\": \"...\"} without repeating the same tool call. "
+    "To look for something on a website, open its search address, for example desktop_open(target="
+    "'https://www.youtube.com/results?search_query=lofi+beats'); add play='lofi beats' to start the first video. "
+    "Add browser='brave' (or chrome, edge, firefox) when the user names one. "
+    "Opening is the whole job only when nothing else was asked: if the goal also names something to find, play, "
+    "write or click, go on until that is done. When all of it is done, "
+    "return {\"done\": true, \"summary\": \"...\"} without repeating the same tool call. "
     "The screenshot shows only the window in front; the rest of the screen is black on purpose. "
     "Keys go to that window. If it is not the app you mean, use desktop_open. "
     "desktop_open('notepad') starts an empty note; notes from before are in its other tabs. "
@@ -800,6 +806,23 @@ def desktop_scroll(delta: int = -3, x: int | None = None, y: int | None = None, 
     return peer_input(peer_id, "scroll", {"delta": delta, "x": x, "y": y})
 
 
+_SITE_NAMES = {"youtube": "YouTube", "google": "Google", "wikipedia": "Wikipedia", "github": "GitHub"}
+
+
+def _first_video(words: str) -> dict[str, str] | None:
+    """The first YouTube video for these words, or None when YouTube could not be asked."""
+    from .media import youtube_search  # noqa: PLC0415
+
+    try:
+        rows = youtube_search(words, limit=1).get("results") or []
+    except Exception:  # noqa: BLE001 - the search page is opened instead
+        return None
+    url = str(rows[0].get("url") or "") if rows else ""
+    if not re.match(r"https://(?:www\.)?youtube\.com/", url):
+        return None
+    return {"url": url, "title": str(rows[0].get("title") or words)}
+
+
 def desktop_open(
     target: str = "",
     peer_id: str = "local:desktop",
@@ -807,8 +830,14 @@ def desktop_open(
     app: str = "",
     url: str = "",
     name: str = "",
+    browser: str = "",
+    play: str = "",
 ) -> dict[str, Any]:
-    """Open an application (e.g. notepad, calc, chrome) or URL (e.g. https://youtube.com) on the desktop."""
+    """Open an application (e.g. notepad, calc, chrome) or URL (e.g. https://youtube.com) on the desktop.
+
+    `browser` opens the URL in that browser: brave, chrome, edge, firefox, opera or vivaldi.
+    `play` is a video to look for on YouTube; the first one found is opened, else the search itself.
+    """
     pid = (peer_id or "local:desktop").strip()
     if pid not in ("local", "local:desktop"):
         return {"ok": False, "error": f"desktop_open only supported on local:desktop (got {pid!r})"}
@@ -829,19 +858,45 @@ def desktop_open(
         "edge": "msedge.exe",
         "chrome": "chrome.exe",
         "terminal": "wt.exe",
+        **BROWSERS,
     }
     resolved = shortcuts.get(low, raw)
+    said = ""
+    if play:
+        video = _first_video(play)
+        if video:
+            resolved, said = video["url"], f"Playing \u201c{video['title']}\u201d from YouTube."
+        elif "://" not in resolved or low == "youtube":
+            resolved = SEARCH["youtube"] + quote_plus(play)
+    searched = next((site for site, start in SEARCH.items() if resolved.startswith(start)), "")
+    if searched:
+        what = unquote_plus(resolved[len(SEARCH[searched]):])
+        said = f"Searched {_SITE_NAMES[searched]} for \u201c{what}\u201d."
     if re.match(r"^[a-z0-9.-]+\.(com|org|net|io|in|dev|ai)(/.*)?$", resolved, re.I):
         resolved = f"https://{resolved}"
+    program = BROWSERS.get(browser.strip().lower().removesuffix(".exe"), "")
+    if browser and not program:
+        return {"ok": False, "error": f"{browser!r} is not a browser this can open. Use one of: {', '.join(BROWSERS)}"}
+    if program and not re.match(r"https?://", resolved, re.I):
+        return {"ok": False, "error": "browser goes with a web address in target"}
+    if program:
+        said = (said or f"Opened {resolved}.").removesuffix(".") + f" in {browser.strip().capitalize()}."
+
     def start() -> None:
-        if os.name == "nt":
+        if program and os.name == "nt":
+            os.startfile(program, "open", resolved)  # noqa: S606
+        elif program:
+            subprocess.Popen([program.removesuffix(".exe"), resolved])
+        elif os.name == "nt":
             os.startfile(resolved)  # noqa: S606
         else:
             subprocess.Popen(["xdg-open", resolved])
 
     try:
-        front, came = front_window.open_and_wait(start, "" if "://" in resolved else resolved)
+        front, came = front_window.open_and_wait(start, program or ("" if "://" in resolved else resolved))
         opened = {"ok": True, "opened": resolved, "peer_id": pid}
+        if said:
+            opened["said"] = said
         if came and front:
             opened["window_in_front"] = front.title
             if resolved == "notepad.exe" and _on_an_empty_note(front) is False:
@@ -1000,20 +1055,22 @@ def _hold(
     return device_approvals.hold(tool, args, asked, back_then_resume)
 
 
-def _only_opens(goal: str) -> bool:
-    """Whether opening something is the whole job, so the run can stop there.
+_LITTLE_WORDS = frozenset("the a an my up app application program website site page please for me now".split())
+
+
+def _only_opens(goal: str, opened: str) -> bool:
+    """Whether what was opened is everything that was asked for, so the run can stop there.
 
     Going by length alone ended "Make Northlight's invoice from my notes" the
-    moment Notepad was open.
+    moment Notepad was open, and "open rick rolling on youtube" at YouTube's front page.
     """
     words = re.findall(r"[a-z']+", goal.lower())
     while words and words[0] in ("please", "hey", "orvima", "can", "could", "you"):
         words.pop(0)
-    return (
-        0 < len(words) <= 6
-        and words[0] in ("open", "launch", "start")
-        and not {"and", "then", "to"} & set(words)
-    )
+    if not 0 < len(words) <= 6 or words[0] not in ("open", "launch", "start") or {"and", "then", "to"} & set(words):
+        return False
+    have = [w for w in re.findall(r"[a-z']+", opened.lower()) if len(w) > 2]
+    return all(any(w.startswith(h) or h.startswith(w) for h in have) for w in words[1:] if w not in _LITTLE_WORDS)
 
 
 def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
@@ -1141,7 +1198,7 @@ def run_remote_brain_goal(
                 res = fn(**args)
                 entry = {"step": 1, "tool": tool_name, "args": args, "result": res}
                 summary = (
-                    f"Opened {res.get('opened', args.get('target', 'target'))}."
+                    (res.get("said") or f"Opened {res.get('opened', args.get('target', 'target'))}.")
                     if tool_name == "desktop_open" and res.get("ok")
                     else (res.get("error") or f"Executed {tool_name} instantly.")
                 )
@@ -1395,12 +1452,13 @@ def run_remote_brain_goal(
         history.append({"kind": "tool", "tool": tool_name, "args": as_said, "result": shown})
         if control is not None:
             control.did(entry)
-        if tool_name == "desktop_open" and res.get("ok") and _only_opens(goal):
+        came_up = f"{args.get('target')} {res.get('opened')} {args.get('browser', '')}"
+        if tool_name == "desktop_open" and res.get("ok") and _only_opens(goal, came_up):
             return {
                 "ok": True,
                 "peer_id": pid,
                 "steps": step,
-                "summary": f"Opened {res.get('opened', 'target')}.",
+                "summary": res.get("said") or f"Opened {res.get('opened', 'target')}.",
                 "history": steps_log,
             }
         if queued and res.get("ok"):

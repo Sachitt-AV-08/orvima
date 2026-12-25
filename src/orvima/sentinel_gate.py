@@ -211,7 +211,7 @@ _DANGEROUS_TEXT = re.compile(
 _KNOWN_APPS = frozenset(
     {
         "youtube", "google", "github", "calculator", "calc", "notepad", "settings", "explorer", "files",
-        "edge", "chrome", "msedge", "spotify", "discord",
+        "edge", "chrome", "msedge", "spotify", "discord", "brave", "firefox", "opera", "vivaldi",
     }
 )
 _WEB_TARGET = re.compile(r"^(https?://\S+|[a-z0-9.-]+\.(com|org|net|io|in|dev|ai)(/\S*)?)$", re.I)
