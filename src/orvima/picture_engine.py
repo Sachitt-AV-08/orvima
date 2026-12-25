@@ -28,7 +28,7 @@ _PICTURES = (
 _MOVEMENT = (
     "wangfuyun/AnimateLCM",
     "3d4d00fc113225e1040f4d3bec504b6ec750c10c",
-    ("config.json", "diffusion_pytorch_model.fp16.safetensors", "AnimateLCM_sd15_t2v_lora.safetensors"),
+    ("config.json", "diffusion_pytorch_model.fp16.safetensors"),
 )
 _AVOID = "blurry, deformed, extra fingers, watermark, text, low quality"
 FRAMES = 16
@@ -111,8 +111,6 @@ def make(request: dict[str, Any]) -> dict[str, Any]:
         adapter = MotionAdapter.from_pretrained(movement, variant="fp16", torch_dtype=torch.float16)
         pipe = AnimateDiffPipeline.from_pipe(pipe, motion_adapter=adapter, torch_dtype=torch.float16)
         pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config, beta_schedule="linear")
-        pipe.load_lora_weights(str(movement), weight_name=_MOVEMENT[2][2], adapter_name="lcm")
-        pipe.set_adapters(["lcm"], [0.8])
         pipe.vae.enable_slicing()
         pipe.enable_model_cpu_offload()
         images = pipe(

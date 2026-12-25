@@ -52,7 +52,6 @@ image = [
   "transformers>=4.44",
   "accelerate>=0.33",
   "safetensors>=0.4",
-  "peft>=0.12",
 ]
 saas = ["psutil>=5.9"]
 dev = [
