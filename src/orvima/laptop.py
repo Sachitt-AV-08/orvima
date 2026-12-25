@@ -187,15 +187,28 @@ def start_with_windows(on: bool) -> None:
 
 
 def _picture() -> Any:
-    """The Orvima mark, drawn at a size that stays sharp when Windows shrinks it."""
+    """The Orvima mark: a ring with a gap, and the step that waits in it for your yes.
+
+    Drawn at a size that stays sharp when Windows shrinks it. The same shape as ``web/public/icon.svg``.
+    """
+    from math import cos, radians, sin  # noqa: PLC0415
+
     from PIL import Image, ImageDraw  # noqa: PLC0415
 
     size = 256
     image = Image.new("RGBA", (size * 2, size * 2), (0, 0, 0, 0))
     pen, u = ImageDraw.Draw(image), size * 2 / 128
     pen.rounded_rectangle((0, 0, 128 * u - 1, 128 * u - 1), 30 * u, fill="#06282c")
-    pen.ellipse((25.5 * u, 25.5 * u, 102.5 * u, 102.5 * u), outline="#ffffff", width=round(13 * u))
-    pen.ellipse((52.5 * u, 52.5 * u, 75.5 * u, 75.5 * u), fill="#ff7440")
+
+    def dot(angle: float, radius: float, colour: str) -> None:
+        x, y = 64 + 33 * cos(radians(angle)), 64 + 33 * sin(radians(angle))
+        pen.ellipse(((x - radius) * u, (y - radius) * u, (x + radius) * u, (y + radius) * u), fill=colour)
+
+    edge = 33 + 6.8  # the arc is drawn inwards from its outer edge
+    pen.arc(((64 - edge) * u, (64 - edge) * u, (64 + edge) * u, (64 + edge) * u), -5, 275, "#ffffff", round(13.6 * u))
+    dot(-5, 6.8, "#ffffff")
+    dot(-85, 6.8, "#ffffff")
+    dot(-45, 10.2, "#ff7440")
     return image.resize((size, size), Image.LANCZOS)
 
 

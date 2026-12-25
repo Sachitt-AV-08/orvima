@@ -37,8 +37,8 @@ export function Icon({ n, className }: { n: IconName; className?: string }) {
 export function Ring() {
   return (
     <svg viewBox="0 0 64 64" aria-hidden="true">
-      <circle cx="32" cy="32" r="25" stroke="currentColor" strokeWidth="10" fill="none" />
-      <circle cx="32" cy="32" r="9.5" fill="currentColor" />
+      <path d="M56.9 29.82A25 25 0 1 1 34.18 7.1" stroke="currentColor" strokeWidth="10.3" strokeLinecap="round" fill="none" />
+      <circle cx="49.68" cy="14.32" r="7.7" fill="#ff7440" />
     </svg>
   );
 }
