@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.4.0] - 2026-12-24
 
 ### Added
+- Nila, a colleague for meetings: listens on your PC, keeps the notes, drafts the work, answers by name and shows ideas as
+  slides. Nothing is sent until you press Send. Open it with Meeting in Orvima Chat
 - Orvima as a laptop app for Windows: its own window, an icon by the clock, and an installer that needs neither Python nor
   an administrator (`packaging/laptop`). Every action on its server needs a password made for that run
 - `orvima serve` now opens Orvima Chat. The control page has moved from `/` to `/control`

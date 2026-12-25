@@ -80,6 +80,15 @@ orvima media setup
 
 On an 8 GB laptop card a picture takes about half a minute and a clip about a minute. The models' own check for explicit pictures stays on.
 
+### Nila, for meetings
+
+Press **Meeting** in Orvima Chat. Nila listens through your microphone and keeps three lists that everyone can see: what was decided, what is to be done, and what is still open. Ask for a quote or a mail and Nila drafts it while you talk. Say "Nila, what have we decided?" and it answers aloud, or ask for ideas and it shows them as slides.
+
+- Nothing is sent by voice. A draft goes out only when you press Send
+- Speech becomes text on your computer (faster-whisper). The AI you chose reads that text. Nila's spoken words go to Microsoft's voice service
+- It needs the voice extra and an AI key
+- This is a first version. It has been tested with recorded practice meetings, not yet with a room full of people, and it can't hear you while it is speaking
+
 ## How it knows when to stop
 
 Sentinel checks each step before it happens. Reading a page or typing a word goes straight through. Sending, paying, deleting or running something waits for you.
