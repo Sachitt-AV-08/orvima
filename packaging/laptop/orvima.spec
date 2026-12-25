@@ -12,7 +12,7 @@ BUILD = Path(SPECPATH) / "build"
 datas, binaries, hidden = [], [], collect_submodules("orvima")
 for part in ("chat_page", "models", "templates"):
     datas.append((str(ROOT / "src" / "orvima" / part), f"orvima/{part}"))
-for name in ("call_room.html", "picture_engine.py"):  # the second runs in another Python, which needs the file
+for name in ("call_room.html", "meeting.html", "picture_engine.py"):  # the last runs in another Python, which needs the file
     datas.append((str(ROOT / "src" / "orvima" / name), "orvima"))
 for name in ("playwright", "yt_dlp", "faster_whisper"):
     more = collect_all(name)

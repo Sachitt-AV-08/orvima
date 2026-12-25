@@ -142,3 +142,12 @@ def test_a_copy_with_another_folder_is_not_the_same_orvima(monkeypatch, tmp_path
 def test_uninstalling_never_closes_every_program_called_orvima():
     script = (Path(__file__).parents[1] / "packaging/laptop/orvima.iss").read_text(encoding="utf-8")
     assert "/IM " not in script  # `orvima serve` is an orvima.exe too
+
+
+def test_the_installer_carries_every_page_the_program_opens():
+    """A page left out of the recipe only shows up as a dead button on somebody else's computer."""
+    root = Path(__file__).resolve().parents[1]
+    recipe = (root / "packaging" / "laptop" / "orvima.spec").read_text(encoding="utf-8")
+    pages = [p.name for p in (root / "src" / "orvima").glob("*.html")]
+    assert "meeting.html" in pages
+    assert [name for name in pages if f'"{name}"' not in recipe] == []
