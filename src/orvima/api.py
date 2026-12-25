@@ -9,6 +9,7 @@ import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from sse_starlette.sse import EventSourceResponse
@@ -269,13 +270,16 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
         async def gen():
             try:
-                sess.maybe_frame(force=True)
-                for row in sess.transcript:
+                # On another thread: a page that is still loading would hold up every other request.
+                await run_in_threadpool(sess.maybe_frame, force=True)
+                for row in list(sess.transcript):
                     yield _sse({"type": "log", "row": row})
                 yield _sse({"type": "status", "status": sess.status})
                 while True:
                     while q:
                         yield _sse(q.pop(0))
+                    if sess not in store.list():  # deleted: nothing more will come
+                        return
                     await _yield_()
             finally:
                 sess.bus.unsubscribe(q)

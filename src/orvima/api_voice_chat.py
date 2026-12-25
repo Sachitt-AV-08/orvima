@@ -331,8 +331,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                     },
                 ) as resp:
                     if resp.status_code >= 400:
-                        err = await resp.aread()
-                        yield json.dumps({"type": "error", "detail": err.decode("utf-8", errors="ignore")}) + "\n"
+                        await resp.aread()
+                        yield json.dumps({"type": "error", "detail": _why(resp)}) + "\n"
                         return
                     async for line in resp.aiter_lines():
                         if not line.strip():
@@ -347,7 +347,17 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                         except Exception:
                             yield line + "\n"
 
-        return StreamingResponse(_stream_ndjson(), media_type="application/x-ndjson")
+        async def _told():
+            """The answer has already begun, so a failure has to be said inside it."""
+            try:
+                async for row in _stream_ndjson():
+                    yield row
+            except HTTPException as exc:
+                yield json.dumps({"type": "error", "detail": str(exc.detail)}) + "\n"
+            except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                yield json.dumps({"type": "error", "detail": f"voice worker unavailable at {worker}: {exc}"}) + "\n"
+
+        return StreamingResponse(_told(), media_type="application/x-ndjson")
 
     @app.post("/api/voice/converse", dependencies=[Depends(_require_token)])
     async def voice_converse_proxy(

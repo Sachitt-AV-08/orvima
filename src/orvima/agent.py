@@ -50,6 +50,9 @@ class EventBus:
         event = {**event, "ts": time.time()}
         with self._lock:
             for q in self._queues:
+                if event.get("type") == "frame":
+                    # A watcher that cannot keep up needs only the newest picture.
+                    q[:] = [e for e in q if e.get("type") != "frame"]
                 q.append(event)
 
 
