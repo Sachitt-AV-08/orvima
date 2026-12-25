@@ -117,7 +117,7 @@ def test_youtube_transcript_and_music_play_mocked(monkeypatch, tmp_path) -> None
     import os
     from pathlib import Path
 
-    def _fake_subproc(cmd, capture_output=False, text=False, timeout=60):
+    def _fake_subproc(cmd, capture_output=False, text=False, timeout=60, encoding=None, errors=None):
         class _Res:
             returncode = 0
             stderr = ""
@@ -141,6 +141,7 @@ def test_youtube_transcript_and_music_play_mocked(monkeypatch, tmp_path) -> None
         if "-x" in cmd:
             out_mp3 = Path(cmd[cmd.index("-o") + 1])
             out_mp3.write_bytes(b"ID3")
+            r.stdout = f"{out_mp3}\n"  # yt-dlp prints where the song ended up
             return r
         return r
 
@@ -159,4 +160,4 @@ def test_youtube_transcript_and_music_play_mocked(monkeypatch, tmp_path) -> None
     else:
         monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: None)
     mp = media.music_play("https://youtube.com/watch?v=dQw4w9WgXcQ")
-    assert mp["ok"] is True
+    assert mp["ok"] is True and Path(mp["file"]).read_bytes() == b"ID3"

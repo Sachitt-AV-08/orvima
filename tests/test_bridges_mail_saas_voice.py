@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email.message
 import smtplib
+import ssl
 import threading
 import time
 from pathlib import Path
@@ -91,8 +92,8 @@ def test_mail_send_and_read_with_stubs(monkeypatch) -> None:
         def __exit__(self, *a):
             return False
 
-        def starttls(self):
-            pass
+        def starttls(self, context=None):
+            assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
 
         def login(self, u, p):
             pass
@@ -120,14 +121,15 @@ def test_mail_send_and_read_with_stubs(monkeypatch) -> None:
     raw_bytes = raw_msg.as_bytes()
 
     class _FakeIMAP:
-        def __init__(self, host, port, timeout=30):
-            pass
+        def __init__(self, host, port, timeout=30, ssl_context=None):
+            assert ssl_context.verify_mode == ssl.CERT_REQUIRED and ssl_context.check_hostname
 
         def login(self, u, p):
             pass
 
-        def select(self, box):
-            pass
+        def select(self, box, readonly=False):
+            assert readonly, "reading must not mark mail as read"
+            return ("OK", [b"1"])
 
         def search(self, _cs, _q):
             return ("OK", [b"1"])
@@ -143,7 +145,9 @@ def test_mail_send_and_read_with_stubs(monkeypatch) -> None:
     assert read_res["ok"] is True and read_res["messages"][0]["subject"] == "Hello"
 
 
-def test_voice_and_voice_call_tools_with_stubs(monkeypatch, tmp_path: Path) -> None:
+def test_voice_and_voice_call_tools_with_stubs(monkeypatch, tmp_path: Path, no_real_devices) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(voice_call, "_active_call", None)
     monkeypatch.setattr(voice, "_EDGE_AVAILABLE", True)
     monkeypatch.setattr(voice, "_AUDIO_AVAILABLE", True)
     monkeypatch.setattr(voice, "_generate_audio_bytes", lambda text, v, r, emotion=None: b"RIFF0000")
@@ -173,18 +177,18 @@ def test_voice_and_voice_call_tools_with_stubs(monkeypatch, tmp_path: Path) -> N
 
     # voice_call tools
     monkeypatch.setattr(voice_call, "_AUDIO_AVAILABLE", True)
-    monkeypatch.setattr(voice_call, "_record_audio", lambda duration=5.0: np.ones(1600, dtype=np.float32) * 0.2)
-    monkeypatch.setattr(voice_call, "_transcribe", lambda audio, language="en": "goodbye")
+    loud = np.ones(1600, dtype=np.float32) * 0.2
+    monkeypatch.setattr(voice_call, "_record_audio", lambda duration=5.0: loud)
+    monkeypatch.setattr(voice_call, "_record_turn", lambda *_a, **_k: loud)
+    monkeypatch.setattr(voice_call, "_heard", lambda _audio, _language: {"ok": True, "transcript": "goodbye"})
 
     assert voice_call.voice_call_speak("Hi")["ok"] is True
     listened = voice_call.voice_call_listen(duration=0.1)
     assert listened["ok"] is True and listened["transcript"] == "goodbye"
-    assert "Hello" in voice_call._route_intent("hello")
-    assert "help" in voice_call._route_intent("what can you do")
-    assert "time" in voice_call._route_intent("what time is it")
 
     local = voice_call.voice_call_local(max_turns=1, greeting="Hi")
     assert local["ok"] is True
+    assert [t["text"] for t in local["transcript"]][:2] == ["Hi", "goodbye"]
     assert voice_call.voice_call_status()["ok"] is True
     assert voice_call.voice_call_transcript()["ok"] is True
     assert voice_call.voice_call_hangup()["ok"] is True
@@ -219,12 +223,10 @@ def test_voice_and_voice_call_tools_with_stubs(monkeypatch, tmp_path: Path) -> N
     rec = voice_call.voice_call_record(duration=0.1, output_path=str(tmp_path / "rec.wav"))
     assert rec["ok"] is True and Path(rec["path"]).exists()
 
-    import webbrowser
-
-    monkeypatch.setattr(webbrowser, "open", lambda _u: True)
-    rtc = voice_call.voice_call_webrtc("https://signal.example")
-    assert rtc["ok"] is True
-    Path(rtc["page"]).unlink(missing_ok=True)
+    monkeypatch.setattr(voice_call, "_is_call_page", lambda _url: True)
+    rtc = voice_call.voice_call_webrtc(signal_url="https://signal.example")
+    assert rtc["ok"] is True and "signal.example" in rtc["link"]
+    assert len(no_real_devices) == 1, "one page is opened"
 
 
 def test_media_and_whatsapp_fallbacks(monkeypatch, tmp_path: Path) -> None:
@@ -235,12 +237,13 @@ def test_media_and_whatsapp_fallbacks(monkeypatch, tmp_path: Path) -> None:
 
     def _fake_run(cmd, **_kw):
         if "-x" in cmd:
-            (Path.home() / ".orvima" / "media").mkdir(parents=True, exist_ok=True)
-            (Path.home() / ".orvima" / "media" / "audio.mp3").write_bytes(b"MP3")
-            return type("P", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+            song = Path(cmd[cmd.index("-o") + 1]).parent / "1.mp3"
+            song.write_bytes(b"MP3")
+            return type("P", (), {"returncode": 0, "stdout": f"{song}\n", "stderr": ""})()
         line = json.dumps({"title": "Song", "url": "https://yt/1", "id": "1", "duration": 60, "channel": "C"})
         return type("P", (), {"returncode": 0, "stdout": line + "\n", "stderr": ""})()
 
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(subprocess, "run", _fake_run)
     monkeypatch.setattr("os.startfile", lambda _p: None, raising=False)
     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: None)
