@@ -47,15 +47,17 @@ _active_call = None
 _call_lock = threading.Lock()
 
 
-def _get_whisper_model(model_size: str = "base"):
+def _get_whisper_model():
     """Lazy-load the faster-whisper model."""
     if not _WHISPER_AVAILABLE:
         raise RuntimeError("faster-whisper is not installed: pip install faster-whisper")
     global _whisper_model
+    # OpenAI's Whisper, run on this computer. "tiny" and "base" are quicker, "medium" hears more.
+    size = os.environ.get("ORVIMA_WHISPER_MODEL", "small")
     with _whisper_lock:
         if _whisper_model is None:
             try:
-                _whisper_model = WhisperModel(model_size, device="cpu", compute_type="int8")
+                _whisper_model = WhisperModel(size, device="cpu", compute_type="int8")
             except Exception as exc:
                 raise RuntimeError(f"Failed to load whisper model: {exc}") from None
     return _whisper_model
@@ -128,7 +130,9 @@ def _transcribe(audio: np.ndarray, sample_rate: int = 16000, language: str = "en
 
 
 def _transcribe_with_language(audio: np.ndarray, language: str = "") -> tuple[str, str]:
-    segments, info = _get_whisper_model().transcribe(audio, language=language or None, beam_size=1, vad_filter=True)
+    segments, info = _get_whisper_model().transcribe(
+        audio, language=language or None, beam_size=1, vad_filter=True, hotwords="Orvima"
+    )
     return " ".join(seg.text.strip() for seg in segments).strip(), str(getattr(info, "language", language) or "")
 
 
@@ -248,8 +252,8 @@ _CALL_MANNERS = (
 )
 
 
-def _answer(turns: list[dict]) -> str:
-    """What the user's own AI model says next."""
+def _answer(turns: list[dict], *, provider: str = "auto", api_key: str = "", saved_keys: bool = True) -> str:
+    """What the user's own AI model says next. `saved_keys`: may this caller use the owner's free AI keys?"""
     system = _CALL_MANNERS.format(now=time.strftime("%A %d %B %Y, %H:%M"))
     said = "\n".join(f"{'Them' if t['role'] == 'user' else 'You'}: {t['text']}" for t in turns[-12:])
     ask = f"The conversation so far:\n{said}\n\nSay your next turn, and only that."
@@ -257,11 +261,11 @@ def _answer(turns: list[dict]) -> str:
     from .pool import shared_pool  # noqa: PLC0415
 
     try:
-        pool = shared_pool()
+        pool = shared_pool() if saved_keys and not api_key else None
         if pool:
             reply = pool.ask(system, ask)
         else:
-            protocol, base, key, model = resolve_chat_backend()
+            protocol, base, key, model = resolve_chat_backend(provider=provider, api_key=api_key)
             if not base:
                 return "I heard you, but no AI model is set up, so I can't answer. You can add a free one in a minute."
             planner = LLMPlanner(base=base, key=key or "none", model=model, provider=protocol, structured_json=False)

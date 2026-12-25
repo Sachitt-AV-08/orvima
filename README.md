@@ -15,7 +15,7 @@ It is free, open source and runs on your own machine.
 
 **Connect the AI you already have.** Orvima is an MCP server, so Claude, Cursor, VS Code and others can use its tools. See [Connect your AI app](#connect-your-ai-app).
 
-**Talk to it in Orvima Chat.** One box with five modes: Chat, Device, 3D Model, Image, and Video & Voice. Type, or press Call and speak. Previews open beside the conversation. Try it at [orvima.in/chat](https://orvima.in/chat/), or point it at your own Orvima in Settings.
+**Talk to it in Orvima Chat.** One box with five modes: Chat, Device, 3D Model, Image, and Video & Voice. Type, or press Call and speak. Previews open beside the conversation. Try it at [orvima.in/chat](https://orvima.in/chat/), or point it at your own Orvima in Settings. With the voice extra installed, Call works on your own computer: Whisper listens, your AI model answers, and Orvima speaks.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ python -m pip install -e ".[mcp]"
 
 ## What you can ask for
 
-87 tools are there by default, and 105 with the voice extra. An AI picks the ones a job needs.
+88 tools are there by default, and 106 with the voice extra. An AI picks the ones a job needs.
 
 | Ask it to | Tools | What you need |
 |---|---|---|
@@ -58,15 +58,27 @@ python -m pip install -e ".[mcp]"
 | **Use your Android phone**: open apps, tap, type, read notifications | 19 `android_*` | A connected phone. Early preview |
 | **Use apps on your PC**: open, read the window, click, type | 6 `desktop_*` | New. Tried on Windows 11 so far |
 | **Read pictures, scans and video** | 11 `vision_*` | [Tesseract](https://github.com/tesseract-ocr/tesseract). Runs offline |
-| **Send and read messages** | 5 `whatsapp_*`, 2 `mail_*` | WhatsApp Desktop with `parley-wa`; your mail server settings |
-| **Talk, listen and make calls** | 18 more `voice_*`, plus 2 for phone calls | The voice extra: `pip install -e ".[voice]"`. Phone calls need your own Twilio account, which charges you |
-| **Make 3D models, images and video** | 4 `media_*` | Forma for 3D; a graphics card for images and video |
+| **Send and read messages**, or save a mail as a draft | 5 `whatsapp_*`, 3 `mail_*` | WhatsApp Desktop with [parley](https://github.com/Sachitt-AV-08/parley); your mail server settings |
+| **Talk, listen and make calls** | 18 more `voice_*`, plus 2 for phone calls | The voice extra: `pip install -e ".[voice]"`. Group calls run in the browser, for up to 8 people, free. Calls to phone numbers need your own Twilio account, which charges you |
+| **Make 3D models, images and video** | 4 `media_*` | Forma for 3D. For images and two-second clips, an NVIDIA card with 6 GB or more: see [Pictures and clips](#pictures-and-clips) |
 | **Find videos and music** | 2 `youtube_*`, 2 `music_*` | Internet |
 | **Do maths and convert units** | 5 `math_*`, `unit_convert`, `science_constants` | Nothing |
 | **Follow a reviewed recipe** (Errands) | 2 `goal_*` | Nothing |
 | **Check how risky a step is** (Sentinel) | 3 `gate_*` | Nothing |
 
 Every tool is described in [docs/api.md](docs/api.md).
+
+### Pictures and clips
+
+They are made on your own computer, with free models, and nothing is sent anywhere. Install PyTorch for your card, then the extra, then fetch the models once (about 4.5 GB):
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu128
+pip install -e ".[image]"
+orvima media setup
+```
+
+On an 8 GB laptop card a picture takes about half a minute and a clip about a minute. The models' own check for explicit pictures stays on.
 
 ## How it knows when to stop
 

@@ -143,7 +143,7 @@ def frames_to_video(images: list, out: Path, fps: int) -> None:
             capture_output=True, text=True, timeout=120, check=False,
         )
     if done.returncode != 0:
-        raise RuntimeError(done.stderr.strip()[:300] or "ffmpeg failed")
+        raise RuntimeError(done.stderr.strip()[:300] or f"ffmpeg stopped with code {done.returncode}")
 
 
 def run(request: dict[str, Any], timeout: int = 600) -> dict[str, Any]:

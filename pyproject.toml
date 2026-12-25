@@ -43,6 +43,8 @@ voice = [
   "sounddevice>=0.4",
   "soundfile>=0.12",
   "faster-whisper>=1.0",
+  # faster-whisper 1.2 cannot open files with a newer one.
+  "av>=11,<18",
 ]
 image = [
   "torch>=2.4",
