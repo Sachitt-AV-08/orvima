@@ -198,7 +198,7 @@ HUD_PAGE = """<!doctype html>
   <div id="cmd-drawer" class="drawer" hidden>
     <div class="drawer-head">
       <span class="tool">orvima &middot; quick command</span>
-      <a href="/" style="color: var(--accent); font-size: 13px; text-decoration: none;">Open control</a>
+      <a href="/control" style="color: var(--accent); font-size: 13px; text-decoration: none;">Open control</a>
     </div>
     <form id="cmd-form" class="row">
       <input id="cmd-input" class="cmd" type="text" placeholder="Tell Orvima what to do..." autocomplete="off">

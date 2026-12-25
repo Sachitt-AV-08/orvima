@@ -53,7 +53,8 @@ def register_crew_routes(app: FastAPI, store: Any, judge: Callable[[str], None])
         return {
             "ok": True,
             "services": [
-                {"name": s.name, "title": s.title, "get": s.get, "saved": bool(pool.saved_key(s))} for s in pool.SERVICES
+                {"name": s.name, "title": s.title, "get": s.get, "saved": bool(pool.saved_key(s))}
+                for s in pool.SERVICES
             ],
         }
 

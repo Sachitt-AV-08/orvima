@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.4.0] - 2026-12-24
 
 ### Added
+- Orvima as a laptop app for Windows: its own window, an icon by the clock, and an installer that needs neither Python nor
+  an administrator (`packaging/laptop`). Every action on its server needs a password made for that run
+- `orvima serve` now opens Orvima Chat. The control page has moved from `/` to `/control`
+- Free AI keys can be added, checked and removed in the chat's Settings
 - `orvima crew "..."`: one request split into tasks that run side by side, on free models from Gemini, NVIDIA,
   OpenRouter and Kilo. `orvima keys add|list|test` saves and checks the keys.
 - Desktop control: open apps, type, click, scroll and press keys, with approval before risky steps

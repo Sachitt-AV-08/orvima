@@ -17,7 +17,9 @@ from starlette.types import Scope
 FOLDER = Path(__file__).with_name("chat_page")
 
 # Windows reads these from the registry, where another program may have changed them.
-for _kind, _end in (("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2"), ("image/svg+xml", ".svg")):
+for _kind, _end in (
+    ("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2"), ("image/svg+xml", ".svg"),
+):
     mimetypes.add_type(_kind, _end)
 
 
@@ -26,6 +28,7 @@ class _Pages(StaticFiles):
         reply = await super().get_response(path, scope)
         # A yes is given on this page, so no other site may show it inside its own.
         reply.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        reply.headers["X-Frame-Options"] = "DENY"
         reply.headers["Referrer-Policy"] = "no-referrer"
         reply.headers["Cache-Control"] = "no-cache"
         return reply

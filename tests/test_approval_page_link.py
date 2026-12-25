@@ -304,7 +304,7 @@ def test_the_approval_pages_cannot_be_put_inside_another_page():
     from orvima import api
 
     client = TestClient(api.create_app())
-    for path in ("/phone", "/", "/hud"):
+    for path in ("/phone", "/", "/control", "/hud"):
         answer = client.get(path)
         assert answer.headers["x-frame-options"] == "DENY", path
         assert "frame-ancestors 'none'" in answer.headers["content-security-policy"]

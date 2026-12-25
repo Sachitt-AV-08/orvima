@@ -429,6 +429,11 @@ export default function OrvimaChatPage() {
   }, [home, orvimaApiKey]);
 
   useEffect(() => {
+    // An app opens ready to type.
+    if (home) composerRef.current?.focus({ preventScroll: true });
+  }, [home]);
+
+  useEffect(() => {
     if (ready) loadKeys();
   }, [ready, loadKeys]);
 
