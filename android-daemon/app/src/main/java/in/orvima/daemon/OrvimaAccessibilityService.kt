@@ -32,6 +32,7 @@ import android.view.Display
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,7 +53,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 data class PendingGateDecision(
     val tool: String,
-    val argsSummary: String,
+    val question: String,
     val reason: String,
 )
 
@@ -78,6 +79,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
     private val brainRunning = AtomicBoolean(false)
     private val lastRefs = ConcurrentHashMap<String, Pair<Int, Int>>()
     private val screenshotLock = Any()
+    private val askOverlay by lazy { AskOverlay(this) }
 
     @Volatile
     private var cachedScreenshotB64: String = ""
@@ -100,6 +102,12 @@ class OrvimaAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        /** How long a held step waits for an answer. No answer means no. */
+        const val ASK_WAIT_MS = 90_000L
+
+        /** What a linked PC may not do while a question is on the screen: it could press Allow itself. */
+        private val TOUCHING = setOf("tap_xy", "long_press", "swipe", "scroll", "type", "key", "open_app", "open_settings", "open_url")
+
         const val ACTION_STOP_BRAIN = "in.orvima.daemon.ACTION_STOP_BRAIN"
 
         @Volatile
@@ -152,6 +160,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
         brainStopRequested.set(true)
         gateLatch?.countDown()
         handler.removeCallbacksAndMessages(null)
+        askOverlay.hide()
         try {
             unregisterReceiver(stopBrainReceiver)
         } catch (_: Exception) {
@@ -220,6 +229,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     }
                     val elements = snap.optJSONArray("elements") ?: JSONArray()
                     val compact = StringBuilder()
+                    lastRefs.clear()
                     for (i in 0 until minOf(elements.length(), 48)) {
                         val el = elements.getJSONObject(i)
                         val c = el.getJSONArray("center")
@@ -273,24 +283,44 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     val args = decision.optJSONObject("args") ?: JSONObject()
                     appendLog("Step $step -> $tool $args")
 
-                    val riskReason = riskyReasonForAction(tool, args, compact.toString())
+                    val look = lookOf(snap)
+                    val aim = aimOf(look, args)
+                    val riskReason = AskFirst.reason(
+                        tool, aim,
+                        target = args.optString("target", ""),
+                        text = args.optString("text", ""),
+                        submit = args.optBoolean("submit", false),
+                        key = args.optString("key", ""),
+                        url = args.optString("url", ""),
+                        app = args.optString("package_or_name", args.optString("app", "")),
+                        inside = aim?.let { AskFirst.inside(look, it) } ?: emptyList(),
+                    )
                     if (riskReason != null) {
-                        lastBrainStatus = "SentinelGate HOLD: $tool — tap Approve in app"
-                        appendLog("HELD by SentinelGate ($riskReason) — awaiting your decision...")
-                        updateNotification("Approval needed: $tool ($riskReason)")
-                        val latch = CountDownLatch(1)
-                        gateApproved = false
-                        gateLatch = latch
-                        pendingGate = PendingGateDecision(tool, args.toString(), riskReason)
-                        val answered = latch.await(90, TimeUnit.SECONDS)
-                        pendingGate = null
-                        if (!answered || !gateApproved || brainStopRequested.get()) {
-                            lastBrainStatus = "Denied or timed out on $tool"
-                            appendLog("Action denied or timed out.")
-                            updateNotification("Held action cancelled")
+                        lastBrainStatus = "Waiting for your yes: ${questionFor(tool, args, aim, look)}"
+                        appendLog("Asking first ($riskReason)")
+                        if (!askPerson(tool, args, aim, look, riskReason)) {
+                            lastBrainStatus = "Not done: you said no, or didn't answer"
+                            appendLog("No yes, so nothing was done.")
+                            updateNotification("Nothing was done")
                             return@Thread
                         }
-                        appendLog("Approved by user — executing $tool")
+                        if (tool.removePrefix("android_") in setOf("tap", "long_press", "tap_xy", "type", "key")) {
+                            val again = sameThingNow(look, aim)
+                            if (again == null) {
+                                appendLog("The screen changed after your yes, so I didn't press anything.")
+                                history.put(
+                                    JSONObject().put("step", step).put("tool", tool).put("ok", false)
+                                        .put("note", "not done: the screen changed after the person said yes. Look again."),
+                                )
+                                continue
+                            }
+                            if (aim != null) {
+                                // Press where it is now. The refs in args belong to the screen before the question.
+                                lastRefs[again.ref] = Pair(again.x, again.y)
+                                args.put("target", again.ref).put("x", again.x).put("y", again.y)
+                            }
+                        }
+                        appendLog("You said yes, so I'm doing it: $tool")
                     }
 
                     val execRes = executeOnDeviceTool(tool, args)
@@ -328,29 +358,86 @@ class OrvimaAccessibilityService : AccessibilityService() {
         }.start()
     }
 
-    private fun riskyReasonForAction(tool: String, args: JSONObject, screenText: String): String? {
-        val blob = "${tool.lowercase()} ${args.toString().lowercase()}"
-        val criticalWords = listOf(
-            "pay", "transfer", "send money", "upi", "checkout", "place order",
-            "delete account", "uninstall", "erase", "factory reset", "confirm purchase",
+    private fun lookOf(snap: JSONObject): ScreenLook {
+        val elements = snap.optJSONArray("elements") ?: JSONArray()
+        return ScreenLook(
+            snap.optString("window", ""),
+            (0 until elements.length()).map { i ->
+                val el = elements.getJSONObject(i)
+                val c = el.getJSONArray("center")
+                val b = el.getJSONArray("bounds")
+                ScreenItem(
+                    el.getString("ref"), el.optString("label"), el.optString("role"), c.getInt(0), c.getInt(1),
+                    b.getInt(0), b.getInt(1), b.getInt(2), b.getInt(3), el.optBoolean("has_words", true),
+                    el.optBoolean("clickable", false), el.optBoolean("editable", false),
+                )
+            },
         )
-        for (w in criticalWords) {
-            if (blob.contains(w)) return "sensitive action matches '$w'"
+    }
+
+    private fun aimOf(look: ScreenLook, args: JSONObject): ScreenItem? = AskFirst.aimedAt(
+        look, args.optString("target", ""),
+        if (args.has("x")) args.optInt("x") else null,
+        if (args.has("y")) args.optInt("y") else null,
+    )
+
+    private fun appName(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Exception) {
+        pkg.substringAfterLast('.')
+    }
+
+    private fun questionFor(tool: String, args: JSONObject, aim: ScreenItem?, look: ScreenLook): String {
+        val where = if (look.app.isEmpty()) "" else " in ${appName(look.app)}"
+        val what = (aim?.takeIf { it.hasWords }?.label ?: aim?.let { AskFirst.inside(look, it).firstOrNull() })?.take(40)
+        return when (tool.removePrefix("android_")) {
+            "tap", "tap_xy", "long_press" -> if (what != null) "Press “$what”$where?" else "Press a button$where?"
+            "type" -> "Type “${args.optString("text", "").trim().take(60)}” and press Enter$where?"
+            "key" -> "Press ${args.optString("key", "")}$where?"
+            "open_url" -> "Open ${args.optString("url", "").take(60)}?"
+            "open_app" -> "Open ${args.optString("package_or_name", args.optString("app", "")).take(40)}?"
+            else -> "Do this$where?"
         }
-        val targetRef = args.optString("target", "")
-        if (targetRef.isNotBlank()) {
-            val line = screenText.lines().firstOrNull { it.startsWith("$targetRef ") }?.lowercase() ?: ""
-            for (w in criticalWords) {
-                if (line.contains(w)) return "target '$targetRef' matches '$w'"
+    }
+
+    /** Asks over the app that is open. The card in Orvima and the PC's phone page can answer the same question. */
+    private fun askPerson(tool: String, args: JSONObject, aim: ScreenItem?, look: ScreenLook, reason: String): Boolean {
+        val question = questionFor(tool, args, aim, look)
+        val latch = CountDownLatch(1)
+        gateApproved = false
+        gateLatch = latch
+        pendingGate = PendingGateDecision(tool, question, reason)
+        updateNotification(question)
+        handler.post {
+            if (pendingGate != null) askOverlay.show(question, reason, ASK_WAIT_MS) { resolvePendingGate(it) }
+        }
+        val answered = latch.await(ASK_WAIT_MS, TimeUnit.MILLISECONDS)
+        pendingGate = null
+        handler.post { askOverlay.hide() }
+        return answered && gateApproved && !brainStopRequested.get()
+    }
+
+    /**
+     * What the yes was for, as it is on the screen now, or null if the screen has moved on. Answering in Orvima
+     * puts Orvima in front, so go back to the app first.
+     */
+    private fun sameThingNow(before: ScreenLook, aim: ScreenItem?): ScreenItem? {
+        Thread.sleep(350)
+        var now = lookOf(captureSnapshot(false))
+        if (now.app == packageName && before.app != packageName) {
+            packageManager.getLaunchIntentForPackage(before.app)?.let {
+                startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                // The app may need a moment to draw again.
+                for (attempt in 1..5) {
+                    Thread.sleep(700)
+                    now = lookOf(captureSnapshot(false))
+                    if (AskFirst.sameScreen(before, now)) break
+                }
             }
         }
-        if (tool in listOf("open_url", "android_open_url")) {
-            val url = args.optString("url", "").lowercase()
-            if (url.startsWith("tel:") || url.startsWith("sms:")) {
-                return "outbound call/SMS intent ($url)"
-            }
-        }
-        return null
+        // Nothing to aim at (a key, or typing where the cursor is) still needs the same screen.
+        if (aim == null) return if (AskFirst.sameScreen(before, now)) ScreenItem("", "", "", 0, 0) else null
+        return AskFirst.stillThere(before, aim, now)
     }
 
     private fun executeOnDeviceTool(tool: String, args: JSONObject): JSONObject {
@@ -670,6 +757,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
     }
 
     private fun handleAction(action: String, params: JSONObject): JSONObject {
+        if (pendingGate != null && action in TOUCHING) {
+            return JSONObject().put("ok", false).put("error", "the phone is waiting for its owner to answer a question")
+        }
         return try {
             when (action) {
                 "snapshot" -> captureSnapshot(params.optBoolean("tappable", false))
@@ -724,6 +814,8 @@ class OrvimaAccessibilityService : AccessibilityService() {
         try {
             val nonSysWindows = (windows ?: emptyList()).sortedByDescending { if (it.isActive || it.isFocused) 1 else 0 }
             for (win in nonSysWindows) {
+                // Orvima's own question is not part of the app it is about.
+                if (win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
                 val r = win.root ?: continue
                 val pkg = r.packageName?.toString() ?: ""
                 if (activeRoot != null && pkg == "com.android.systemui" && !win.isFocused && !win.isActive) {
@@ -770,6 +862,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     .put("ref", "a$counter")
                     .put("role", role)
                     .put("label", label.ifEmpty { resId.ifEmpty { "<$role>" } })
+                    .put("has_words", label.isNotEmpty())
                     .put("resource_id", resId)
                     .put("flags", flags)
                     .put("clickable", clickable)

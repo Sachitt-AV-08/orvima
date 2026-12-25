@@ -595,7 +595,7 @@ class MainActivity : Activity() {
         val gate = OrvimaAccessibilityService.pendingGate
         if (gate != null) {
             gateCardRef?.visibility = View.VISIBLE
-            gateDetailRef?.text = "${gate.tool}: ${gate.argsSummary}\n${gate.reason}"
+            gateDetailRef?.text = "${gate.question}\n${gate.reason}"
         } else {
             gateCardRef?.visibility = View.GONE
         }
