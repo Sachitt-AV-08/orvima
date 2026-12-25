@@ -157,6 +157,8 @@ class McpGuard:
         )
 
         # Evaluate gate before any browser interaction.
+        if getattr(self.gate, "enabled", True):
+            call_args = sentinel_gate.with_label(browser, tool_name, call_args)
         res = self.gate.check(tool_name, call_args, session_id=self.session.id)
         decision_level = (
             "allow"

@@ -6,11 +6,24 @@ for music. All operations are local-first.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
+
+
+def _yt_dlp(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
+    """Run yt-dlp, from the PATH or from this Python."""
+    exe = shutil.which("yt-dlp")
+    if exe is None and importlib.util.find_spec("yt_dlp") is None:
+        raise FileNotFoundError("yt-dlp")
+    return subprocess.run(
+        [*([exe] if exe else [sys.executable, "-m", "yt_dlp"]), *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+    )
 
 
 def youtube_transcript(url: str, language: str = "en") -> dict:
@@ -19,10 +32,7 @@ def youtube_transcript(url: str, language: str = "en") -> dict:
     Returns {"ok": True, "transcript": "...", "title": ..., "duration": ...}.
     """
     try:
-        result = subprocess.run(
-            ["yt-dlp", "--dump-json", "--skip-download", url],
-            capture_output=True, text=True, timeout=60,
-        )
+        result = _yt_dlp("--dump-json", "--skip-download", "--no-playlist", url)
         if result.returncode != 0:
             return {"ok": False, "error": result.stderr.strip()[:500]}
 
@@ -30,18 +40,20 @@ def youtube_transcript(url: str, language: str = "en") -> dict:
         title = info.get("title", "")
         duration = info.get("duration", 0)
 
-        # Try to get subtitles
-        subs = info.get("subtitles", {}) or info.get("automatic_captions", {})
-        lang_subs = subs.get(language, [])
+        # The uploader's own subtitles if there are any, else YouTube's automatic ones.
+        written = info.get("subtitles") or {}
+        automatic = info.get("automatic_captions") or {}
+        source = written if _pick_language(written, language) else automatic
+        chosen = _pick_language(source, language)
         transcript = ""
 
-        if lang_subs:
+        if chosen:
             # Download the subtitle file
             with tempfile.TemporaryDirectory() as tmpdir:
-                subprocess.run(
-                    ["yt-dlp", "--write-sub", "--sub-lang", language, "--skip-download",
-                     "-o", f"{tmpdir}/%(id)s.%(ext)s", url],
-                    capture_output=True, text=True, timeout=60,
+                _yt_dlp(
+                    "--write-sub" if source is written else "--write-auto-sub", "--sub-lang", chosen,
+                    "--sub-format", "vtt/srt/best", "--skip-download", "--no-playlist",
+                    "-o", f"{tmpdir}/%(id)s.%(ext)s", url,
                 )
                 # Find the subtitle file. Prefer VTT when both are present so
                 # the SRT parse cannot overwrite a higher-quality VTT transcript.
@@ -52,11 +64,23 @@ def youtube_transcript(url: str, language: str = "en") -> dict:
                 elif srt_files:
                     transcript = _parse_srt(srt_files[0].read_text(encoding="utf-8"))
 
-        return {"ok": True, "title": title, "duration": duration, "transcript": transcript[:5000]}
+        out = {"ok": True, "title": title, "duration": duration, "language": chosen, "transcript": transcript[:20000],
+               "automatic": bool(chosen) and source is automatic, "truncated": len(transcript) > 20000}
+        if not transcript:
+            out["note"] = f"this video has no subtitles in {language!r}"
+            out["languages"] = sorted({*written, *automatic})[:60]
+        return out
     except FileNotFoundError:
         return {"ok": False, "error": "yt-dlp not installed: pip install yt-dlp"}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
+
+
+def _pick_language(tracks: dict, language: str) -> str:
+    """`en` should also find `en-US`."""
+    if language in tracks:
+        return language
+    return next((k for k in sorted(tracks) if k.split("-")[0] == language.split("-")[0]), "")
 
 
 def _parse_vtt(text: str) -> str:
@@ -89,9 +113,9 @@ def _parse_srt(text: str) -> str:
 def youtube_search(query: str, limit: int = 5) -> dict:
     """Search YouTube and return top results (title, url, duration, channel)."""
     try:
-        result = subprocess.run(
-            ["yt-dlp", f"ytsearch{limit}:{query}", "--dump-json", "--skip-download", "--no-warnings"],
-            capture_output=True, text=True, timeout=60,
+        # Flat: read the list itself. Opening every video was slow, and one blocked video failed them all.
+        result = _yt_dlp(
+            f"ytsearch{max(1, min(int(limit), 50))}:{query}", "--dump-json", "--flat-playlist", "--no-warnings"
         )
         if result.returncode != 0:
             return {"ok": False, "error": result.stderr.strip()[:500]}
@@ -102,7 +126,7 @@ def youtube_search(query: str, limit: int = 5) -> dict:
                 info = json.loads(line)
                 results.append({
                     "title": info.get("title", ""),
-                    "url": info.get("webpage_url", ""),
+                    "url": info.get("webpage_url") or info.get("url", ""),
                     "duration": info.get("duration", 0),
                     "channel": info.get("channel", info.get("uploader", "")),
                     "views": info.get("view_count", 0),
@@ -131,28 +155,26 @@ def music_play(url: str) -> dict:
         # Use persistent directory so the file survives after function returns
         media_dir = Path.home() / ".orvima" / "media"
         media_dir.mkdir(parents=True, exist_ok=True)
-        out_path = media_dir / "audio.mp3"
-
-        result = subprocess.run(
-            ["yt-dlp", "-x", "--audio-format", "mp3", "-o", str(out_path), url],
-            capture_output=True, text=True, timeout=120,
+        # One file per song: a shared name kept playing whichever came first.
+        result = _yt_dlp(
+            "-x", "--audio-format", "mp3", "--no-playlist", "--no-simulate", "--print", "after_move:filepath",
+            "-o", str(media_dir / "%(id)s.%(ext)s"), url, timeout=180,
         )
         if result.returncode != 0:
             return {"ok": False, "error": result.stderr.strip()[:500]}
-
-        # Find the downloaded file
-        audio_files = list(media_dir.glob("*.mp3"))
-        if not audio_files:
+        lines = result.stdout.strip().splitlines()
+        song = Path(lines[-1]) if lines else media_dir / "missing"
+        if not song.is_file():
             return {"ok": False, "error": "no audio file downloaded"}
 
         # Play via system default
         import os
         if os.name == "nt":
-            os.startfile(str(audio_files[0]))
+            os.startfile(str(song))
         else:
-            subprocess.Popen(["xdg-open", str(audio_files[0])])
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(song)])
 
-        return {"ok": True, "url": url, "file": str(audio_files[0])}
+        return {"ok": True, "url": url, "file": str(song)}
     except FileNotFoundError:
         return {"ok": False, "error": "yt-dlp not installed: pip install yt-dlp"}
     except Exception as exc:
@@ -166,8 +188,6 @@ def _probe_nvidia_smi() -> tuple[bool, str, int, int]:
     if not exe:
         return False, "", 0, 0
     try:
-        # npm installs forma-3d as a .cmd file on Windows, which only runs by its full path.
-        exe = shutil.which("forma-3d") or "forma-3d"
         proc = subprocess.run(
             [exe, "--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=3, check=False,
@@ -282,6 +302,9 @@ def media_generate(
     worker_url: str = "",
     caller_capabilities: dict | None = None,
     prefer: str = "auto",
+    width: int = 512,
+    height: int = 512,
+    seed: int = 0,
 ) -> dict:
     """Generate image, video, 3D CAD, or voice routed by host/caller capabilities."""
     norm_kind = kind.strip().lower()
@@ -347,54 +370,174 @@ def media_generate(
                 "capabilities": caps,
             }
 
-    # 3. Direct forma-3d fallback on host without bhaasm package if forma_code is supplied
-    if norm_kind == "3d" and forma_code:
-        import uuid  # noqa: PLC0415
+    # 3. This computer: Forma for anything given as 3D code, the graphics card for the rest.
+    if forma_code and norm_kind in ("3d", "image", "video"):
+        return _from_forma(norm_kind, forma_code)
+    if norm_kind == "3d":
+        return _forma_guide(prompt)
+    if norm_kind in ("image", "video"):
+        return _from_graphics_card(norm_kind, prompt, width, height, seed, caps)
+    return {"ok": False, "kind": norm_kind, "reason": "no_capable_backend", "capabilities": caps}
 
-        out_dir = Path.home() / ".orvima" / "media"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        stem = uuid.uuid4().hex[:10]
-        script = out_dir / f"{stem}.forma"
-        glb = out_dir / f"{stem}.glb"
-        png = out_dir / f"{stem}.png"
-        script.write_text(forma_code.lstrip("\ufeff"), encoding="utf-8")
-        # npm installs forma-3d as a .cmd file on Windows, which only runs by its full path.
-        exe = shutil.which("forma-3d") or "forma-3d"
-        proc = subprocess.run(
-            [exe, "eval", "--strict", "--out", str(glb), "--render", str(png), str(script)],
-            capture_output=True, text=True, timeout=60, check=False,
-        )
-        ok = proc.returncode == 0 and "WT=ok" in proc.stdout
-        return {
-            "ok": ok,
-            "kind": "3d",
-            "mode": "forma_3d",
-            "file": str(glb) if ok else None,
-            "preview_image": str(png) if ok else None,
-            "error": None if ok else (proc.stderr or proc.stdout),
-        }
 
+def _media_file(suffix: str) -> Path:
+    import uuid  # noqa: PLC0415
+
+    folder = Path.home() / ".orvima" / "media"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{uuid.uuid4().hex[:10]}{suffix}"
+
+
+def _run_forma(*args: str) -> subprocess.CompletedProcess:
+    # npm installs forma-3d as a .cmd file on Windows, which only runs by its full path.
+    exe = shutil.which("forma-3d") or "forma-3d"
+    return subprocess.run(
+        [exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
+    )
+
+
+_NO_FORMA = "the free 3D tool is not installed; run: npm install -g forma-3d"
+
+
+def _forma_guide(prompt: str) -> dict:
+    """What the AI needs to write the model itself: Forma turns code into shapes, not words."""
+    try:
+        guide = _run_forma("spec").stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return {"ok": False, "kind": "3d", "reason": "no_capable_backend", "error": _NO_FORMA}
     return {
         "ok": False,
-        "kind": norm_kind,
-        "reason": "no_capable_backend",
-        "hint": "Start the CUDA worker (`python -m bhaasm.media.server --port 8766`) or set ORVIMA_MEDIA_WORKER_URL.",
-        "capabilities": caps,
+        "kind": "3d",
+        "reason": "needs_forma_code",
+        "next": f"Write Forma code for {prompt!r} using this guide, then call this tool again with it as forma_code.",
+        "guide": guide,
+        "example": "base = box(2,1,0.2)\npole = cyl(0.1,1) | move(0,0,0.6)\n# the base ends where the pole starts",
     }
 
 
-def media_generate_image(prompt: str, forma_code: str = "", worker_url: str = "") -> dict:
-    """Generate an image (CUDA diffusion or 3D CAD render) based on host/worker capabilities."""
-    return media_generate("image", prompt, forma_code=forma_code, worker_url=worker_url)
+def _from_forma(kind: str, forma_code: str) -> dict:
+    """A checked 3D model, a picture of it, or a clip of it turning round."""
+    script = _media_file(".forma")
+    glb, png = script.with_suffix(".glb"), script.with_suffix(".png")
+    code = forma_code.lstrip("\ufeff").rstrip() + "\n"
+    script.write_text(code, encoding="utf-8")
+    try:
+        proc = _run_forma(
+            "eval", "--strict", "--scene", "--json", "--out", str(glb), "--render", str(png), "--size", "768",
+            *(() if kind == "3d" else ("--view", "iso")), str(script),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"ok": False, "kind": kind, "error": _NO_FORMA if isinstance(exc, OSError) else str(exc)}
+    try:
+        report = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        report = {}
+    parts = report.get("parts") or {}
+    ok = proc.returncode == 0 and bool(parts) and all(p.get("watertight") for p in parts.values())
+    if not ok:
+        why = proc.stderr.strip() or str(report.get("error") or report.get("text") or proc.stdout.strip())
+        return {"ok": False, "kind": kind, "mode": "forma_3d", "file": None, "preview_image": None, "error": why[:1500]}
+    out = {"ok": True, "kind": kind, "mode": "forma_3d", "file": str(glb), "preview_image": str(png), "error": None,
+           "parts": {n: {"size": p.get("size"), "volume": p.get("volume")} for n, p in parts.items()}}
+    if kind == "image":
+        out.update(mode="forma_render", file=str(png), model=str(glb))
+    if kind == "video":
+        try:
+            out.update(mode="forma_turntable", file=str(_turntable(code, list(parts), script)), model=str(glb))
+        except Exception as exc:  # noqa: BLE001 - the model itself is fine and already saved
+            return {**out, "ok": False, "file": None, "model": str(glb), "error": f"could not make the clip: {exc}"}
+    return out
 
 
-def media_generate_video(prompt: str, forma_code: str = "", worker_url: str = "") -> dict:
-    """Generate a video (CUDA diffusion MP4 or Forma turntable MP4) based on capabilities."""
-    return media_generate("video", prompt, forma_code=forma_code, worker_url=worker_url)
+def _turntable(code: str, parts: list[str], script: Path, frames: int = 48) -> Path:
+    """Render the model once per step of a full turn and join the pictures."""
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    from PIL import Image  # noqa: PLC0415
+
+    from .picture_engine import frames_to_video  # noqa: PLC0415
+
+    def shot(folder: str, i: int) -> Image.Image:
+        turned = Path(folder) / f"{i}.forma"
+        turn = "".join(f"{p} = {p} | rot(0,0,{360 * i / frames:.3f})\n" for p in parts)
+        turned.write_text(code + turn, encoding="utf-8")
+        png = turned.with_suffix(".png")
+        done = _run_forma("render", "--scene", "--view", "iso", "--size", "640", "--out", str(png), str(turned))
+        if not png.is_file():
+            raise RuntimeError(done.stderr.strip()[:300] or "no picture came back")
+        with Image.open(png) as image:
+            return image.convert("RGB")
+
+    out = script.with_suffix(".mp4")
+    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=6) as pool:
+        frames_to_video(list(pool.map(lambda i: shot(folder, i), range(frames))), out, 16)
+    return out
+
+
+def _from_graphics_card(kind: str, prompt: str, width: int, height: int, seed: int, caps: dict) -> dict:
+    from . import picture_engine  # noqa: PLC0415
+
+    host = caps.get("host") or {}
+    problem = ""
+    if not str(prompt or "").strip():
+        problem = "prompt is empty"
+    elif not host.get("cuda_available") or (host.get("vram_total_mb") or 0) < 6000:
+        problem = "making pictures needs an NVIDIA graphics card with 6 GB of memory or more"
+    elif not host.get("has_diffusers"):
+        problem = "the picture engine is not installed; run: pip install orvima[image]"
+    elif not picture_engine.ready():
+        problem = "the free picture models are not downloaded yet (4.5 GB, once); run: orvima media setup"
+    elif kind == "video" and not host.get("has_ffmpeg"):
+        problem = "clips need ffmpeg, which is not installed"
+    if problem:
+        return {
+            "ok": False,
+            "kind": kind,
+            "reason": "no_capable_backend",
+            "error": problem,
+            "hint": "ORVIMA_MEDIA_WORKER_URL can point to another computer that makes them. "
+                    "For a drawing of a solid object, pass Forma code as forma_code instead.",
+            "capabilities": caps,
+        }
+    limit = 1024 if kind == "image" else 640
+    out = _media_file(".png" if kind == "image" else ".mp4")
+    made = picture_engine.run({
+        "kind": kind, "prompt": prompt, "out": str(out), "seed": seed,
+        "width": max(256, min(int(width), limit)), "height": max(256, min(int(height), limit)),
+    })
+    return {"kind": kind, "mode": "diffusion_cuda", "prompt": prompt, **made}
+
+
+def media_generate_image(
+    prompt: str, forma_code: str = "", worker_url: str = "", width: int = 512, height: int = 512, seed: int = 0
+) -> dict:
+    """Make a picture from a description, on this computer's graphics card; returns the PNG's path.
+
+    With forma_code, renders that 3D model instead. The same seed gives the same picture.
+    """
+    return media_generate(
+        "image", prompt, forma_code=forma_code, worker_url=worker_url, width=width, height=height, seed=seed
+    )
+
+
+def media_generate_video(
+    prompt: str, forma_code: str = "", worker_url: str = "", width: int = 512, height: int = 512, seed: int = 0
+) -> dict:
+    """Make a two-second silent clip from a description, on this computer's graphics card; returns the MP4's path.
+
+    With forma_code, films that 3D model turning round instead.
+    """
+    return media_generate(
+        "video", prompt, forma_code=forma_code, worker_url=worker_url, width=width, height=height, seed=seed
+    )
 
 
 def media_generate_3d(prompt: str, forma_code: str = "", worker_url: str = "") -> dict:
-    """Generate and strictly verify a watertight 3D CAD mesh (.glb + .png) via Forma."""
+    """Build a 3D model (.glb, with a preview .png) from Forma code and check it is solid.
+
+    Call it without forma_code first to get the short Forma guide; then write the
+    code for what is wanted and call again with it.
+    """
     return media_generate("3d", prompt, forma_code=forma_code, worker_url=worker_url)
 
 

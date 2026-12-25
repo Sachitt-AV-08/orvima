@@ -49,6 +49,46 @@ from .identity import ElementIdentity, RefRegistry
 from .occlusion import uncover
 from .recovery import looks_irreversible
 
+#: Read the names of a button in page order: what it is called, what it shows, what it hints.
+_WORDS_JS = """
+(() => {
+  const PRESSABLE = 'button,a[href],summary,[role=button],[role=menuitem],[role=link],[role=tab],[role=option],' +
+    'input[type=submit],input[type=button],input[type=image],input[type=reset]';
+  window.__orvimaWords = {
+    press: el => el.closest(PRESSABLE) || el,
+    names: el => {
+      const own = n => [n.getAttribute('aria-label'), n.innerText, /^(submit|button|image|reset)$/.test(n.type || '')
+        ? n.value : '', n.title, n.alt];
+      const inside = [...el.querySelectorAll('img[alt],svg[aria-label],svg title')].slice(0, 3)
+        .map(n => n.getAttribute('alt') || n.getAttribute('aria-label') || n.textContent);
+      const all = [...own(el), ...inside].map(t => String(t || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
+      if (!all.length && el.matches('button,input') && el.type === 'submit' && el.form) all.push('Submit');
+      return [...new Set(all)].map(t => t.slice(0, 200));
+    },
+    PRESSABLE,
+  };
+})();
+"""
+_ENTER_JS = """
+(() => {
+  const {names, PRESSABLE} = window.__orvimaWords;
+  const el = document.activeElement;
+  if (!el || el === document.body) return [];
+  if (el.matches(PRESSABLE)) return names(el);
+  const long = el.isContentEditable || el.tagName === 'TEXTAREA' || el.getAttribute('role') === 'textbox';
+  if (el.form && !long) {
+    const go = el.form.querySelector('button:not([type]),[type=submit],[type=image]');
+    return go ? names(go) : [];
+  }
+  if (!long) return [];
+  for (let box = el.parentElement, up = 0; box && up < 6; box = box.parentElement, up++) {
+    const near = [...box.querySelectorAll(PRESSABLE)].filter(b => b.getClientRects().length);
+    if (near.length) return near.slice(0, 12).flatMap(names);
+  }
+  return [];
+})()
+"""
+
 
 class BrowserController(NavigationBackend):
     """Owns a browser + one active page, over Playwright."""
@@ -76,6 +116,8 @@ class BrowserController(NavigationBackend):
         self._attach_tab = attach_tab or os.environ.get("ORVIMA_ATTACH_TAB", "") or ""
         self._channel = None if self._attach else detect_channel()
         self._context = None
+        #: True once the browser itself has closed, whoever closed it.
+        self.gone = False
         self.page = None
         self._pw = None
         self._closed = False
@@ -164,6 +206,8 @@ class BrowserController(NavigationBackend):
                     headless=self._headless,
                     args=["--disable-blink-features=AutomationControlled"],
                 )
+            self.gone = False
+            self._context.on("close", lambda *_: setattr(self, "gone", True))
             pages = self._context.pages
             self.page = pages[0] if pages else self._context.new_page()
             if not self._attach:
@@ -245,6 +289,26 @@ class BrowserController(NavigationBackend):
         if not m:
             return selector
         return f'[data-orvima-ref="{_bare_ref(m.group(1))}"]'
+
+    def words_on_target(self, selector: str = "") -> list[str]:
+        """Every name on what a click on `selector` would press, for the approval gate.
+
+        With no selector: what pressing Enter would set off, which is the focused
+        button, the submit button of the focused form, or the buttons beside a
+        chat box, where Enter sends.
+        """
+        if selector:
+            place = self._target(selector).locator(self._locate(selector)).first
+            script = "el => {" + _WORDS_JS + "const w = window.__orvimaWords; return w.names(w.press(el)); }"
+            return place.evaluate(script, timeout=1500)
+        frame = self.page.main_frame
+        for _ in range(4):
+            focused = frame.evaluate_handle("document.activeElement").as_element()
+            inner = focused.content_frame() if focused else None
+            if inner is None:
+                break
+            frame = inner
+        return frame.evaluate(_WORDS_JS + _ENTER_JS)
 
     def _guard_ref(self, selector: str) -> str:
         """Check that a ref still means what the last snapshot said it meant.

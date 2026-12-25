@@ -13,7 +13,7 @@ def _run(monkeypatch, tmp_path, found):
 
     def fake_run(cmd, **_kw):
         seen["cmd"] = cmd
-        return SimpleNamespace(returncode=0, stdout="WT=ok", stderr="")
+        return SimpleNamespace(returncode=0, stdout='{"parts": {"p": {"watertight": true}}}', stderr="")
 
     monkeypatch.setattr(media, "media_capabilities", lambda worker_url="": {"host": {}, "worker_url": ""})
     monkeypatch.setattr(media.Path, "home", lambda: tmp_path)

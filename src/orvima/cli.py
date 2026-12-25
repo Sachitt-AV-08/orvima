@@ -320,6 +320,23 @@ def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
         sess.close()
 
 
+def cmd_media(action: str) -> int:
+    """Fetch the models that make pictures on this computer, or say what is missing."""
+    from . import media, picture_engine  # noqa: PLC0415
+
+    host = media.media_capabilities()["host"]
+    if not host.get("has_diffusers"):
+        print("the picture engine is not installed. Run: pip install orvima[image]")
+        return 1
+    if action == "setup" and not picture_engine.ready():
+        print("downloading the free picture models, about 4.5 GB. This happens once.")
+        picture_engine.download()
+    done = picture_engine.ready()
+    print("models: " + ("on this computer" if done else "not downloaded. Run: orvima media setup"))
+    print("graphics card: " + (host.get("gpu_name") or "no NVIDIA card found"))
+    return 0 if done and host.get("cuda_available") else 1
+
+
 def cmd_keys(action: str, service: str) -> int:
     """Save or check keys. A key is typed hidden and never printed."""
     from . import pool  # noqa: PLC0415
@@ -822,6 +839,9 @@ def main(argv: list[str] | None = None) -> int:
     p_keys.add_argument("action", nargs="?", default="list", choices=["list", "add", "test"])
     p_keys.add_argument("service", nargs="?", default="", help="gemini, openrouter, nvidia or kilo")
 
+    p_media = sub.add_parser("media", help="fetch the free picture and clip models (4.5 GB, once), or check them")
+    p_media.add_argument("action", choices=("setup", "status"))
+
     p_bench = sub.add_parser("bench", help="measure agent-loop task pass rate (no browser needed)")
     p_bench.add_argument("--json", action="store_true", help="machine-readable summary")
     p_bench.add_argument("--shape", help="only run tasks of this shape")
@@ -900,6 +920,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command == "crew":
             return cmd_crew(args.goal, plan_only=args.plan)
+        if args.command == "media":
+            return cmd_media(args.action)
         if args.command == "keys":
             return cmd_keys(args.action, args.service)
         if args.command == "bench":

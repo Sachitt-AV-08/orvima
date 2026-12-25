@@ -43,7 +43,14 @@ voice = [
   "sounddevice>=0.4",
   "soundfile>=0.12",
   "faster-whisper>=1.0",
-  "openai-whisper>=20231117",
+]
+image = [
+  "torch>=2.4",
+  "diffusers>=0.30",
+  "transformers>=4.44",
+  "accelerate>=0.33",
+  "safetensors>=0.4",
+  "peft>=0.12",
 ]
 saas = ["psutil>=5.9"]
 dev = [

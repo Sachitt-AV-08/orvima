@@ -496,14 +496,17 @@ class AgentLoop:
         sess = self.session
         # plan text flows through to the gate (sentinel's plan-aware escalation).
         plan_text = args.pop("plan", "") if isinstance(args, dict) else ""
-        result = self.gate.check(name, args, session_id=sess.id, user_requested=user_requested, plan=plan_text)
+        from .sentinel_gate import with_label  # noqa: PLC0415
+
+        judged = with_label(getattr(sess, "browser", None), name, args) if isinstance(args, dict) else args
+        result = self.gate.check(name, judged, session_id=sess.id, user_requested=user_requested, plan=plan_text)
         sess.log("gate", step=step, tool=name, **result.as_log())
         sess.bus.emit({"type": "gate", "step": step, "tool": name, **result.as_log()})
         if result.allowed:
             return True
 
         request_id = self.gate.request_approval(
-            sess.id, name, args, result, self._safe_snapshot()
+            sess.id, name, judged, result, self._safe_snapshot()
         )
         sess.status = "awaiting_approval"
         sess.bus.emit(
@@ -824,6 +827,13 @@ class ThreadedBrowser:
         return self._pool.submit(fn).result()
 
     def _target(self) -> Any:
+        if getattr(self._real, "gone", False) is True:
+            # The browser was closed, crashed or updated itself. Open it again.
+            dead, self._real = self._real, None
+            try:
+                dead.close()
+            except Exception:  # noqa: BLE001 - it is already gone
+                pass
         if self._real is None:
             self._owner = threading.get_ident()
             self._real = self._factory()

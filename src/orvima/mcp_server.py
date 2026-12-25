@@ -18,6 +18,7 @@ import inspect
 import os
 import sys
 import threading
+import uuid
 from typing import Any, get_type_hints
 
 from . import (
@@ -37,7 +38,8 @@ from . import (
     voice_call,
     whatsapp,
 )
-from .agent import LazyBrowser, SessionStore
+from .agent import LazyBrowser, Session, SessionStore
+from .browser import BrowserError
 from .mcp_guard import McpGuard
 
 HIDDEN = ("session", "browser", "_args", "_kw")
@@ -326,7 +328,13 @@ def run(
     watch_port: int = 8301,
 ) -> int:
     """Build a session + guarded MCP server and serve on stdio. Blocks until stdin closes."""
-    sess = SessionStore().create(mode="demo" if demo else "real")
+    try:
+        sess = SessionStore().create(mode="demo" if demo else "real")
+    except BrowserError as exc:
+        # Maths, mail, pictures, phone and PC tools need no browser. LazyBrowser
+        # tries again the first time a browse_ tool is called.
+        print(f"orvima: starting without a browser. {exc}", file=sys.stderr)
+        sess = Session(id=str(uuid.uuid4()), mode="real", browser=None)
     guard: McpGuard | None = McpGuard(sess) if gated else None
     selected = parse_packs(packs)
     server = _server_class()(name)

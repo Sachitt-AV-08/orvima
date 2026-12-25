@@ -140,6 +140,10 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
         True, False, True, True,
         "reads mailbox contents via IMAP; no state changes, safe to repeat",
     ),
+    "mail_draft": ToolBehaviour(
+        False, False, False, True,
+        "saves an unsent email in the user's own drafts folder; repeating saves another",
+    ),
     # WhatsApp tools (parley-backed, local WhatsApp Desktop)
     "whatsapp_status": ToolBehaviour(True, False, True, False, "reads WhatsApp attach health; no remote system"),
     "whatsapp_list_chats": ToolBehaviour(True, False, True, False, "reads chat list; no state changes"),

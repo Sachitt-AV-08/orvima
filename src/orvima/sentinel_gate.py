@@ -278,6 +278,8 @@ _HARMLESS_LABEL = re.compile(
     r"(share|leave|report|release) (history|notes?|details)|release notes)\b",
     re.I,
 )
+#: Keys that press whatever has the focus, or send the form it sits in.
+_PRESSING_KEYS = frozenset({"enter", "return", "numpadenter", "space"})
 _CLICK_TOOLS = frozenset({"browse_click", "android_tap", "android_long_press", "desktop_click"})
 
 
@@ -628,7 +630,7 @@ class SentinelGate:
                 allowed=False, risk=device[0], reason=device[1], confidence=1.0, probability=0.3, degraded=False
             )
 
-        if result.allowed and tool in _CLICK_TOOLS:
+        if result.allowed and (tool in _CLICK_TOOLS or (tool == "browse_press" and (args or {}).get("target_label"))):
             says = self._committing_label(args)
             if says:
                 result = GateResult(
@@ -948,6 +950,34 @@ def _human_detail(
                 }
                 break
     return detail
+
+
+def with_label(browser: Any, tool: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    """`args` plus the words on what this step would press, read from the page itself.
+
+    A selector such as `#b2` says nothing about the button behind it, so a click
+    on Send went through unasked. Pressing Enter in a form, or in a chat box, is
+    the same click by another name.
+    """
+    known = dict(args or {})
+    selector = str(known.get("selector") or "")
+    key = str(known.get("key") or "")
+    if known.get("target_label") or not (
+        (tool == "browse_click" and selector)
+        or (tool == "browse_press" and (key == " " or key.split("+")[-1].lower() in _PRESSING_KEYS))
+    ):
+        return known
+    try:
+        read = getattr(browser, "words_on_target", None)
+        words = read(selector) if callable(read) else None
+    except Exception:  # noqa: BLE001 - nothing there to read, so nothing to press either
+        return known
+    if isinstance(words, (list, tuple)):
+        said = [w for w in words if isinstance(w, str) and w.strip()]
+        label = next((w for w in said if _label_commits(w)), said[0] if said and tool == "browse_click" else "")
+        if label:
+            known["target_label"] = label[:200]
+    return known
 
 
 def make_gate(**kwargs: Any) -> SentinelGate:

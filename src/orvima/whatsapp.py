@@ -9,18 +9,23 @@ Credentials/config come from environment variables:
     PARLEY_DEMO=1          use the offline simulator (no WhatsApp Desktop needed)
     PARLEY_CDP_HOST        CDP host (default 127.0.0.1)
     PARLEY_CDP_PORT        CDP port (default 9222)
+    PARLEY_SRC             a parley checkout, if it is not installed
     PARLEY_ALLOW_TO        comma-separated recipient allowlist for sends
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 # Make parley importable without installing it into orvima's venv.
-_PARLEY_SRC = Path(__file__).resolve().parents[3] / "parley" / "src"
-if _PARLEY_SRC.exists() and str(_PARLEY_SRC) not in sys.path:
-    sys.path.insert(0, str(_PARLEY_SRC))
+# PARLEY_SRC is the folder of a parley checkout, or its src folder.
+_INSTALL = "pip install git+https://github.com/Sachitt-AV-08/parley"
+for _base in (os.environ.get("PARLEY_SRC", ""), Path(__file__).resolve().parents[3] / "parley"):
+    for _src in (Path(_base) / "src", Path(_base)) if _base else ():
+        if (_src / "parley" / "session.py").is_file() and str(_src) not in sys.path:
+            sys.path.insert(0, str(_src))
 
 try:
     from parley.session import parley_connect
@@ -31,7 +36,7 @@ except ImportError:
 
 def _session(demo: bool | None = None):
     if not _PARLEY_AVAILABLE:
-        raise RuntimeError("parley not found; install parley-wa or set PARLEY_SRC")
+        raise RuntimeError(f"WhatsApp needs the free parley add-on. Install it with: {_INSTALL}")
     return parley_connect(demo=demo)
 
 
