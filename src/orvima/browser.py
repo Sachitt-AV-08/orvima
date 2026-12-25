@@ -62,6 +62,13 @@ _WORDS_JS = """
     .map(id => n.getRootNode().getElementById?.(id)?.textContent).join(' ');
   const pressables = root => [root, ...root.querySelectorAll('*')].flatMap(n =>
     [...(n !== root && n.matches(PRESSABLE) ? [n] : []), ...(n.shadowRoot ? pressables(n.shadowRoot) : [])]);
+  /* A button with only a drawing on it still says what it is to the people who built it: #trash, icon-send. */
+  const hints = el => [el, ...[...el.querySelectorAll('svg,use,i,span,img')].slice(0, 5)].flatMap(n =>
+    [n.id, n.getAttribute('name'), n.getAttribute('data-testid'), n.getAttribute('data-icon'),
+      n.getAttribute('data-action'), n.getAttribute('class'), n.getAttribute('href')?.split('#')[1],
+      n.getAttribute('src')?.split(/[?#]/)[0].split('/').pop()]).filter(Boolean).join(' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[^\\p{L}\\p{N}]+/gu, ' ')
+    .replace(/\\b(trash|garbage)\\b/i, 'delete');
   const names = el => {
     const own = n => [n.getAttribute('aria-label'), labelledBy(n), n.innerText,
       /^(submit|button|image|reset)$/.test(n.type || '') ? n.value : '', n.title, n.alt];
@@ -70,11 +77,12 @@ _WORDS_JS = """
     const hidden = el.shadowRoot ? pressables(el.shadowRoot).slice(0, 3).flatMap(names) : [];
     const all = clean([...own(el), ...inside, ...hidden]);
     if (!all.length && el.matches('button,input') && el.type === 'submit' && el.form) all.push('Submit');
+    if (!all.length && el.matches(PRESSABLE)) all.push(...clean([hints(el)]));
     return all.map(t => t.slice(0, 200));
   };
   window.__orvimaWords = {
     PRESSABLE, clean, up, climb, labelledBy, pressables, names,
-    press: el => climb(el, PRESSABLE) || el,
+    press: el => climb(el, PRESSABLE) || climb(el, 'label')?.control || el,
     focused: () => {
       let el = document.activeElement;
       while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
