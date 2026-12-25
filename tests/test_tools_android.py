@@ -212,6 +212,12 @@ def test_typing_that_did_not_land_is_a_failure(phone, screen):
     assert "did not land" in answer["error"]
 
 
+def test_the_name_of_an_empty_box_is_not_what_was_typed(phone):
+    """An empty box is listed by its id. Typing "message" into a box with the id `message` proves nothing."""
+    phone.show(_box("", rid="com.app:id/message"))
+    assert android.android_type("message")["ok"] is False
+
+
 def test_a_password_box_shows_dots_and_that_counts(phone):
     phone.show(_box("••••••••"))
     assert android.android_type("secret12")["ok"] is True
