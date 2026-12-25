@@ -2,7 +2,7 @@
 
 > **Meta description:** Orvima API reference for MCP tools: browser automation, mail, WhatsApp, voice, media, compute, Sentinel approval gate, router, and local-first OCR/vision. All tools run on 127.0.0.1.
 
-Orvima exposes **60 MCP tools** across 9 categories. All tools follow the MCP
+Orvima exposes **87 MCP tools**, or 105 with the voice extra. All tools follow the MCP
 protocol: input is `{ name, arguments }`, output is a structured JSON object.
 Every tool returns an envelope of the form `{"ok": true, ...}` on success and
 `{"ok": false, "error": "..."}` on failure; browser tools additionally carry a
@@ -1132,3 +1132,58 @@ order (Jev's `user_requested` semantics):
 - Sentinel internals (embedder selection, calibration, `observe` training data)
   beyond the gate behaviour described above.
 - SaaS deploy API internals (port allocation, Chromium launch flags).
+
+## Newer tools
+
+These follow the same envelope. The lines below come from each tool's own description.
+
+### Android phone
+
+| Tool | What it does |
+|---|---|
+| `android_devices` | List connected Android phones across No-Dev-Mode Accessibility Daemons AND ADB. |
+| `android_connect` | Connect to an Android phone over wireless ADB (`ip:port`). |
+| `android_snapshot` | Capture the active Android screen accessibility hierarchy (Daemon or ADB). |
+| `android_screenshot` | Capture current Android screen PNG bytes (via Accessibility Daemon or ADB). |
+| `android_tap` | Tap an Android UI element by ref (`a4`) or label substring. |
+| `android_long_press` | Long-press an Android UI element by ref (`a4`) or label substring. |
+| `android_tap_xy` | Tap exact pixel coordinates on an Android screen. |
+| `android_type` | Type text on Android (optionally tapping `target` ref/label first, and pressing Enter). |
+| `android_swipe` | Swipe between two pixel coordinates. |
+| `android_scroll` | Scroll the Android screen (`down`, `up`, `left`, `right`). |
+| `android_key` | Send a hardware/navigation key (`back`, `home`, `recents`, `enter`, `power`, etc.). |
+| `android_list_apps` | List installed packages on the phone (Daemon or ADB). |
+| `android_open_app` | Launch an Android app by exact package ID or substring match. |
+| `android_device_status` | Read battery, Wi-Fi, screen power, media volume, and foreground app on Android. |
+| `android_notifications` | Read active phone notifications via the Android Notification Reader service. |
+| `android_volume` | Set Android audio volume (`media`, `ring`, `alarm`, `call`) to 0-100%. |
+| `android_clipboard` | Read Android clipboard when `text` is empty, or write `text` to clipboard. |
+| `android_open_settings` | Open an Android Settings panel (`wifi`, `bluetooth`, `display`, `sound`, `battery`, `apps`). |
+| `android_open_url` | Open a web URL or deep link on the Android device. |
+
+### Desktop apps
+
+| Tool | What it does |
+|---|---|
+| `desktop_open` | Open an application (e.g. |
+| `desktop_snapshot` | Capture desktop screenshot + OCR text (using vision module if available). |
+| `desktop_click` | Click the point (x, y) on the connected desktop peer. |
+| `desktop_type` | Type text on the connected desktop peer. |
+| `desktop_hotkey` | Press a key or hotkey combination on the connected desktop peer. |
+| `desktop_scroll` | Scroll on the connected desktop peer. |
+
+### 3D, images and video
+
+| Tool | What it does |
+|---|---|
+| `media_capabilities` | Inspect local host and remote GPU worker capabilities for image/video/3D/voice. |
+| `media_generate_image` | Generate an image (CUDA diffusion or 3D CAD render) based on host/worker capabilities. |
+| `media_generate_video` | Generate a video (CUDA diffusion MP4 or Forma turntable MP4) based on capabilities. |
+| `media_generate_3d` | Generate and strictly verify a watertight 3D CAD mesh (.glb + .png) via Forma. |
+
+### Phone calls
+
+| Tool | What it does |
+|---|---|
+| `voice_call_phone` | Dial a real phone number through a configured telephony provider. |
+| `voice_call_phone_status` | Get the status of a phone call placed by ``voice_call_phone``. |
