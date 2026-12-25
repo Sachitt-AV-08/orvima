@@ -146,10 +146,13 @@ def frames_to_video(images: list, out: Path, fps: int) -> None:
 
 def run(request: dict[str, Any], timeout: int = 600) -> dict[str, Any]:
     """Make one picture or clip in a process of its own."""
-    done = subprocess.run(
-        [sys.executable, "-m", "orvima.picture_engine"], input=json.dumps(request), capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=timeout, check=False,
-    )
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "orvima.picture_engine"], input=json.dumps(request), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"it was not done after {timeout // 60} minutes, so it was stopped"}
     try:
         return json.loads(done.stdout.strip().splitlines()[-1])
     except (IndexError, ValueError):

@@ -21,7 +21,7 @@ def _yt_dlp(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
     if exe is None and importlib.util.find_spec("yt_dlp") is None:
         raise FileNotFoundError("yt-dlp")
     return subprocess.run(
-        [*([exe] if exe else [sys.executable, "-m", "yt_dlp"]), *args],
+        [*([exe] if exe else [sys.executable, "-m", "yt_dlp"]), "--encoding", "utf-8", *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
     )
 
@@ -50,7 +50,7 @@ def youtube_transcript(url: str, language: str = "en") -> dict:
         if chosen:
             # Download the subtitle file
             with tempfile.TemporaryDirectory() as tmpdir:
-                _yt_dlp(
+                fetched = _yt_dlp(
                     "--write-sub" if source is written else "--write-auto-sub", "--sub-lang", chosen,
                     "--sub-format", "vtt/srt/best", "--skip-download", "--no-playlist",
                     "-o", f"{tmpdir}/%(id)s.%(ext)s", url,
@@ -63,6 +63,9 @@ def youtube_transcript(url: str, language: str = "en") -> dict:
                     transcript = _parse_vtt(vtt_files[0].read_text(encoding="utf-8"))
                 elif srt_files:
                     transcript = _parse_srt(srt_files[0].read_text(encoding="utf-8"))
+                elif fetched.returncode != 0:
+                    why = fetched.stderr.strip()[:400] or f"yt-dlp stopped with code {fetched.returncode}"
+                    return {"ok": False, "error": f"the {chosen} subtitles could not be fetched: {why}"}
 
         out = {"ok": True, "title": title, "duration": duration, "language": chosen, "transcript": transcript[:20000],
                "automatic": bool(chosen) and source is automatic, "truncated": len(transcript) > 20000}
@@ -86,9 +89,11 @@ def _pick_language(tracks: dict, language: str) -> str:
 def _parse_vtt(text: str) -> str:
     """Extract plain text from WebVTT subtitles."""
     lines = []
-    for line in text.splitlines():
+    # What comes before the first time stamp describes the file.
+    head, stamp, cues = text.partition("-->")
+    for line in (stamp + cues).splitlines():
         line = line.strip()
-        if not line or line.startswith("WEBVTT") or "-->" in line or line.isdigit():
+        if not line or "-->" in line or line.isdigit():
             continue
         # Remove VTT tags
         import re

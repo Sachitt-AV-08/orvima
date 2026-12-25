@@ -152,7 +152,7 @@ def test_yt_dlp_is_used_from_this_python_when_it_is_not_on_the_path(monkeypatch)
     monkeypatch.setattr(subprocess, "run", lambda command, **kw: commands.append((command, kw)) or _done("ok"))
     media._yt_dlp("--version")
     command, how = commands[0]
-    assert command == [sys.executable, "-m", "yt_dlp", "--version"]
+    assert command == [sys.executable, "-m", "yt_dlp", "--encoding", "utf-8", "--version"]
     assert how["encoding"] == "utf-8"
 
 
