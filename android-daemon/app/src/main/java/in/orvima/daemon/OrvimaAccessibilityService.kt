@@ -129,6 +129,13 @@ class OrvimaAccessibilityService : AccessibilityService() {
         @Volatile
         var lastBrainStatus: String = "idle"
 
+        /** The question is already over the screen, so Orvima's own card would say it twice. */
+        @Volatile
+        var askingOnTop = false
+
+        /** Told how a task ended, on the main thread. */
+        var onTaskEnd: ((String) -> Unit)? = null
+
         @Volatile
         var pendingGate: PendingGateDecision? = null
 
@@ -198,7 +205,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
         gateLatch?.countDown()
         pendingGate = null
         lastBrainStatus = "stopped by user"
-        appendLog("Brain stopped by user.")
+        appendLog("You stopped it")
         updateNotification("Brain paused by user")
     }
 
@@ -217,7 +224,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
         showMe: Boolean = false,
     ) {
         if (brainRunning.get()) {
-            appendLog("A Brain task is already running — tap Stop first.")
+            appendLog("Still on the last task. Stop it first.")
             return
         }
         brainStopRequested.set(false)
@@ -240,7 +247,13 @@ class OrvimaAccessibilityService : AccessibilityService() {
                         ending = "Stopped."
                         return@Thread
                     }
-                    val snap = captureSnapshot(false)
+                    // An app that has only just opened can have nothing to read yet. Wait, rather than use up steps on it.
+                    var snap = captureSnapshot(false)
+                    var tries = 0
+                    while ((snap.optJSONArray("elements")?.length() ?: 0) == 0 && tries++ < 12 && !brainStopRequested.get()) {
+                        Thread.sleep(700)
+                        snap = captureSnapshot(false)
+                    }
                     val devState = getDeviceStatus()
                     if (!snap.optBoolean("ok", false)) {
                         val err = snap.optString("error", "no window")
@@ -330,10 +343,10 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     )
                     if (riskReason != null) {
                         lastBrainStatus = "Waiting for your yes: ${questionFor(tool, args, aim, look)}"
-                        appendLog("Asking first ($riskReason)")
+                        appendLog("Asked you first: ${questionFor(tool, args, aim, look)}")
                         if (!askPerson(tool, args, aim, look, riskReason)) {
                             lastBrainStatus = "Not done: you said no, or didn't answer"
-                            appendLog("No yes, so nothing was done.")
+                            appendLog("No yes, so nothing was done")
                             ending = if (brainStopRequested.get()) "Stopped." else "All right, I didn't do it."
                             updateNotification("Nothing was done")
                             return@Thread
@@ -354,10 +367,11 @@ class OrvimaAccessibilityService : AccessibilityService() {
                                 args.put("target", again.ref).put("x", again.x).put("y", again.y)
                             }
                         }
-                        appendLog("You said yes, so I'm doing it: $tool")
+                        appendLog("You said yes")
                     }
 
                     val saying = stepWords(tool, args, aim)
+                    if (saying.isNotEmpty()) appendLog(saying)
                     handler.post { sun.taskStep(saying) }
                     val execRes = executeOnDeviceTool(tool, args)
                     val ok = execRes.optBoolean("ok", false)
@@ -392,7 +406,12 @@ class OrvimaAccessibilityService : AccessibilityService() {
             } finally {
                 pendingGate = null
                 brainRunning.set(false)
-                handler.post { sun.taskEnded(ending) }
+                val how = ending
+                handler.post {
+                    sun.taskEnded(how)
+                    onTaskEnd?.invoke(how)
+                    onTaskEnd = null
+                }
                 handler.postDelayed({ if (!brainRunning.get()) sun.board.forgetPointing() }, OrvimaSun.TUCK_MS)
             }
         }.start()
@@ -529,13 +548,16 @@ class OrvimaAccessibilityService : AccessibilityService() {
         handler.post {
             if (pendingGate != null) {
                 sun.taskWaits()
-                askOverlay.show(question, reason, ASK_WAIT_MS) { resolvePendingGate(it) }
+                askingOnTop = askOverlay.show(question, reason, ASK_WAIT_MS) { resolvePendingGate(it) }
                 sun.speak(question)
             }
         }
         val answered = latch.await(ASK_WAIT_MS, TimeUnit.MILLISECONDS)
         pendingGate = null
-        handler.post { askOverlay.hide() }
+        handler.post {
+            askOverlay.hide()
+            askingOnTop = false
+        }
         return answered && gateApproved && !brainStopRequested.get()
     }
 

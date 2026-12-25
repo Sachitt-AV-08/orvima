@@ -40,7 +40,7 @@ import kotlin.math.sin
 enum class SunMood { IDLE, LISTENING, WORKING, WAITING }
 
 /** The sun itself: still when idle, sea rolling over it while it works, rays while it listens or speaks. */
-class SunBall(context: Context) : View(context) {
+open class SunBall(context: Context) : View(context) {
     var mood = SunMood.IDLE
         set(value) {
             field = value

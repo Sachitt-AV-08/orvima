@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
@@ -30,7 +29,10 @@ import android.widget.TextView
  * The call screen: ringing, then talking. The same screen reads out a report that was missed, opened from its
  * notification; nothing is ringing then, so it is not a call and plays like any other sound.
  */
-class CallActivity : Activity() {
+class CallActivity : Activity(), UnderSky {
+    override var sky: Sky? = null
+        private set
+
     private val main = Handler(Looper.getMainLooper())
     private lateinit var orb: VoiceOrbView
     private lateinit var status: TextView
@@ -128,16 +130,18 @@ class CallActivity : Activity() {
     // ------------------------------------------------------------------ drawing --
 
     private fun build() {
+        OrvimaColors.use(true)
+        sky = Sky(this, true).apply { set(.2f, sunUp = false) }
         fun line(size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
             textSize = size
             setTextColor(color)
             gravity = Gravity.CENTER
-            if (bold) setTypeface(null, Typeface.BOLD)
+            if (bold) typeface = face(500)
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(OrvimaColors.BG)
+            background = sky!!.drawable
         }
         root.addView(line(28f, OrvimaColors.TEXT, bold = true).apply { text = "Orvima" })
         status = line(15f, OrvimaColors.TEXT_2).apply { setPadding(0, dp(4f), 0, 0) }
@@ -181,6 +185,8 @@ class CallActivity : Activity() {
             root.setPadding(0, top + dp(40f), 0, bottom + dp(32f))
             insets
         }
+        // The panes look again once they know where they are.
+        root.viewTreeObserver.addOnGlobalLayoutListener { sky?.look() }
         setContentView(root)
     }
 
@@ -216,7 +222,7 @@ class CallActivity : Activity() {
             setSpan(ForegroundColorSpan(OrvimaColors.TEXT), length - headline.length, length, 0)
             setSpan(RelativeSizeSpan(1.2f), length - headline.length, length, 0)
         }
-        addButton("Decline", R.drawable.ic_call_end, OrvimaColors.DANGER) { OrvimaCalls.decline(this) }
+        addButton("Decline", R.drawable.ic_call_end, HANG_UP) { OrvimaCalls.decline(this) }
         addButton("Answer", R.drawable.ic_call, ANSWER_GREEN) { OrvimaCalls.answer(this) }
     }
 
@@ -229,7 +235,7 @@ class CallActivity : Activity() {
             speaker = addButton("Speaker", R.drawable.ic_speaker, OrvimaColors.SURFACE_HIGH) {
                 OrvimaCalls.setSpeaker(this, !call.onSpeaker)
             }
-            addButton("Hang up", R.drawable.ic_call_end, OrvimaColors.DANGER) { OrvimaCalls.hangUp(this) }
+            addButton("Hang up", R.drawable.ic_call_end, HANG_UP) { OrvimaCalls.hangUp(this) }
         }
         val time = callClock((System.currentTimeMillis() - call.answeredAt) / 1000)
         drawVoice(call.player?.state, "$time · ${call.report.headline}")
@@ -326,6 +332,7 @@ class CallActivity : Activity() {
         const val TEXT = "text"
 
         /** Dark enough for a white handset to stand out on it. */
+        private val HANG_UP = Color.parseColor("#C93A14")
         private val ANSWER_GREEN = Color.parseColor("#16A34A")
     }
 }

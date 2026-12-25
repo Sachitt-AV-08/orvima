@@ -8,7 +8,6 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import android.view.Gravity
@@ -66,12 +65,13 @@ class AskOverlay(private val service: AccessibilityService) {
         words.addView(TextView(service).apply {
             text = question
             textSize = 17f
-            setTypeface(null, Typeface.BOLD)
+            typeface = service.face(500)
             setTextColor(Color.parseColor("#EEFAF7"))
         })
         words.addView(TextView(service).apply {
             text = detail
-            textSize = 14f
+            textSize = 15f
+            typeface = service.face(400)
             setTextColor(Color.parseColor("#CBE2E1"))
         })
         row.addView(words, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -93,7 +93,8 @@ class AskOverlay(private val service: AccessibilityService) {
         fun button(label: String, yes: Boolean) = Button(service).apply {
             text = label
             isAllCaps = false
-            textSize = 16f
+            textSize = 17f
+            typeface = service.face(500)
             stateListAnimator = null
             setTextColor(Color.parseColor(if (yes) "#06282C" else "#EEFAF7"))
             background = service.roundedBox(Color.parseColor(if (yes) "#FFFFFF" else "#33FFFFFF"), radiusDp = 16f)

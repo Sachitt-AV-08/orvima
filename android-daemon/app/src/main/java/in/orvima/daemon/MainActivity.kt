@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.Typeface
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -50,7 +49,12 @@ private data class MobileChatMsg(
     var meta: String = "",
 )
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), UnderSky {
+    private companion object {
+        /** Kept here so turning the phone, or going from day to evening, doesn't lose the talk. */
+        val chatHistory = mutableListOf<MobileChatMsg>()
+    }
+
     private val uiHandler = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -63,8 +67,15 @@ class MainActivity : Activity() {
     private var voiceStyle = "Natural"
     private var activeTab = "chat"
 
-    private val chatHistory = mutableListOf<MobileChatMsg>()
     private var chatStreaming = false
+    override var sky: Sky? = null
+        private set
+
+    /** Whether what is typed is a job for this phone, or only a question. */
+    private var onPhone = true
+    private var whereRefs: List<TextView> = emptyList()
+    private var wasLinked: Boolean? = null
+    private var opening = false
 
     // Live Voice Call state
     private var speechRecognizer: SpeechRecognizer? = null
@@ -82,7 +93,7 @@ class MainActivity : Activity() {
     private var phoneScreenRef: View? = null
     private var settingsScreenRef: View? = null
 
-    private val navPillRefs = mutableMapOf<String, FrameLayout>()
+    private val navPillRefs = mutableMapOf<String, View>()
     private val navIconRefs = mutableMapOf<String, VectorIconView>()
     private val navLabelRefs = mutableMapOf<String, TextView>()
 
@@ -135,7 +146,7 @@ class MainActivity : Activity() {
                 if (voiceCallActive && handsFreeEnabled && !voiceMuted && !chatStreaming) {
                     startVoiceListening()
                 } else if (voiceCallActive) {
-                    setVoiceUi(VoiceOrbState.IDLE, "Voice Ready", "Tap the orb to speak", "Orvima", "Tap the orb or speak naturally.")
+                    setVoiceUi(VoiceOrbState.IDLE, "Ready", "Tap the sun and talk", "Orvima", "I'm listening when you are.")
                 }
             } else if (tts.speaking) {
                 wasTtsSpeaking = true
@@ -157,17 +168,32 @@ class MainActivity : Activity() {
             val active = key == tab
             navPillRefs[key]?.background = roundedBox(
                 if (active) OrvimaColors.ACCENT_TONAL else Color.TRANSPARENT,
-                radiusDp = 999f,
+                radiusDp = 25f,
             )
-            navIconRefs[key]?.iconColor = if (active) OrvimaColors.ACCENT_2 else OrvimaColors.TEXT_3
-            navLabelRefs[key]?.setTextColor(if (active) OrvimaColors.TEXT else OrvimaColors.TEXT_3)
-            navLabelRefs[key]?.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            navIconRefs[key]?.iconColor = if (active) OrvimaColors.TEXT else OrvimaColors.TEXT_2
+            navLabelRefs[key]?.setTextColor(if (active) OrvimaColors.TEXT else OrvimaColors.TEXT_2)
         }
 
+        dimSky()
         if (tab == "voice") {
             startVoiceCallSession()
         } else if (voiceCallActive) {
             stopVoiceCallSession()
+        }
+    }
+
+    /** The sun is brightest where there is little to read. */
+    private fun dimSky() {
+        val veil = when {
+            activeTab == "voice" -> .1f
+            activeTab == "chat" && chatHistory.isEmpty() -> 0f
+            else -> .4f
+        }
+        if (opening) {
+            opening = false
+            sky?.open(veil)
+        } else {
+            sky?.set(veil, sunUp = activeTab != "voice")
         }
     }
 
@@ -187,7 +213,7 @@ class MainActivity : Activity() {
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 401)
-            setVoiceUi(VoiceOrbState.IDLE, "Microphone Needed", "Allow microphone access to talk", "Orvima", "Grant microphone permission to start live voice.")
+            setVoiceUi(VoiceOrbState.IDLE, "I can't hear you yet", "Allow the microphone to talk", "Orvima", "Tap the sun and I'll ask for it again.")
             return
         }
         if (!voiceMuted && !tts.speaking && !chatStreaming) {
@@ -211,7 +237,7 @@ class MainActivity : Activity() {
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            setVoiceUi(VoiceOrbState.IDLE, "Speech Unavailable", "Use Chat tab on this device", "Orvima", "Android speech recognition is not installed on this device.")
+            setVoiceUi(VoiceOrbState.IDLE, "Talking doesn't work here", "Use Chat instead", "Orvima", "This phone has no speech recognition installed.")
             return
         }
         if (speechRecognizer == null) {
@@ -231,14 +257,14 @@ class MainActivity : Activity() {
             override fun onError(error: Int) {
                 voiceListening = false
                 if (voiceCallActive && !voiceMuted && !chatStreaming && !tts.speaking) {
-                    setVoiceUi(VoiceOrbState.IDLE, "Tap Orb to Speak", "Waiting for your voice", "Orvima", "Tap the orb whenever you're ready.")
+                    setVoiceUi(VoiceOrbState.IDLE, "Tap the sun to talk", "I'm waiting", "Orvima", "Tap whenever you're ready.")
                 }
             }
             override fun onResults(results: Bundle?) {
                 voiceListening = false
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (spoken.isEmpty()) {
-                    setVoiceUi(VoiceOrbState.IDLE, "Tap Orb to Speak", "Didn't catch that", "Orvima", "Tap the orb and try again.")
+                    setVoiceUi(VoiceOrbState.IDLE, "I didn't catch that", "Tap the sun and try again", "Orvima", "Say it once more?")
                     return
                 }
                 setVoiceUi(VoiceOrbState.THINKING, "Thinking", "Working on it", "You", "\"$spoken\"")
@@ -299,12 +325,12 @@ class MainActivity : Activity() {
     /** Calls from Orvima: what they need, why, and a way to try one. */
     private fun callSettings(): LinearLayout {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(sectionLabel("Calls From Orvima"))
+        box.addView(sectionLabel("Calls from Orvima"))
         box.addView(TextView(this).apply {
             text = "Orvima can ring this phone when a task on your computer ends or needs you, and tell you what " +
-                "happened. It is not a phone number and costs nothing. It needs the Desktop Link and the " +
-                "Accessibility Service below."
-            textSize = 12.5f
+                "happened. It is not a phone number and costs nothing. It needs the link to your " +
+                "computer and the phone permission below."
+            textSize = 15f
             setTextColor(OrvimaColors.TEXT_3)
             setPadding(dp(4f), 0, dp(4f), dp(8f))
         })
@@ -331,19 +357,19 @@ class MainActivity : Activity() {
             }
             words.addView(TextView(this).apply {
                 text = title
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
+                textSize = 17f
+                typeface = face(500)
                 setTextColor(OrvimaColors.TEXT)
             })
             words.addView(TextView(this).apply {
                 text = why
-                textSize = 12f
+                textSize = 15f
                 setTextColor(OrvimaColors.TEXT_3)
             })
             val state = TextView(this).apply {
                 text = "Try"
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
+                textSize = 15f
+                typeface = face(500)
                 setTextColor(OrvimaColors.ACCENT_2)
                 setPadding(dp(10f), 0, 0, 0)
             }
@@ -358,7 +384,9 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        OrvimaColors.use(isEvening())
         visible = true
+        renderChatMessages()
         OrvimaAccessibilityService.appInFront = true
         OrvimaAccessibilityService.instance?.sun?.appOpened()
         showAllowed(callNoticesRef, mayNotify())
@@ -385,34 +413,10 @@ class MainActivity : Activity() {
     private fun renderChatMessages() {
         val list = chatListRef ?: return
         list.removeAllViews()
+        dimSky()
 
         if (chatHistory.isEmpty()) {
-            val emptyBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(16f), dp(48f), dp(16f), dp(24f))
-            }
-            val mark = OrvimaMarkView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { bottomMargin = dp(14f) }
-            }
-            val title = TextView(this).apply {
-                text = "How can I help?"
-                textSize = 20f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(OrvimaColors.TEXT)
-                gravity = Gravity.CENTER
-            }
-            val sub = TextView(this).apply {
-                text = "Ask a question, start a Live voice call, or control your phone."
-                textSize = 13.5f
-                setTextColor(OrvimaColors.TEXT_2)
-                gravity = Gravity.CENTER
-                setPadding(0, dp(6f), 0, 0)
-            }
-            emptyBox.addView(mark)
-            emptyBox.addView(title)
-            emptyBox.addView(sub)
-            list.addView(emptyBox)
+            list.addView(welcome())
             return
         }
 
@@ -429,11 +433,17 @@ class MainActivity : Activity() {
                 }
                 val bubble = TextView(this).apply {
                     text = msg.content
-                    textSize = 14.5f
-                    setTextColor(OrvimaColors.TEXT)
-                    background = roundedBox(OrvimaColors.SURFACE_HIGH, OrvimaColors.HAIRLINE, 20f)
-                    setPadding(dp(15f), dp(11f), dp(15f), dp(11f))
+                    textSize = 17f
+                    setTextColor(OrvimaColors.ON_KEY)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(OrvimaColors.KEY)
+                        val r = dpF(24f)
+                        val tail = dpF(7f)
+                        cornerRadii = floatArrayOf(r, r, r, r, tail, tail, r, r)
+                    }
+                    setPadding(dp(18f), dp(13f), dp(18f), dp(13f))
                     maxWidth = dp(296f)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 }
                 row.addView(bubble)
                 list.addView(row)
@@ -455,18 +465,20 @@ class MainActivity : Activity() {
                 }
                 val who = TextView(this).apply {
                     text = "Orvima"
-                    textSize = 13f
-                    setTypeface(null, Typeface.BOLD)
+                    textSize = 16f
+                    typeface = face(500)
                     setTextColor(OrvimaColors.TEXT)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 }
                 val speakBtn = TextView(this).apply {
-                    text = "Speak"
-                    textSize = 11.5f
-                    setTypeface(null, Typeface.BOLD)
+                    text = "Listen"
+                    textSize = 14f
+                    typeface = face(500)
                     setTextColor(OrvimaColors.ACCENT_2)
                     background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 999f)
-                    setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+                    gravity = Gravity.CENTER
+                    minimumHeight = dp(44f)
+                    setPadding(dp(16f), 0, dp(16f), 0)
                     setOnClickListener { tts.speak(msg.content, flush = true) }
                 }
                 head.addView(mark)
@@ -474,11 +486,11 @@ class MainActivity : Activity() {
                 head.addView(speakBtn)
 
                 val body = TextView(this).apply {
-                    text = msg.content.ifEmpty { "Thinking..." }
-                    textSize = 14.5f
+                    text = msg.content.ifEmpty { "Thinking…" }
+                    textSize = 17f
                     setLineSpacing(dpF(4f), 1f)
-                    setTextColor(Color.parseColor("#DDE3F0"))
-                    setPadding(dp(26f), 0, 0, 0)
+                    setTextColor(OrvimaColors.TEXT)
+                    setPadding(0, 0, 0, 0)
                 }
                 group.addView(head)
                 group.addView(body)
@@ -486,6 +498,127 @@ class MainActivity : Activity() {
             }
         }
         chatScrollRef?.post { chatScrollRef?.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    /** What a new chat shows: the question, what is left to set up, and four things to try. */
+    private fun welcome(): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(TextView(this).apply {
+            text = "What needs\ndoing?"
+            textSize = 42f
+            letterSpacing = -.045f
+            setLineSpacing(0f, .95f)
+            setTextColor(OrvimaColors.TEXT)
+            setPadding(dp(6f), dp(26f), dp(110f), dp(26f))
+        })
+        val prefs = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
+        val linked = OrvimaAccessibilityService.instance != null
+        if (!linked) {
+            box.addView(offer("Let Orvima use this phone", "It asks before it sends, pays or deletes") { selectTab("settings") })
+        } else if (!prefs.getBoolean("sun_on", false)) {
+            box.addView(offer("Keep the sun on the screen", "Leave Orvima and it stays, to talk, show and draw") {
+                prefs.edit().putBoolean("sun_on", true).apply()
+                sunSwitchOn?.invoke()
+                renderChatMessages()
+            })
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 26f)
+            setPadding(dp(18f), dp(4f), dp(18f), dp(4f))
+        }
+        val ideas = listOf(
+            Triple("bell", "Tell me what I missed", "Read my notifications and tell me what matters"),
+            Triple("pen", "Show me how to change my wallpaper", "Show me how to change my wallpaper"),
+            Triple("voice", "Find calm music on YouTube", "Open YouTube and search for calm music"),
+            Triple("chat", "Write a polite payment reminder", "Write a short, polite reminder for an unpaid invoice"),
+        )
+        ideas.forEachIndexed { index, (icon, label, prompt) ->
+            if (index > 0) {
+                card.addView(View(this).apply { setBackgroundColor(OrvimaColors.ACCENT_TONAL) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1f)))
+            }
+            card.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(62f)
+                contentDescription = label
+                addView(VectorIconView(this@MainActivity, icon, OrvimaColors.ACCENT_2), LinearLayout.LayoutParams(dp(22f), dp(22f)).apply { rightMargin = dp(16f) })
+                addView(TextView(this@MainActivity).apply {
+                    text = label
+                    textSize = 17f
+                    typeface = face(500)
+                    setTextColor(OrvimaColors.TEXT)
+                })
+                setOnClickListener {
+                    setWhere(icon != "chat")
+                    submit(prompt)
+                }
+            })
+        }
+        box.addView(card)
+        return box
+    }
+
+    private var sunSwitchOn: (() -> Unit)? = null
+
+    private fun offer(title: String, why: String, press: () -> Unit) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundedBox(OrvimaColors.SURFACE, OrvimaColors.HAIRLINE_STRONG, 26f)
+        setPadding(dp(8f), dp(10f), dp(18f), dp(10f))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12f) }
+        addView(SunBall(this@MainActivity), LinearLayout.LayoutParams(dp(70f), dp(70f)).apply { rightMargin = dp(6f) })
+        addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                textSize = 18f
+                typeface = face(500)
+                setTextColor(OrvimaColors.TEXT)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = why
+                textSize = 15f
+                setTextColor(OrvimaColors.TEXT_2)
+            })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        setOnClickListener { press() }
+    }
+
+    private fun setWhere(phone: Boolean) {
+        onPhone = phone
+        whereRefs.forEachIndexed { index, choice ->
+            val on = (index == 0) == phone
+            choice.isSelected = on
+            choice.background = roundedBox(if (on) OrvimaColors.KEY else Color.TRANSPARENT, radiusDp = 18f)
+            choice.setTextColor(if (on) OrvimaColors.ON_KEY else OrvimaColors.TEXT)
+        }
+    }
+
+    /** Sends what was typed to the phone, or to the chat. */
+    private fun submit(text: String) {
+        val svc = OrvimaAccessibilityService.instance
+        if (!onPhone) return sendMobileChat(text, chatApiInput.text.toString(), brainKeyInput.text.toString())
+        if (chatStreaming) return
+        val now = System.currentTimeMillis()
+        chatHistory.add(MobileChatMsg("u-$now", "user", text))
+        val answer = MobileChatMsg("a-$now", "assistant", "")
+        chatHistory.add(answer)
+        if (svc == null) {
+            answer.content = "I can't use this phone yet. Turn on “See the screen and press things” in Settings, then ask me again. " +
+                "Or pick “Answer” below, to only get an answer."
+        } else if (svc.taskRunning) {
+            answer.content = "I'm still on the last task. Stop it in the Phone tab first."
+        } else {
+            answer.content = "On it. You can watch."
+            OrvimaAccessibilityService.onTaskEnd = { ending ->
+                answer.content = ending.ifEmpty { "Finished." }
+                if (visible) renderChatMessages()
+            }
+            svc.runGoalOnDevice(
+                text, brainUrlInput.text.toString(), brainKeyInput.text.toString(), brainModelInput.text.toString(),
+                showMe = Regex("^\\s*show me how\\b", RegexOption.IGNORE_CASE).containsMatchIn(text),
+            )
+        }
+        renderChatMessages()
     }
 
     private fun sendMobileChat(prompt: String, apiBase: String, providerKey: String, fromVoice: Boolean = false) {
@@ -560,7 +693,7 @@ class MainActivity : Activity() {
                     chatStreaming = false
                     renderChatMessages()
                     if (fromVoice && voiceCallActive) {
-                        setVoiceUi(VoiceOrbState.SPEAKING, "Orvima", "Speaking · tap orb to interrupt", "Orvima", finalReply)
+                        setVoiceUi(VoiceOrbState.SPEAKING, "Orvima", "Tap the sun to interrupt", "Orvima", finalReply)
                     }
                     if (ttsEnabled || fromVoice) {
                         tts.speak(finalReply, flush = true)
@@ -574,7 +707,7 @@ class MainActivity : Activity() {
                     chatStreaming = false
                     renderChatMessages()
                     if (fromVoice && voiceCallActive) {
-                        setVoiceUi(VoiceOrbState.IDLE, "Connection Issue", "Check Settings", "Orvima", errText)
+                        setVoiceUi(VoiceOrbState.IDLE, "I couldn't get through", "Check Settings", "Orvima", errText)
                     }
                 }
             }
@@ -584,25 +717,29 @@ class MainActivity : Activity() {
     private fun refreshUiState() {
         val svc = OrvimaAccessibilityService.instance
         val a11yOk = svc != null
-        topStatusDotRef?.background = roundedBox(if (a11yOk) OrvimaColors.OK else OrvimaColors.ACCENT, radiusDp = 999f)
+        if (wasLinked != a11yOk) {
+            wasLinked = a11yOk
+            if (chatHistory.isEmpty()) renderChatMessages()
+        }
+        topStatusDotRef?.background = roundedBox(if (a11yOk) OrvimaColors.OK else OrvimaColors.SUN, radiusDp = 999f)
 
-        deviceBadgeRef?.text = if (a11yOk) "Active" else "Setup"
+        deviceBadgeRef?.text = if (a11yOk) "On" else "Set up"
         deviceBadgeRef?.setTextColor(if (a11yOk) OrvimaColors.OK else OrvimaColors.ACCENT_2)
         deviceBadgeRef?.background = roundedBox(if (a11yOk) OrvimaColors.OK_TONAL else OrvimaColors.ACCENT_TONAL, radiusDp = 999f)
 
         deviceSubRef?.text = if (svc != null) {
             try {
                 val ds = svc.getDeviceStatus()
-                "Battery ${ds.optInt("battery_pct")}% · Vol ${ds.optInt("media_volume_pct")}% · ${ds.optString("foreground_app").ifEmpty { "Ready" }}"
+                "Ready. Battery ${ds.optInt("battery_pct")}%"
             } catch (_: Exception) {
-                "Screen & Touch Control ready"
+                "Ready"
             }
         } else {
-            "Enable Accessibility in Settings for Phone control"
+            "Tap to let Orvima use this phone"
         }
 
         val gate = OrvimaAccessibilityService.pendingGate
-        if (gate != null) {
+        if (gate != null && !OrvimaAccessibilityService.askingOnTop) {
             gateCardRef?.visibility = View.VISIBLE
             gateDetailRef?.text = "${gate.question}\n${gate.reason}"
         } else {
@@ -613,7 +750,8 @@ class MainActivity : Activity() {
         val feed = activityFeedRef
         if (feed != null) {
             feed.removeAllViews()
-            val items = if (logs.isEmpty()) listOf("No phone actions run yet.") else logs.take(6)
+            val told = logs.filterNot { it.startsWith("Step ") || it.startsWith("  <-") }.map { it.replace("Goal: ", "You asked: ") }
+            val items = if (told.isEmpty()) listOf("Nothing yet.") else told.take(1) + told.drop(1).takeLast(5)
             items.forEachIndexed { idx, entry ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -627,20 +765,11 @@ class MainActivity : Activity() {
                 }
                 val txt = TextView(this).apply {
                     text = entry
-                    textSize = 13f
+                    textSize = 16f
                     setTextColor(if (logs.isEmpty()) OrvimaColors.TEXT_3 else OrvimaColors.TEXT)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 }
                 row.addView(txt)
-                if (logs.isNotEmpty()) {
-                    val tag = TextView(this).apply {
-                        text = "Done"
-                        textSize = 11.5f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(OrvimaColors.OK)
-                    }
-                    row.addView(tag)
-                }
                 feed.addView(row)
             }
         }
@@ -649,10 +778,10 @@ class MainActivity : Activity() {
     private fun sectionLabel(title: String): TextView {
         return TextView(this).apply {
             text = title
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(OrvimaColors.TEXT_2)
-            setPadding(dp(4f), dp(10f), 0, dp(6f))
+            textSize = 17f
+            typeface = face(500)
+            setTextColor(OrvimaColors.TEXT)
+            setPadding(dp(6f), dp(20f), 0, dp(10f))
         }
     }
 
@@ -660,10 +789,10 @@ class MainActivity : Activity() {
         return EditText(this).apply {
             hint = hintText
             setText(initial)
-            textSize = 13.5f
+            textSize = 16f
             setTextColor(OrvimaColors.TEXT)
             setHintTextColor(OrvimaColors.TEXT_3)
-            background = roundedBox(OrvimaColors.BG, OrvimaColors.HAIRLINE_STRONG, 14f)
+            background = roundedBox(OrvimaColors.SURFACE, OrvimaColors.HAIRLINE_STRONG, 18f)
             setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
             if (password) {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -700,13 +829,13 @@ class MainActivity : Activity() {
         }
         textCol.addView(TextView(this).apply {
             text = title
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
+            textSize = 17f
+            typeface = face(500)
             setTextColor(OrvimaColors.TEXT)
         })
         textCol.addView(TextView(this).apply {
             text = subtitle
-            textSize = 12f
+            textSize = 15f
             setTextColor(OrvimaColors.TEXT_3)
         })
 
@@ -718,11 +847,11 @@ class MainActivity : Activity() {
         }
         fun renderSwitch() {
             track.background = roundedBox(
-                if (isOn) OrvimaColors.ACCENT else OrvimaColors.SURFACE_HIGH,
+                if (isOn) OrvimaColors.KEY else OrvimaColors.ACCENT_TONAL,
                 if (isOn) Color.TRANSPARENT else OrvimaColors.HAIRLINE_STRONG,
                 999f,
             )
-            thumb.background = roundedBox(if (isOn) Color.WHITE else OrvimaColors.TEXT_2, radiusDp = 999f)
+            thumb.background = roundedBox(if (isOn) OrvimaColors.ON_KEY else OrvimaColors.TEXT_2, radiusDp = 999f)
             val lp = thumb.layoutParams as FrameLayout.LayoutParams
             lp.leftMargin = if (isOn) dp(24f) else dp(4f)
             thumb.layoutParams = lp
@@ -749,6 +878,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OrvimaColors.use(isEvening())
+        sky = Sky(this, isEvening())
+        opening = savedInstanceState == null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) window.setDecorFitsSystemWindows(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         val prefs = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
         ttsEnabled = prefs.getBoolean("tts_enabled", true)
         handsFreeEnabled = prefs.getBoolean("hands_free", true)
@@ -762,17 +896,17 @@ class MainActivity : Activity() {
         val defaultApi = "https://api.orvima.in"
         val savedChatApi = prefs.getString("chat_api_url", defaultApi) ?: defaultApi
 
-        chatApiInput = cleanInput("Orvima API URL ($defaultApi)", savedChatApi)
+        chatApiInput = cleanInput("Address for chat ($defaultApi)", savedChatApi)
         brainUrlInput = cleanInput(
-            "On-Device Brain URL",
+            "Address of the AI for phone tasks",
             prefs.getString("brain_url", "http://192.168.31.32:8765/v1") ?: "http://192.168.31.32:8765/v1",
         )
-        brainModelInput = cleanInput("Model (blank = auto)", prefs.getString("brain_model", "") ?: "")
-        brainKeyInput = cleanInput("API Key (optional)", prefs.getString("brain_key", "") ?: "", password = true)
+        brainModelInput = cleanInput("Model (blank picks one)", prefs.getString("brain_model", "") ?: "")
+        brainKeyInput = cleanInput("Your AI key (optional)", prefs.getString("brain_key", "") ?: "", password = true)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(OrvimaColors.BG)
+            background = sky!!.drawable
         }
 
         // Top Bar
@@ -784,17 +918,16 @@ class MainActivity : Activity() {
         val brandPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 999f)
-            setPadding(dp(10f), dp(6f), dp(12f), dp(6f))
+            setPadding(dp(6f), dp(6f), dp(12f), dp(6f))
             setOnClickListener { selectTab("settings") }
         }
         val brandMark = OrvimaMarkView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { rightMargin = dp(8f) }
+            layoutParams = LinearLayout.LayoutParams(dp(28f), dp(28f)).apply { rightMargin = dp(10f) }
         }
         val brandTxt = TextView(this).apply {
             text = "Orvima"
-            textSize = 14.5f
-            setTypeface(null, Typeface.BOLD)
+            textSize = 21f
+            typeface = face(600)
             setTextColor(OrvimaColors.TEXT)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 rightMargin = dp(8f)
@@ -810,10 +943,11 @@ class MainActivity : Activity() {
         brandPill.addView(dot)
 
         val newChatBtn = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f))
+            layoutParams = LinearLayout.LayoutParams(dp(48f), dp(48f))
             background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 999f)
-            addView(VectorIconView(this@MainActivity, "plus", OrvimaColors.TEXT_2).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER)
+            contentDescription = "New chat"
+            addView(VectorIconView(this@MainActivity, "plus", OrvimaColors.TEXT).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(22f), dp(22f), Gravity.CENTER)
             })
             setOnClickListener {
                 tts.stop()
@@ -822,8 +956,6 @@ class MainActivity : Activity() {
                 selectTab("chat")
             }
         }
-        topBar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(38f), 1) })
-        topBar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         topBar.addView(brandPill)
         topBar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         topBar.addView(newChatBtn)
@@ -831,7 +963,7 @@ class MainActivity : Activity() {
         // Global SentinelGate Approval Card
         val gateCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.WARN_STROKE, 20f)
+            background = roundedBox(OrvimaColors.SURFACE, OrvimaColors.SUN, 24f, 2f)
             setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
@@ -844,23 +976,24 @@ class MainActivity : Activity() {
             }
         }
         val gateTitle = TextView(this).apply {
-            text = "Confirm Action"
-            textSize = 14.5f
-            setTypeface(null, Typeface.BOLD)
+            text = "Waiting for your yes"
+            textSize = 17f
+            typeface = face(500)
             setTextColor(OrvimaColors.TEXT)
         }
         val gateDetail = TextView(this).apply {
-            textSize = 12.5f
+            textSize = 15f
             setTextColor(OrvimaColors.TEXT_2)
             setPadding(0, dp(4f), 0, dp(10f))
         }
         val gateRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val denyBtn = Button(this).apply {
-            text = "Deny"
+            text = "Not now"
             isAllCaps = false
+            stateListAnimator = null
             setTextColor(OrvimaColors.TEXT)
-            background = roundedBox(OrvimaColors.SURFACE, OrvimaColors.HAIRLINE_STRONG, 12f)
-            layoutParams = LinearLayout.LayoutParams(0, dp(38f), 1f).apply { rightMargin = dp(8f) }
+            background = roundedBox(OrvimaColors.SURFACE, OrvimaColors.HAIRLINE_STRONG, 18f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(50f), 1f).apply { rightMargin = dp(8f) }
             setOnClickListener {
                 OrvimaAccessibilityService.instance?.resolvePendingGate(false)
                 refreshUiState()
@@ -869,10 +1002,11 @@ class MainActivity : Activity() {
         val allowBtn = Button(this).apply {
             text = "Allow"
             isAllCaps = false
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = roundedBox(OrvimaColors.ACCENT_PRIMARY, radiusDp = 12f)
-            layoutParams = LinearLayout.LayoutParams(0, dp(38f), 1f)
+            stateListAnimator = null
+            typeface = face(500)
+            setTextColor(OrvimaColors.ON_KEY)
+            background = roundedBox(OrvimaColors.KEY, radiusDp = 18f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(50f), 1f)
             setOnClickListener {
                 OrvimaAccessibilityService.instance?.resolvePendingGate(true)
                 refreshUiState()
@@ -902,37 +1036,10 @@ class MainActivity : Activity() {
         }
         chatScrollRef = chatScroll
 
-        val chipStrip = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(14f), dp(4f), dp(14f), dp(8f))
-        }
-        for ((label, prompt) in listOf(
-            "Focus music" to "Open Spotify and play focus music",
-            "Do Not Disturb" to "Turn on Do Not Disturb",
-            "Unread summary" to "Summarize my unread notifications",
-        )) {
-            val chip = TextView(this).apply {
-                text = label
-                textSize = 12f
-                setTextColor(OrvimaColors.TEXT_2)
-                background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 999f)
-                setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { rightMargin = dp(8f) }
-                setOnClickListener {
-                    sendMobileChat(prompt, chatApiInput.text.toString(), brainKeyInput.text.toString())
-                }
-            }
-            chipStrip.addView(chip)
-        }
-
         val composer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = roundedBox(OrvimaColors.SURFACE, OrvimaColors.HAIRLINE_STRONG, 28f)
-            setPadding(dp(14f), dp(6f), dp(6f), dp(6f))
+            setPadding(dp(10f), dp(6f), dp(8f), dp(8f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -943,46 +1050,49 @@ class MainActivity : Activity() {
             }
         }
         val chatInput = EditText(this).apply {
-            hint = "Ask Orvima anything"
-            textSize = 14.5f
+            hint = "Ask or tell me anything"
+            textSize = 17f
             setTextColor(OrvimaColors.TEXT)
             setHintTextColor(OrvimaColors.TEXT_3)
             background = null
-            setPadding(dp(4f), dp(8f), dp(8f), dp(8f))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            maxLines = 5
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         chatInputRef = chatInput
 
         val liveBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox(OrvimaColors.TEXT, radiusDp = 999f)
-            setPadding(dp(12f), dp(8f), dp(13f), dp(8f))
-            addView(VectorIconView(this@MainActivity, "voice", OrvimaColors.BG).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(15f), dp(15f)).apply { rightMargin = dp(5f) }
+            background = roundedBox(OrvimaColors.KEY, radiusDp = 999f)
+            minimumHeight = dp(48f)
+            setPadding(dp(16f), 0, dp(18f), 0)
+            addView(VectorIconView(this@MainActivity, "voice", OrvimaColors.ON_KEY).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { rightMargin = dp(8f) }
             })
             addView(TextView(this@MainActivity).apply {
-                text = "Live"
-                textSize = 12.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(OrvimaColors.BG)
+                text = "Talk"
+                textSize = 17f
+                typeface = face(500)
+                setTextColor(OrvimaColors.ON_KEY)
             })
             setOnClickListener { selectTab("voice") }
         }
         liveBtnRef = liveBtn
 
         val sendBtn = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f))
-            background = roundedBox(OrvimaColors.ACCENT_PRIMARY, radiusDp = 999f)
+            layoutParams = LinearLayout.LayoutParams(dp(48f), dp(48f))
+            contentDescription = "Send"
+            background = roundedBox(OrvimaColors.KEY, radiusDp = 999f)
             visibility = View.GONE
-            addView(VectorIconView(this@MainActivity, "send", Color.WHITE).apply {
+            addView(VectorIconView(this@MainActivity, "send", OrvimaColors.ON_KEY).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER)
             })
             setOnClickListener {
                 val txt = chatInput.text.toString()
                 if (txt.isNotBlank() && !chatStreaming) {
                     chatInput.setText("")
-                    sendMobileChat(txt, chatApiInput.text.toString(), brainKeyInput.text.toString())
+                    submit(txt)
                 }
             }
         }
@@ -998,11 +1108,30 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
 
+        val where = LinearLayout(this).apply { background = roundedBox(OrvimaColors.ACCENT_TONAL, radiusDp = 18f) }
+        whereRefs = listOf("Do it" to "Do it on this phone", "Answer" to "Only answer, and touch nothing").mapIndexed { index, (label, meaning) ->
+            TextView(this).apply {
+                text = label
+                contentDescription = meaning
+                textSize = 16f
+                typeface = face(500)
+                gravity = Gravity.CENTER
+                minimumHeight = dp(48f)
+                setPadding(dp(16f), 0, dp(16f), 0)
+                setOnClickListener { setWhere(index == 0) }
+                where.addView(this)
+            }
+        }
+        setWhere(onPhone)
         composer.addView(chatInput)
-        composer.addView(liveBtn)
-        composer.addView(sendBtn)
+        composer.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(where)
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(liveBtn)
+            addView(sendBtn)
+        })
         chatScreen.addView(chatScroll)
-        chatScreen.addView(chipStrip)
         chatScreen.addView(composer)
         chatScreenRef = chatScreen
 
@@ -1015,6 +1144,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val callBadge = LinearLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 999f)
@@ -1024,14 +1154,14 @@ class MainActivity : Activity() {
                 background = roundedBox(OrvimaColors.OK, radiusDp = 999f)
             })
             addView(TextView(this@MainActivity).apply {
-                text = "Live Call  "
-                textSize = 12f
+                text = "Talking  "
+                textSize = 15f
                 setTextColor(OrvimaColors.TEXT_2)
             })
         }
         val timerTxt = TextView(this).apply {
             text = "00:00"
-            textSize = 12f
+            textSize = 15f
             setTextColor(OrvimaColors.TEXT_3)
         }
         callTimerRef = timerTxt
@@ -1050,14 +1180,14 @@ class MainActivity : Activity() {
 
         val vTitle = TextView(this).apply {
             text = "Listening"
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
+            textSize = 30f
+            typeface = face(500)
             setTextColor(OrvimaColors.TEXT)
             gravity = Gravity.CENTER
         }
         val vSub = TextView(this).apply {
             text = "Speak naturally"
-            textSize = 13f
+            textSize = 16f
             setTextColor(OrvimaColors.TEXT_2)
             gravity = Gravity.CENTER
             setPadding(0, dp(4f), 0, dp(14f))
@@ -1077,13 +1207,14 @@ class MainActivity : Activity() {
         }
         val vWho = TextView(this).apply {
             text = "Orvima"
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            textSize = 15f
+            typeface = face(500)
             setTextColor(OrvimaColors.ACCENT_2)
         }
         val vLine = TextView(this).apply {
-            text = "\"Ask a question or tell me what to open on your phone.\""
-            textSize = 14f
+            text = "Ask me anything."
+            textSize = 17f
             setTextColor(OrvimaColors.TEXT)
             gravity = Gravity.CENTER
             setPadding(0, dp(4f), 0, 0)
@@ -1132,7 +1263,7 @@ class MainActivity : Activity() {
         val endBtn = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(68f), dp(54f))
             background = roundedBox(OrvimaColors.DANGER, radiusDp = 999f)
-            addView(VectorIconView(this@MainActivity, "hangup", Color.WHITE).apply {
+            addView(VectorIconView(this@MainActivity, "hangup", OrvimaColors.ON_DANGER).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(22f), dp(22f), Gravity.CENTER)
             })
             setOnClickListener {
@@ -1177,37 +1308,46 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         devTextCol.addView(TextView(this).apply {
-            text = Build.MODEL
-            textSize = 15.5f
-            setTypeface(null, Typeface.BOLD)
+            text = "This phone"
+            textSize = 19f
+            typeface = face(500)
             setTextColor(OrvimaColors.TEXT)
         })
         val devSub = TextView(this).apply {
-            text = "Screen & Touch Control ready"
-            textSize = 12f
+            text = "Ready"
+            textSize = 15f
             setTextColor(OrvimaColors.TEXT_2)
         }
         deviceSubRef = devSub
         devTextCol.addView(devSub)
         val devBadge = TextView(this).apply {
             text = "Active"
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
+            textSize = 14f
+            typeface = face(500)
             setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
         }
         deviceBadgeRef = devBadge
         devBanner.addView(devTextCol)
         devBanner.addView(devBadge)
+        devBanner.setOnClickListener { if (OrvimaAccessibilityService.instance == null) selectTab("settings") }
         phoneWrap.addView(devBanner)
 
         phoneWrap.addView(sectionLabel("Orvima's sun"))
-        phoneWrap.addView(switchRow(0, 1, "Show the sun when I leave Orvima", "Tap it for the menu, hold it to talk, draw on any screen", prefs.getBoolean("sun_on", false)) { on ->
-            prefs.edit().putBoolean("sun_on", on).apply()
-            if (on && OrvimaAccessibilityService.instance == null) selectTab("settings")
-        })
+        val sunPlace = FrameLayout(this)
+        fun sunRow() {
+            sunPlace.removeAllViews()
+            sunPlace.addView(switchRow(0, 1, "Show the sun when I leave Orvima", "Tap it for the menu, hold it to talk, draw on any screen", prefs.getBoolean("sun_on", false)) { on ->
+                prefs.edit().putBoolean("sun_on", on).apply()
+                renderChatMessages()
+                if (on && OrvimaAccessibilityService.instance == null) selectTab("settings")
+            })
+        }
+        sunRow()
+        sunSwitchOn = { sunRow() }
+        phoneWrap.addView(sunPlace)
 
         // Volume & Brightness Sliders
-        phoneWrap.addView(sectionLabel("Quick Controls"))
+        phoneWrap.addView(sectionLabel("Volume and brightness"))
         val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val maxVol = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val curVolPct = (audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC) * 100) / maxVol
@@ -1223,14 +1363,14 @@ class MainActivity : Activity() {
         }
         val volTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         volTop.addView(TextView(this).apply {
-            text = "Media Volume"
-            textSize = 13f
+            text = "Volume"
+            textSize = 16f
             setTextColor(OrvimaColors.TEXT)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         val volVal = TextView(this).apply {
             text = "$curVolPct%"
-            textSize = 12.5f
+            textSize = 15f
             setTextColor(OrvimaColors.TEXT_2)
         }
         volValRef = volVal
@@ -1264,13 +1404,13 @@ class MainActivity : Activity() {
         val briTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         briTop.addView(TextView(this).apply {
             text = "Brightness"
-            textSize = 13f
+            textSize = 16f
             setTextColor(OrvimaColors.TEXT)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         val briVal = TextView(this).apply {
             text = "55%"
-            textSize = 12.5f
+            textSize = 15f
             setTextColor(OrvimaColors.TEXT_2)
         }
         briValRef = briVal
@@ -1297,8 +1437,8 @@ class MainActivity : Activity() {
         phoneWrap.addView(briCard)
 
         // Custom Phone Goal + Shortcuts
-        phoneWrap.addView(sectionLabel("Run Phone Task"))
-        val goalInput = cleanInput("Tell Orvima what to do on your phone...", "")
+        phoneWrap.addView(sectionLabel("Do something on this phone"))
+        val goalInput = cleanInput("What needs doing?", "")
         phoneWrap.addView(goalInput)
 
         val shortcutRow = LinearLayout(this).apply {
@@ -1309,17 +1449,18 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = dp(8f) }
         }
         for ((idx, pair) in listOf(
-            "Notifs" to "Read unread notifications and summarize them",
+            "Notices" to "Read unread notifications and summarize them",
             "YouTube" to "Open YouTube and search for lofi beats",
             "Wi-Fi" to "Open Wi-Fi settings",
         ).withIndex()) {
             val btn = Button(this).apply {
                 text = pair.first
                 isAllCaps = false
-                textSize = 12.5f
+            stateListAnimator = null
+                textSize = 15f
                 setTextColor(OrvimaColors.TEXT)
-                background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 14f)
-                layoutParams = LinearLayout.LayoutParams(0, dp(38f), 1f).apply {
+                background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 18f)
+                layoutParams = LinearLayout.LayoutParams(0, dp(50f), 1f).apply {
                     if (idx < 2) rightMargin = dp(8f)
                 }
                 setOnClickListener { goalInput.setText(pair.second) }
@@ -1336,12 +1477,13 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = dp(10f) }
         }
         val runBtn = Button(this).apply {
-            text = "Run on Phone"
+            text = "Do it"
             isAllCaps = false
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = roundedBox(OrvimaColors.ACCENT_PRIMARY, radiusDp = 14f)
-            layoutParams = LinearLayout.LayoutParams(0, dp(42f), 1.8f).apply { rightMargin = dp(8f) }
+            stateListAnimator = null
+            typeface = face(500)
+            setTextColor(OrvimaColors.ON_KEY)
+            background = roundedBox(OrvimaColors.KEY, radiusDp = 18f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(54f), 1.8f).apply { rightMargin = dp(8f) }
             setOnClickListener {
                 val svc = OrvimaAccessibilityService.instance
                 val goal = goalInput.text.toString().trim().ifEmpty { "Read unread notifications and check device status" }
@@ -1361,9 +1503,10 @@ class MainActivity : Activity() {
         val stopPhoneBtn = Button(this).apply {
             text = "Stop"
             isAllCaps = false
-            setTextColor(Color.parseColor("#FCA5A5"))
-            background = roundedBox(OrvimaColors.DANGER_TONAL, OrvimaColors.DANGER, 14f)
-            layoutParams = LinearLayout.LayoutParams(0, dp(42f), 1f)
+            stateListAnimator = null
+            setTextColor(OrvimaColors.DANGER)
+            background = roundedBox(OrvimaColors.DANGER_TONAL, OrvimaColors.DANGER, 18f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(54f), 1f)
             setOnClickListener {
                 OrvimaAccessibilityService.instance?.stopOnDeviceBrain()
                 refreshUiState()
@@ -1373,7 +1516,7 @@ class MainActivity : Activity() {
         runRow.addView(stopPhoneBtn)
         phoneWrap.addView(runRow)
 
-        phoneWrap.addView(sectionLabel("Recent Activity"))
+        phoneWrap.addView(sectionLabel("What it did"))
         val activityFeed = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         activityFeedRef = activityFeed
         phoneWrap.addView(activityFeed)
@@ -1391,7 +1534,7 @@ class MainActivity : Activity() {
             setPadding(dp(16f), dp(6f), dp(16f), dp(20f))
         }
 
-        settingsWrap.addView(sectionLabel("Voice Style"))
+        settingsWrap.addView(sectionLabel("Voice"))
         val segBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 16f)
@@ -1406,50 +1549,59 @@ class MainActivity : Activity() {
             val b = Button(this).apply {
                 text = styleName
                 isAllCaps = false
-                textSize = 12.5f
-                setTypeface(null, Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(0, dp(36f), 1f)
+            stateListAnimator = null
+                textSize = 15f
+                typeface = face(500)
+                layoutParams = LinearLayout.LayoutParams(0, dp(46f), 1f)
                 setOnClickListener {
                     voiceStyle = styleName
                     prefs.edit().putString("voice_style", styleName).apply()
                     tts.setRate(when (styleName) { "Warm" -> 0.96f; "Concise" -> 1.15f; else -> 1.04f })
                     segBtns.forEach { sb ->
                         val active = sb.text == voiceStyle
-                        sb.background = roundedBox(if (active) OrvimaColors.SURFACE_HIGH else Color.TRANSPARENT, radiusDp = 12f)
-                        sb.setTextColor(if (active) OrvimaColors.TEXT else OrvimaColors.TEXT_2)
+                        sb.background = roundedBox(if (active) OrvimaColors.KEY else Color.TRANSPARENT, radiusDp = 18f)
+                        sb.setTextColor(if (active) OrvimaColors.ON_KEY else OrvimaColors.TEXT_2)
                     }
                 }
             }
             val active = styleName == voiceStyle
-            b.background = roundedBox(if (active) OrvimaColors.SURFACE_HIGH else Color.TRANSPARENT, radiusDp = 12f)
-            b.setTextColor(if (active) OrvimaColors.TEXT else OrvimaColors.TEXT_2)
+            b.background = roundedBox(if (active) OrvimaColors.KEY else Color.TRANSPARENT, radiusDp = 18f)
+            b.setTextColor(if (active) OrvimaColors.ON_KEY else OrvimaColors.TEXT_2)
             segBtns.add(b)
             segBox.addView(b)
         }
         settingsWrap.addView(segBox)
 
-        settingsWrap.addView(switchRow(0, 2, "Hands-Free Conversation", "Listen automatically after replies", handsFreeEnabled) { on ->
+        settingsWrap.addView(switchRow(0, 2, "Keep listening", "After each answer, without a tap", handsFreeEnabled) { on ->
             handsFreeEnabled = on
             prefs.edit().putBoolean("hands_free", on).apply()
         })
-        settingsWrap.addView(switchRow(1, 2, "Spoken Responses", "Read replies aloud", ttsEnabled) { on ->
+        settingsWrap.addView(switchRow(1, 2, "Speak out loud", "Answers, questions and what it is doing", ttsEnabled) { on ->
             ttsEnabled = on
             prefs.edit().putBoolean("tts_enabled", on).apply()
             if (!on) tts.stop()
         })
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            settingsWrap.addView(sectionLabel("Look"))
+            settingsWrap.addView(switchRow(0, 1, "Live glass", "The sun rises and the glass bends what is behind it", prefs.getBoolean("live_glass", true)) { on ->
+                prefs.edit().putBoolean("live_glass", on).apply()
+                recreate()
+            })
+        }
+
         settingsWrap.addView(callSettings())
 
-        settingsWrap.addView(sectionLabel("Permissions"))
+        settingsWrap.addView(sectionLabel("What Orvima may do"))
         val permItems = listOf(
-            "Enable Accessibility Service" to { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-            "Enable Notification Reader" to { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-            "Keep Running in Background" to {
+            "See the screen and press things" to { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+            "Read notifications" to { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+            "Keep running in the background" to {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                     data = Uri.parse("package:$packageName")
                 })
             },
-            "App Info (Restricted Settings)" to {
+            "App info, if a switch is greyed out" to {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.parse("package:$packageName")
                 })
@@ -1469,20 +1621,20 @@ class MainActivity : Activity() {
             }
             row.addView(TextView(this).apply {
                 text = pair.first
-                textSize = 14f
+                textSize = 17f
                 setTextColor(OrvimaColors.TEXT)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             row.addView(TextView(this).apply {
                 text = "Open"
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
+                textSize = 15f
+                typeface = face(500)
                 setTextColor(OrvimaColors.ACCENT_2)
             })
             settingsWrap.addView(row)
         }
 
-        settingsWrap.addView(sectionLabel("Server & Keys"))
+        settingsWrap.addView(sectionLabel("The AI it uses"))
         val serverCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 20f)
@@ -1493,12 +1645,13 @@ class MainActivity : Activity() {
         serverCard.addView(brainModelInput)
         serverCard.addView(brainKeyInput)
         serverCard.addView(Button(this).apply {
-            text = "Save Settings"
+            text = "Save"
             isAllCaps = false
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = roundedBox(OrvimaColors.ACCENT_PRIMARY, radiusDp = 12f)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40f))
+            stateListAnimator = null
+            typeface = face(500)
+            setTextColor(OrvimaColors.ON_KEY)
+            background = roundedBox(OrvimaColors.KEY, radiusDp = 18f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52f))
             setOnClickListener {
                 prefs.edit()
                     .putString("chat_api_url", chatApiInput.text.toString().trim())
@@ -1514,12 +1667,12 @@ class MainActivity : Activity() {
 
         val isEmu = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") || Build.MODEL.contains("sdk_gphone")
         val defaultWs = if (isEmu) "ws://10.0.2.2:8301" else "wss://api.orvima.in"
-        val serverInput = cleanInput("Desktop Relay WS ($defaultWs)", prefs.getString("server_url", defaultWs) ?: defaultWs)
-        val deviceInput = cleanInput("Device Name", prefs.getString("device_id", Build.MODEL.replace(" ", "_")) ?: "android-phone")
+        val serverInput = cleanInput("Your computer's address ($defaultWs)", prefs.getString("server_url", defaultWs) ?: defaultWs)
+        val deviceInput = cleanInput("This phone's name", prefs.getString("device_id", Build.MODEL.replace(" ", "_")) ?: "android-phone")
         // A phone on the network links with the owner's token (ORVIMA_API_TOKEN on the computer). There was
         // nowhere to type it, so only a phone the computer already trusted could link.
-        val linkKeyInput = cleanInput("Link key (ORVIMA_API_TOKEN on your PC)", prefs.getString("api_key", "") ?: "", password = true)
-        settingsWrap.addView(sectionLabel("Desktop Link"))
+        val linkKeyInput = cleanInput("Link key (ORVIMA_API_TOKEN on the computer)", prefs.getString("api_key", "") ?: "", password = true)
+        settingsWrap.addView(sectionLabel("Link to your computer"))
         val relayCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 20f)
@@ -1529,12 +1682,13 @@ class MainActivity : Activity() {
         relayCard.addView(deviceInput)
         relayCard.addView(linkKeyInput)
         relayCard.addView(Button(this).apply {
-            text = "Reconnect Link"
+            text = "Connect again"
             isAllCaps = false
-            setTypeface(null, Typeface.BOLD)
+            stateListAnimator = null
+            typeface = face(500)
             setTextColor(OrvimaColors.OK)
-            background = roundedBox(OrvimaColors.OK_TONAL, radiusDp = 12f)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40f))
+            background = roundedBox(OrvimaColors.OK_TONAL, radiusDp = 18f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52f))
             setOnClickListener {
                 prefs.edit()
                     .putString("server_url", serverInput.text.toString().trim())
@@ -1553,8 +1707,11 @@ class MainActivity : Activity() {
         // Bottom Material 3 Navigation Bar
         val bottomNav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(OrvimaColors.SURFACE_LOW)
-            setPadding(dp(8f), dp(8f), dp(8f), dp(10f))
+            background = roundedBox(OrvimaColors.SURFACE, OrvimaColors.HAIRLINE_STRONG, 30f)
+            setPadding(dp(5f), dp(5f), dp(5f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(12f), dp(6f), dp(12f), dp(10f))
+            }
         }
         for ((key, label) in listOf(
             "chat" to "Chat",
@@ -1565,22 +1722,23 @@ class MainActivity : Activity() {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, dp(62f), 1f)
+                contentDescription = label
                 setOnClickListener { selectTab(key) }
             }
             val pill = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(56f), dp(28f)).apply { bottomMargin = dp(3f) }
+                layoutParams = LinearLayout.LayoutParams(dp(26f), dp(24f)).apply { bottomMargin = dp(3f) }
             }
             val ico = VectorIconView(this, key, OrvimaColors.TEXT_3).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(19f), dp(19f), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(22f), dp(22f), Gravity.CENTER)
             }
             pill.addView(ico)
             val txt = TextView(this).apply {
                 text = label
-                textSize = 11.5f
+                textSize = 14f
                 gravity = Gravity.CENTER
             }
-            navPillRefs[key] = pill
+            navPillRefs[key] = item
             navIconRefs[key] = ico
             navLabelRefs[key] = txt
             item.addView(pill)
@@ -1610,10 +1768,15 @@ class MainActivity : Activity() {
                 bottomInset = insets.systemWindowInsetBottom
             }
             topBar.setPadding(dp(14f), topInset + dp(8f), dp(14f), dp(8f))
-            bottomNav.setPadding(dp(8f), dp(8f), dp(8f), bottomInset + dp(8f))
+            // With the keyboard up there is no room for the tabs.
+            val typing = bottomInset > dp(120f)
+            bottomNav.visibility = if (typing) View.GONE else View.VISIBLE
+            root.setPadding(0, 0, 0, if (typing) bottomInset else maxOf(bottomInset - dp(6f), 0))
             insets
         }
 
+        root.viewTreeObserver.addOnScrollChangedListener { sky?.look() }
+        root.viewTreeObserver.addOnGlobalLayoutListener { sky?.look() }
         setContentView(root)
         renderChatMessages()
         selectTab(intent?.getStringExtra("tab") ?: "chat")

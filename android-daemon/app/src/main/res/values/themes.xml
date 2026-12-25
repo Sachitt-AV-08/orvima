@@ -6,6 +6,7 @@
         <item name="android:colorAccent">@color/orvima_sun</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
     <color name="orvima_ground">#BFE6E4</color>
     <color name="orvima_ink">#06282C</color>
