@@ -438,14 +438,13 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
 
                     t_dev = time.perf_counter()
                     provider_key = api_key or request.headers.get("X-Provider-Key", "").strip()
-                    eff_provider = provider if provider != "auto" else ("ollama" if not provider_key else "auto")
                     try:
                         dev_res = await asyncio.to_thread(
                             run_remote_brain_goal,
                             peer_id or "local:desktop",
                             transcript,
                             api_key=provider_key,
-                            provider=eff_provider,
+                            provider=provider,
                             max_steps=6,
                             gate=app.state.get_gate(),
                         )

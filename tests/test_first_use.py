@@ -150,3 +150,19 @@ def test_the_health_check_promises_nothing_that_does_not_happen(capsys, monkeypa
     cli.cmd_doctor("real")
     said = capsys.readouterr().out
     assert pool.SERVICES[0].title in said and "additionally needs" not in said and "made-up-key" not in said
+
+
+def test_a_spoken_command_uses_the_saved_key(monkeypatch):
+    # It asked for Ollama whenever no key came with the request, so a saved key was never used.
+    from orvima import remote_desktop, voice_worker
+
+    asked = {}
+    monkeypatch.delenv("ORVIMA_VOICE_WORKER_URL", raising=False)
+    monkeypatch.setattr(voice_worker, "_hear", lambda raw, language: ("open the calculator", 1.0))
+    monkeypatch.setattr(voice_worker, "_speak", lambda text: ("/artifacts/x.wav", 1.0))
+    monkeypatch.setattr(
+        remote_desktop, "run_remote_brain_goal", lambda *_a, **kw: asked.update(kw) or {"ok": True, "summary": "done"}
+    )
+    client = TestClient(api.create_app())
+    got = client.post("/api/voice/converse", files={"file": ("a.webm", b"x", "audio/webm")}, data={"mode": "agent"})
+    assert got.json()["reply"] == "done" and asked["provider"] == "auto"

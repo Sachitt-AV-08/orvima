@@ -442,9 +442,8 @@ def make_planner(
         )
 
     raise RuntimeError(
-        "real-mode planning needs an LLM: pass api_key or set GEMINI_API_KEY, "
-        "ANTHROPIC_API_KEY, OPENAI_API_KEY, ORVIMA_LLM_BASE+ORVIMA_LLM_KEY, "
-        "ORVIMA_BHAASM_URL, or run Ollama locally."
+        "No AI is set up yet. Add a free key in Settings, run `orvima keys add gemini` on the "
+        "Orvima computer, or start Ollama. For another service set ORVIMA_LLM_BASE and ORVIMA_LLM_KEY."
     )
 
 
