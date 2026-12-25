@@ -21,6 +21,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import sun
+
 #: Not 8301: `orvima serve` may be running there, with somebody else's password or none.
 PORTS = range(8311, 8321)
 NAME = "Orvima"
@@ -226,6 +228,11 @@ class App:
             background_color="#CDEBEA", text_select=True, zoomable=True,
         )
         self.window.events.closing += self._closing
+        self.window.events.minimized += self._away
+        self.window.events.restored += self._back
+        self.window.events.maximized += self._back
+        #: The part that shows the sun and the drawings, or None where it cannot run.
+        self.stage: Any = None
         self.tray = self._tray()
 
     def _tray(self) -> Any:
@@ -238,6 +245,15 @@ class App:
                 "Start with Windows", lambda: start_with_windows(not starts_with_windows()),
                 checked=lambda _i: starts_with_windows(),
             ))
+        if os.name == "nt":
+            rows += [
+                pystray.Menu.SEPARATOR,
+                item("Show the sun", lambda: self.sun_on(not sun.settings()["sun"]),
+                     checked=lambda _i: sun.settings()["sun"]),
+                item("Draw on the screen", lambda: self.chose("draw")),
+                item("Whiteboard", lambda: self.chose("board")),
+                item("Clear the drawing", lambda: self.chose("clear")),
+            ]
         rows += [pystray.Menu.SEPARATOR, item("Quit Orvima", lambda: self.quit())]
         return pystray.Icon(NAME, _picture(), NAME, pystray.Menu(*rows))
 
@@ -249,15 +265,139 @@ class App:
 
     def show(self) -> None:
         self.shown = True
+        self._back()
         self.window.show()
-        self.window.restore()
+        self._unfold()
+
+    def _unfold(self) -> None:
+        """Out of the taskbar, as large as it was: pywebview's own restore() makes a full window small."""
+        try:
+            handle = int(self.window.native.Handle.ToInt64())
+        except AttributeError:
+            self.window.restore()
+            return
+        import ctypes  # noqa: PLC0415
+
+        u32 = ctypes.WinDLL("user32")
+        for name in ("IsIconic", "SetForegroundWindow"):
+            getattr(u32, name).argtypes = [ctypes.c_void_p]
+        u32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        if u32.IsIconic(handle):
+            u32.ShowWindow(handle, 9)  # SW_RESTORE
+        u32.SetForegroundWindow(handle)
+
+    # The sun, while the window is away.
+
+    def _raise_stage(self) -> None:
+        """Start the part that draws on the screen. Orvima works without it."""
+        if os.name != "nt":
+            return
+        try:
+            from . import api_sun, overlay  # noqa: PLC0415
+
+            self.stage = overlay.stage()
+            chosen = sun.settings()
+            self.stage.settings(chosen)
+            self.stage.do(lambda: setattr(self.stage, "sun", overlay.Sun(
+                self.stage, place=chosen["place"], opened=self.show, chose=self.chose,
+                placed=lambda place: sun.change(place=place),
+            )))
+            sun.follow(self._settings_changed)
+            api_sun.host = self
+        except Exception:  # noqa: BLE001
+            log.warning("the sun could not start", exc_info=True)
+            self.stage = None
+            return
+        threading.Thread(target=self._follow, daemon=True, name="orvima-sun").start()
+        if not self.shown:
+            self._away()
+
+    def _on_stage(self, act: Any) -> None:
+        if self.stage is None:
+            return
+        try:
+            self.stage.do(act)
+        except Exception:  # noqa: BLE001 - the window matters more than the sun
+            log.warning("the sun did not answer", exc_info=True)
+
+    def _away(self, *_: Any) -> None:
+        """The window went to the taskbar or was closed: the sun comes up."""
+        if self.stage is not None and not self.leaving and sun.settings()["sun"]:
+            self._on_stage(lambda: self.stage.sun.rise())
+
+    def _back(self, *_: Any) -> None:
+        """The window is coming back. Nothing may lie over it, because it is where the person says yes."""
+        if self.stage is not None:
+            self._on_stage(lambda: (self.stage.sun.set(), self.stage.stop_drawing(), self.stage._drop_marks()))
+
+    def _settings_changed(self, chosen: dict[str, Any]) -> None:
+        self._on_stage(lambda: self.stage.settings(chosen))
+        if not chosen["sun"]:
+            self._on_stage(lambda: self.stage.sun.set())
+
+    def sun_on(self, on: bool) -> None:
+        sun.change(sun=on)
+        if on and not self._window_in_sight():
+            self._away()
+
+    def _window_in_sight(self) -> bool:
+        try:
+            from System.Windows.Forms import FormWindowState  # type: ignore[import-not-found]  # noqa: PLC0415
+
+            return self.shown and self.window.native.WindowState != FormWindowState.Minimized
+        except Exception:  # noqa: BLE001 - not Windows Forms
+            return self.shown
+
+    def chose(self, what: str) -> None:
+        """Something picked in the sun's menu or by the clock. None of it can say yes to a step."""
+        from . import api, doing, overlay  # noqa: PLC0415
+
+        if what == "open":
+            self.show()
+        elif what == "away":
+            self.sun_on(False)
+            self.tell("The sun is away. To bring it back, right-click Orvima's icon by the clock.")
+        elif what == "stop":
+            doing.stop_everything(api.store)
+        elif what == "clear":
+            overlay.clear_everywhere()
+        elif what in ("draw", "board") and self.stage is not None:
+            try:
+                self.stage.draw(board=what == "board")
+            except overlay.Refused as exc:
+                self.tell(str(exc))
+
+    def draw(self, act: str) -> None:
+        """From the owner's Settings page. The window steps back first, so there is a screen to draw on."""
+        if act != "clear":
+            self.window.minimize()
+        self.chose({"pen": "draw"}.get(act, act))
+
+    def _follow(self) -> None:
+        """Keep what the sun says in step with what Orvima is doing."""
+        from . import api, doing  # noqa: PLC0415
+
+        follow = sun.Follow()
+        while not self.leaving:
+            time.sleep(.6)
+            try:
+                rows = doing.everything(api.store)
+                voice = sys.modules.get("orvima.voice")
+                look = follow.look(
+                    rows, len(doing.waiting(api.get_gate())), time.monotonic(),
+                    speaking=bool(getattr(voice, "_playing", False)),
+                )
+                can_stop = any(r["can_stop"] for r in rows)
+                self._on_stage(lambda look=look, can_stop=can_stop: self.stage.sun.show(tuple(look), can_stop))
+            except Exception:  # noqa: BLE001 - tried again in a moment
+                log.info("could not tell what is going on", exc_info=True)
 
     def _closing(self) -> bool:
         if self.leaving:
             return True
         self.shown = False
         # Hiding the window from inside its own closing event can hang it.
-        threading.Thread(target=self.window.hide, daemon=True).start()
+        threading.Thread(target=lambda: (self.window.hide(), self._away()), daemon=True).start()
         if not self._told:
             self._told = True
             self.tell("Orvima is still running. To end it, right-click its icon by the clock and choose Quit.")
@@ -288,10 +428,13 @@ class App:
 
         self.tray.run_detached()
         threading.Thread(target=self._watch, daemon=True, name="orvima-watch").start()
+        self._raise_stage()
         try:
             webview.start(private_mode=False, storage_path=str(folder() / "window"))
         finally:
             self.leaving = True
+            if self.stage is not None:
+                self.stage.close()
             self.tray.stop()
 
 

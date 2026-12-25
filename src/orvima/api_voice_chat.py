@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
+from . import doing
 from .api_access import is_owner
 from .api_schemas import (
     ChatV1Request,
@@ -104,26 +105,28 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         from .media import media_generate, model_from_words  # noqa: PLC0415
 
         kind = "3d" if body.kind in ("cad", "forma") else body.kind
-        out = media_generate(
-            kind,
-            body.prompt,
-            forma_code=body.forma_code,
-            worker_url=body.worker_url,
-            caller_capabilities=body.caller_capabilities,
-            prefer=body.prefer,
-            owner_here=is_owner(request),
-        )
-        # Whoever calls this over the web is not an AI that could write the model, so Orvima's own does.
-        cannot = out.get("reason") in ("needs_forma_code", "no_capable_backend")
-        if cannot and kind in ("3d", "image", "video") and not body.forma_code:
-            instead = "" if kind == "3d" else str(out.get("error") or "this computer has no picture engine")
-            pool = _saved_keys_pool(request, body.provider, request.headers.get("X-Provider-Key", "").strip())
-            out = model_from_words(
-                kind, body.prompt, lambda *asked: _ask_for_code(request, body, pool, *asked),
-                sees=pool is not None and any(slot.sees for slot in pool.slots),
+        making = {"image": "Making your picture", "video": "Making your clip", "3d": "Making your 3D model"}
+        with doing.job(making.get(kind, "Making it")):
+            out = media_generate(
+                kind,
+                body.prompt,
+                forma_code=body.forma_code,
+                worker_url=body.worker_url,
+                caller_capabilities=body.caller_capabilities,
+                prefer=body.prefer,
+                owner_here=is_owner(request),
             )
-            if instead and out.get("ok"):
-                out["note"] = instead
+            # Whoever calls this over the web is not an AI that could write the model, so Orvima's own does.
+            cannot = out.get("reason") in ("needs_forma_code", "no_capable_backend")
+            if cannot and kind in ("3d", "image", "video") and not body.forma_code:
+                instead = "" if kind == "3d" else str(out.get("error") or "this computer has no picture engine")
+                pool = _saved_keys_pool(request, body.provider, request.headers.get("X-Provider-Key", "").strip())
+                out = model_from_words(
+                    kind, body.prompt, lambda *asked: _ask_for_code(request, body, pool, *asked),
+                    sees=pool is not None and any(slot.sees for slot in pool.slots),
+                )
+                if instead and out.get("ok"):
+                    out["note"] = instead
         return _with_links(out)
 
     @app.get("/api/media/files/{name}")

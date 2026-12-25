@@ -79,6 +79,10 @@ def _tool_usage(name: str) -> str:
         from . import remote_desktop
 
         fn = getattr(remote_desktop, name, None)
+    elif fn is None and name.startswith("screen_"):
+        from . import screen_draw
+
+        fn = getattr(screen_draw, name, None)
     if fn is None:
         return name
     parts = []
@@ -704,6 +708,10 @@ class LLMPlanner(Planner):
                     row = {**row, "args": {**args, "x": round(x), "y": round(y)}}
                 except (KeyError, TypeError, ValueError):
                     pass  # a scroll need not say where
+            elif str(row.get("tool", "")).startswith("screen_"):
+                from .screen_draw import in_other_units
+
+                row = {**row, "args": in_other_units(args, 1000 / size[0], 1000 / size[1])}
             rows.append(row)
         return rows
 
@@ -711,6 +719,10 @@ class LLMPlanner(Planner):
         if decision.get("then"):
             decision = {**decision, "then": [self._in_pixels(row, size) for row in decision["then"]]}
         args = decision.get("args") or {}
+        if self._points_on_grid and str(decision.get("tool", "")).startswith("screen_"):
+            from .screen_draw import in_other_units
+
+            return {**decision, "args": in_other_units(args, size[0] / 1000, size[1] / 1000)}
         if not self._points_on_grid or args.get("x") is None or args.get("y") is None:
             return decision
         try:

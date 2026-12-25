@@ -33,7 +33,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote_plus, unquote_plus
 
-from . import device_approvals, front_window, window_only
+from . import device_approvals, doing, front_window, overlay, screen_draw, window_only
 from .api_access import APPROVAL_PAGE_REFUSED
 from .instant_grammar import BROWSERS, SEARCH
 
@@ -118,6 +118,9 @@ _DESKTOP_BRAIN_PROMPT = (
     "The screenshot shows only the window in front; the rest of the screen is black on purpose. "
     "Keys go to that window. If it is not the app you mean, use desktop_open. "
     "desktop_open('notepad') starts an empty note; notes from before are in its other tabs. "
+    "To show the user something instead of doing it, use screen_point: it draws round a thing, underlines it or points "
+    "at it, with a short label, and can say a line. Use it when they ask where something is, what it means or how it "
+    "is done. It never clicks. screen_draw draws lines. "
     "Set submit to true on desktop_type only when the goal needs Enter pressed. "
     "Every desktop_click must include target_label: the exact visible text of the control at x,y "
     "(or a short description of an icon). Never guess it; clicks without it wait for a human. "
@@ -178,10 +181,11 @@ def capture_desktop_frame(
 
         only_window = only_window and not window_only.whole_screen_allowed()
         empty = ""
-        if only_window:
-            img, empty = window_only.grab(lambda: ImageGrab.grab(all_screens=False), hide=TALKING_FROM.get())
-        else:
-            img = ImageGrab.grab(all_screens=False)
+        with overlay.unseen():  # Orvima's own sun and drawings are not part of what is on the screen
+            if only_window:
+                img, empty = window_only.grab(lambda: ImageGrab.grab(all_screens=False), hide=TALKING_FROM.get())
+            else:
+                img = ImageGrab.grab(all_screens=False)
         phys_w, phys_h = img.size
         send_img = img
         if max_width > 0 and phys_w > max_width:
@@ -450,7 +454,8 @@ def execute_local_input(action: str, params: dict[str, Any] | None = None) -> di
                 x, y = int(p["x"]), int(p["y"])
                 btn = "right" if act == "rightclick" else str(p.get("button", "left"))
                 dbl = (act == "dblclick") or bool(p.get("double", False))
-                _win32_click(x, y, button=btn, double=dbl)
+                with overlay.step_aside(x, y):
+                    _win32_click(x, y, button=btn, double=dbl)
                 return {"ok": True, "action": act, "x": x, "y": y, "button": btn, "double": dbl}
             if act == "scroll":
                 delta = int(p.get("delta", -3))
@@ -917,7 +922,8 @@ REMOTE_TOOLS = (
     desktop_hotkey,
     desktop_scroll,
 )
-REMOTE_TOOL_NAMES = frozenset(fn.__name__ for fn in REMOTE_TOOLS)
+#: What the brain may use on this PC: these, and showing things on the screen.
+REMOTE_TOOL_NAMES = frozenset(fn.__name__ for fn in REMOTE_TOOLS) | screen_draw.SCREEN_TOOL_NAMES
 
 
 class _UserInterruptMonitor:
@@ -1124,6 +1130,7 @@ def _look(pid: str, history: list[dict[str, Any]]) -> tuple[dict[str, Any], fron
     return snap, front
 
 
+@doing.shown
 def run_remote_brain_goal(
     peer_id: str,
     goal: str,
@@ -1162,7 +1169,7 @@ def run_remote_brain_goal(
             planner=planner,
         )
 
-    fn_map = {fn.__name__: fn for fn in REMOTE_TOOLS}
+    fn_map = {fn.__name__: fn for fn in (*REMOTE_TOOLS, *screen_draw.SCREEN_TOOLS)}
     interrupt = _UserInterruptMonitor(watch_keys=control is not None)
     drives_this_pc = pid in ("local", "local:desktop")
 
@@ -1265,6 +1272,8 @@ def run_remote_brain_goal(
     queued: list[dict[str, Any]] = []  # steps the brain was already sure of
     for step in range(first_step, max_steps + 1):
         reason = interrupt.check_interrupted() if drives_this_pc else None
+        if doing.halted():
+            reason = "Stopped by you."
         if reason and control is None:
             return {
                 "ok": False,
@@ -1411,6 +1420,10 @@ def run_remote_brain_goal(
                 clean_args["x"] = int(round(float(clean_args["x"]) * sx))
             if sy != 1.0 and clean_args.get("y") is not None:
                 clean_args["y"] = int(round(float(clean_args["y"]) * sy))
+        if tool_name in screen_draw.SCREEN_TOOL_NAMES and snap.get("ok"):
+            clean_args = screen_draw.in_other_units(
+                clean_args, float(snap.get("scale_x") or 1.0), float(snap.get("scale_y") or 1.0)
+            )
         clean_args.setdefault("peer_id", pid)
         if dry_run:
             return {
@@ -1429,6 +1442,9 @@ def run_remote_brain_goal(
         if drives_this_pc and control is not None and (reason := interrupt.check_interrupted()):
             control.pause(f"{reason} It is yours. Say go on when you want me to carry on.")
             continue
+        if doing.halted():
+            continue  # stopped from the sun while the model was thinking
+        doing.now(tool_name, clean_args)
         typing = control is not None and drives_this_pc and tool_name == "desktop_type"
         if typing:
             cursor = interrupt._read_cursor_pos()

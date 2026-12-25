@@ -28,6 +28,7 @@ from orvima import (
     media,
     remote_desktop,
     router,
+    screen_draw,
     task_call,
     tool_annotations,
     tools,
@@ -58,6 +59,7 @@ ALL_NAMES += [fn.__name__ for fn in vision.VISION_TOOLS_SIMPLE]
 ALL_NAMES += [fn.__name__ for fn in vision.VISION_TOOLS_BROWSER]
 ALL_NAMES += [fn.__name__ for fn in android.ANDROID_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in remote_desktop.REMOTE_TOOLS]
+ALL_NAMES += [fn.__name__ for fn in screen_draw.SCREEN_TOOLS]
 ALL_NAMES += [fn.__name__ for fn in task_call.TASK_CALL_TOOLS]
 ALL_NAMES = sorted(set(ALL_NAMES))
 

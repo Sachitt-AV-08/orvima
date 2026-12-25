@@ -42,6 +42,7 @@ from .api_schemas import (  # noqa: F401
     store,
     token_ok,
 )
+from .api_sun import register_sun_routes
 from .api_voice_chat import register_voice_and_chat_routes
 from .api_work import register_work_routes
 from .errors import OrvimaError
@@ -672,6 +673,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     register_live_routes(app)
     register_meeting_routes(app)
     register_work_routes(app)
+    register_sun_routes(app)
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

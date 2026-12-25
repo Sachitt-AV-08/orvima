@@ -24,6 +24,7 @@ const COMMANDS = [
 const TOOLS = [
   ["Websites", "browse_navigate, browse_snapshot, browse_click, browse_fill", "Opens pages, reads them, fills in forms and checks that each step worked."],
   ["Apps on your PC", "desktop_open, desktop_snapshot, desktop_click", "New. Tried on Windows 11 so far."],
+  ["Your screen", "screen_point, screen_draw, screen_clear", "Circles, underlines and labels things to show you. It never clicks. Windows only."],
   ["Android phone", "android_snapshot, android_tap, android_type", "An early preview. Needs a connected phone."],
   ["Pictures and scans", "vision_ocr, vision_ocr_screenshot, vision_find_text", "Reads words in images on your computer. Needs the free Tesseract program."],
   ["The stop", "gate_classify, gate_describe_action", "Judges how risky a step is before it happens."],

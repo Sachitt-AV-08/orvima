@@ -7,6 +7,7 @@ import Made, { type MadeThing } from "./Made";
 import Keys, { type KeyState } from "./Keys";
 import Guide from "./Guide";
 import Work from "./Work";
+import Sun from "./Sun";
 import Stage, { GeneratedArtifact, LiveApproval } from "./Stage";
 import { useVoice } from "./useVoice";
 import "./chat.css";
@@ -1823,6 +1824,7 @@ export default function OrvimaChatPage() {
               ))}
             </div>
           </div>
+          {home && <Sun home={home} password={orvimaApiKey.trim()} />}
           {home && keys && (
             <div className="col">
               <span>

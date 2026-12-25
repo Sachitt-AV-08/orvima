@@ -1198,6 +1198,27 @@ These follow the same envelope. The lines below come from each tool's own descri
 | `desktop_hotkey` | Press a key or hotkey combination on the connected desktop peer. |
 | `desktop_scroll` | Scroll on the connected desktop peer. |
 
+### Showing things on the screen
+
+Windows only. These draw on the screen of the computer Orvima runs on and never click. What they draw fades by itself,
+lets clicks through, keeps off the window where you say yes, and is left out of screenshots and shared screens.
+
+| Tool | What it does |
+|---|---|
+| `screen_point` | Circle, underline or point at a thing, by its words or by x and y, with a short label and a spoken line. |
+| `screen_draw` | Draw lines: at most 12, each a list of points in screen pixels. |
+| `screen_clear` | Take Orvima's drawings off the screen and stop the line it is saying. |
+
+### The sun, over HTTP
+
+Only in Orvima's app for Windows, and only with the owner's token.
+
+| Route | What it does |
+|---|---|
+| `GET /api/sun` | The choices: `sun`, `drawing`, `voice`, `motion`, `in_shares`. `here` is false outside the app. |
+| `POST /api/sun` | Change any of them, as true or false. |
+| `POST /api/sun/draw` | `{"act": "pen"}`, `"board"` or `"clear"`: give the person a pen or a whiteboard, or wipe the drawing off. |
+
 ### 3D, images and video
 
 | Tool | What it does |
