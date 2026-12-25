@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import socket
 import sys
 import threading
 import uuid
@@ -40,6 +41,7 @@ from . import (
     whatsapp,
 )
 from .agent import LazyBrowser, Session, SessionStore
+from .api_access import configured_token, open_approvals, without_token
 from .browser import BrowserError
 from .mcp_guard import McpGuard
 
@@ -185,15 +187,16 @@ def _bind_callable(
         body = f"def the_tool({callsig}):\n    return __guard.execute_tool(__tool_name, __fn{extra})\n"
     else:
         body = (
-            f"def the_tool({callsig}):\n    return __fn({arglist})\n"
+            f"def the_tool({callsig}):\n    return __clean(__fn({arglist}))\n"
             if arglist
-            else f"def the_tool({callsig}):\n    return __fn()\n"
+            else f"def the_tool({callsig}):\n    return __clean(__fn())\n"
         )
 
     ns: dict[str, Any] = {
         "__fn": fn,
         "__browser": browser,
         "__guard": guard,
+        "__clean": without_token,
         "__tool_name": exposed_name,
         "__defaults": {p.name: p.default for p in params if p.default is not inspect._empty},
     }
@@ -295,6 +298,20 @@ def register_prompts(server: Any) -> bool:
     return True
 
 
+def _listen(port: int) -> socket.socket | None:
+    """A socket listening on this port of this computer, or None if another program has it."""
+    listener = socket.socket()
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows otherwise lets two programs share a port
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        listener.bind(("127.0.0.1", port))
+        listener.listen(64)
+        return listener
+    except OSError:
+        listener.close()
+        return None
+
+
 def _start_watch_dashboard(sess: Any, guard: McpGuard, port: int = 8301) -> None:
     """Start the local dashboard + /phone approval UI in a daemon thread."""
     import uvicorn  # noqa: PLC0415
@@ -311,12 +328,21 @@ def _start_watch_dashboard(sess: Any, guard: McpGuard, port: int = 8301) -> None
         )
 
     app = api.create_app("127.0.0.1")
-
-    def _run_api() -> None:
-        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
-
-    threading.Thread(target=_run_api, daemon=True, name="orvima-mcp-watch").start()
-    print(f"orvima: live viewport + phone approvals at http://127.0.0.1:{port} (session {sess.id})", file=sys.stderr)
+    # Take the port before giving out a link to it. A second AI app gets the next free one.
+    listener = _listen(port) or _listen(0)
+    taken, port = port, listener.getsockname()[1]
+    link = open_approvals(port)
+    guard.approval_page = f"http://127.0.0.1:{port}/phone"
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    threading.Thread(
+        target=server.run, kwargs={"sockets": [listener]}, daemon=True, name="orvima-mcp-watch"
+    ).start()
+    if port != taken:
+        print(f"orvima: port {taken} is in use, so this run has its own approval page.", file=sys.stderr)
+    # Only here, never on stdout or in a tool result: whoever has the link can say yes, and the AI must not.
+    print(f"orvima: approve what Orvima asks about at {link}", file=sys.stderr)
+    if configured_token():
+        print("orvima: the page asks once for your ORVIMA_API_TOKEN.", file=sys.stderr)
 
 
 def run(

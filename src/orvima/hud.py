@@ -18,6 +18,8 @@ import urllib.request
 
 from fastapi.responses import HTMLResponse
 
+from .phone import PAGE_HEADERS
+
 HUD_PAGE = """<!doctype html>
 <html lang="en">
 <head>
@@ -363,7 +365,7 @@ HUD_PAGE = """<!doctype html>
 
 def hud_page() -> HTMLResponse:
     """Serve the Wispr-style ambient HUD page at `/hud`."""
-    return HTMLResponse(HUD_PAGE)
+    return HTMLResponse(HUD_PAGE, headers=PAGE_HEADERS)
 
 
 def _fetch_json(url: str, timeout: float = 1.5) -> dict:

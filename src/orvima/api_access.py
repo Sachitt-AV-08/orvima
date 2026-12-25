@@ -18,6 +18,9 @@ import ipaddress
 import json
 import os
 import re
+import secrets
+import socket
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from starlette.requests import HTTPConnection
@@ -46,6 +49,65 @@ _LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
 def configured_token() -> str | None:
     """The owner's API token, or None. Blank counts as unset."""
     return os.environ.get("ORVIMA_API_TOKEN", "").strip() or None
+
+
+#: Made for this run when ORVIMA_API_TOKEN is not set. Not in the environment, which other programs inherit.
+_run_token: str | None = None
+#: Where this program serves the pages a person says yes on.
+_approval_ports: set[int] = set()
+
+APPROVAL_PAGE_REFUSED = "that is Orvima's approval page. Only the user can open it and answer there."
+
+
+def note_approval_port(port: int) -> None:
+    """From now on the AI's own browser keeps away from this address."""
+    _approval_ports.add(port)
+
+
+def open_approvals(port: int) -> str:
+    """The link to the approval page on this port. It carries a token made for this run, unless the owner set one."""
+    global _run_token
+    note_approval_port(port)
+    page = f"http://127.0.0.1:{port}/phone"
+    if configured_token():
+        return page
+    _run_token = _run_token or secrets.token_urlsafe(32)
+    # After the #, so it is never sent to a server. The page takes it out of the address at once.
+    return f"{page}#token={_run_token}"
+
+
+def is_approval_address(url: str) -> bool:
+    """Whether this leads to the approval pages of this run, however the address is written."""
+    text = re.sub(r"[\x00-\x20]+", "", str(url or "")).removeprefix("view-source:")
+    try:
+        parts = urlsplit(text if re.match(r"[a-z][a-z0-9+.-]*://", text, re.I) else f"http://{text}")
+        host, port = (parts.hostname or "").rstrip("."), parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return False
+    if port not in _approval_ports:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        # The old spellings that browsers still accept: 127.1, 2130706433.
+        address = ipaddress.ip_address(host if ":" in host else socket.inet_aton(host))
+    except (ValueError, OSError):
+        return False
+    address = getattr(address, "ipv4_mapped", None) or address
+    return address.is_loopback or address.is_unspecified
+
+
+def without_token(value: Any) -> Any:
+    """`value` with this run's token taken out, for anything that goes to the AI."""
+    if _run_token is None:
+        return value
+    if isinstance(value, str):
+        return value.replace(_run_token, "***")
+    if isinstance(value, dict):
+        return {k: without_token(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(without_token(v) for v in value)
+    return value
 
 
 def cors_origins() -> list[str]:
@@ -108,9 +170,10 @@ def is_owner(conn: HTTPConnection) -> bool:
     """Whether this caller may see and control the owner's devices.
 
     With no token configured only someone at this machine qualifies, so putting
-    an unconfigured server behind a tunnel exposes nothing.
+    an unconfigured server behind a tunnel exposes nothing. `orvima mcp --watch`
+    always has a token: the AI it serves is at this machine too.
     """
-    expected = configured_token()
+    expected = configured_token() or _run_token
     if expected is None:
         return is_local(conn)
     return hmac.compare_digest(offered_token(conn).encode(), expected.encode())

@@ -14,7 +14,10 @@ live DOM.
   API + dashboard at `http://127.0.0.1:8301`; the SaaS deploy API is a
   separate FastAPI app (`orvima.saas_api`).
 - **Authentication:** The stdio MCP server runs under the caller's account and has
-  no per-call auth. The HTTP API (`orvima serve`) guards acting endpoints with an
+  no per-call auth. `orvima mcp --watch` also serves the approval page and the
+  HTTP API; there every acting endpoint needs a token, which is made for that run
+  and printed on stderr as a link, unless `ORVIMA_API_TOKEN` is set. The HTTP API
+  (`orvima serve`) guards acting endpoints with an
   API token: set `ORVIMA_API_TOKEN`; present it as `X-Orvima-Token` or
   `Authorization: Bearer <token>`. With no token configured the acting endpoints
   are open on loopback only — `create_app` refuses to bind to a non-loopback
@@ -140,7 +143,8 @@ or ref.
 
 ### `browse_type`
 
-**Description:** Type text into a field at a human-ish pace, by selector or ref.
+**Description:** Type text into a field at a human-ish pace, by selector or ref,
+or into the focused field when neither is given.
 Returns the field's actual value after typing and `verified`.
 
 **Parameters:** `text` (string, required), `selector` (string, null),

@@ -20,6 +20,7 @@ import os
 import time
 from pathlib import Path
 
+from .api_access import APPROVAL_PAGE_REFUSED, is_approval_address
 from .backend import NavigationBackend
 from .browser_helpers import (  # noqa: F401
     _BROWSER_PATHS,
@@ -308,10 +309,12 @@ class BrowserController(NavigationBackend):
 
     def _goto(self, url: str) -> dict:
         self._require_open()
+        self._refuse_approval_page(url)
         try:
             self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
         except Exception as exc:
             raise BrowserError(f"navigation failed: {exc}") from exc
+        self._refuse_approval_page(self.page.url)  # a redirect can lead there too
         return self._state()
 
     # ------------------------------------------------------- element identity --
@@ -537,6 +540,15 @@ class BrowserController(NavigationBackend):
 
     def _state(self) -> dict:
         return {"url": self.page.url, "title": self.page.title()}
+
+    @staticmethod
+    def _refuse_approval_page(url: str) -> None:
+        if is_approval_address(url):
+            raise BrowserError(APPROVAL_PAGE_REFUSED)
+
+    def shows_approvals(self) -> bool:
+        """Whether this tab got to Orvima's approval page, by a link, a redirect or the user's own hand."""
+        return self.page is not None and any(is_approval_address(frame.url) for frame in self.page.frames)
 
     def _dom_signature(self) -> str:
         """Signature of DOM state for click verification.
@@ -1049,11 +1061,15 @@ class BrowserController(NavigationBackend):
 
     # ----------------------------------------------------------------- tabs ----
     def open_tab(self, url: str) -> dict:
+        self._refuse_approval_page(url)
         page = self._context.new_page()
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
         except Exception as exc:
             raise BrowserError(f"new tab to {url!r} failed: {exc}") from exc
+        if is_approval_address(page.url):
+            page.close()
+            raise BrowserError(APPROVAL_PAGE_REFUSED)
         self.page = page
         return {"tabs": len(self._tabs()), **self._state()}
 
@@ -1061,7 +1077,9 @@ class BrowserController(NavigationBackend):
         tabs = self._tabs()
         return {
             "tabs": [
-                {"index": i, "url": p.url, "title": p.title(), "active": p is self.page}
+                {"index": i, "url": "", "title": "Orvima's approval page, for the user only", "active": p is self.page}
+                if is_approval_address(p.url)
+                else {"index": i, "url": p.url, "title": p.title(), "active": p is self.page}
                 for i, p in enumerate(tabs)
             ]
         }
@@ -1069,9 +1087,11 @@ class BrowserController(NavigationBackend):
     def switch_tab(self, index: int) -> dict:
         tabs = self._tabs()
         try:
-            self.page = tabs[int(index)]
+            page = tabs[int(index)]
         except (IndexError, ValueError) as exc:
             raise BrowserError(f"no tab at index {index!r}") from exc
+        self._refuse_approval_page(page.url)
+        self.page = page
         return {"index": int(index), **self._state()}
 
     def close_tab(self, index: int) -> dict:

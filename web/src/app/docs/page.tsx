@@ -2,7 +2,7 @@ import Link from "next/link";
 
 const CLI_COMMANDS = [
   ["orvima app", "Open the 5-view Orvima Studio IDE in a dedicated desktop app window (--hud for pill)"],
-  ["orvima mcp --packs core --watch", "Start guarded MCP server (22 verified tools) + live viewport & IDE on :8301"],
+  ["orvima mcp --packs core --watch", "Start guarded MCP server (22 verified tools) + live viewport on :8301. Prints a private link to the approval page"],
   ["orvima proxy -- npx @playwright/mcp@latest", "Wrap any external stdio MCP server behind SentinelGate + hash-chained traces"],
   ["orvima hud", "Launch the ambient desktop pill HUD connected to 127.0.0.1:8301"],
   ["orvima serve", "Start the local FastAPI Studio IDE (/), /hud, and /phone approval UI"],

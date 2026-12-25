@@ -32,6 +32,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from . import device_approvals, front_window
+from .api_access import APPROVAL_PAGE_REFUSED
 
 #: Between two typed letters.
 TYPE_SECONDS = 0.012
@@ -1088,6 +1089,8 @@ def run_remote_brain_goal(
             history.append({"kind": "tool", **entry})
             snap, looked_at = _look(pid, history)
             continue
+        elif drives_this_pc and tool_name in front_window.AIMED_TOOLS and front_window.approval_page_in_front():
+            return {"ok": False, "error": APPROVAL_PAGE_REFUSED, "steps": step, "history": steps_log}
         elif gate is not None:
             verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
             if not getattr(verdict, "allowed", True):

@@ -833,11 +833,18 @@ class ThreadedBrowser:
 
     #: Calls that show the caller the page it is on, and calls that change nothing.
     _LOOKS = frozenset({"snapshot", "navigate", "extract", "open_tab", "switch_tab"})
+    #: Calls that still work on Orvima's own approval page: the ones that get away from it.
+    _LEAVES = frozenset({"navigate", "open_tab", "switch_tab", "list_tabs", "close_tab"})
     _PASSIVE = frozenset({"words_on_target", "screenshot", "list_tabs", "eval_audit_trail"})
 
     def _target(self, call: str = "") -> Any:
         if call and callable(getattr(type(self._real), "check_page", None)):
             self._moved = self._real.check_page() or self._moved
+            if call not in self._LEAVES and not self._real.gone and self._real.shows_approvals():
+                from .api_access import APPROVAL_PAGE_REFUSED
+                from .errors import BrowserError
+
+                raise BrowserError(f"{APPROVAL_PAGE_REFUSED} Go to another page or tab.")
         if getattr(self._real, "gone", False) is True:
             # The browser was closed, crashed or updated itself. Open it again.
             self._moved = True

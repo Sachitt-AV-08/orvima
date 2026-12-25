@@ -153,10 +153,20 @@ How you start Orvima decides whether anything waits for you:
 | Mode | Command | Gate status | Behaviour |
 |------|---------|-------------|-----------|
 | CLI unattended | `orvima run "goal"` | **none** (no gate constructed) | Every action runs without approval. No pauses, no gate. |
-| AI app over MCP | `orvima mcp` | **on** | Only flagged actions wait for approval. Add `--watch` to get the approval page at `http://127.0.0.1:8301/phone`. |
+| AI app over MCP | `orvima mcp` | **on** | Only flagged actions wait for approval. Add `--watch` to get the approval page: see below. |
 | API serve (Sentinel failed to load) | `orvima serve` | **degraded** (fail-closed) | Every action is refused until a human approves via the dashboard or `/api/gate/approve`. |
-| API serve (normal) | `orvima serve` | **on** | Only flagged actions wait for approval; reads and safe actions proceed. |
+| API serve (normal) | `orvima serve` | **on** | Only flagged actions wait for approval; reads and safe actions proceed. Set `ORVIMA_API_TOKEN` to get the Approve buttons. |
 | Explicit off | `ORVIMA_SENTINEL=off orvima serve` | **off** | Every action runs without approval. Deliberate escape hatch. |
+
+**The approval page.** `orvima mcp --watch` makes a private link each time it starts and prints it:
+
+```text
+orvima: approve what Orvima asks about at http://127.0.0.1:8301/phone#token=...
+```
+
+Open it to see what is waiting and press Approve or Deny. Only a page opened with that link can say yes. Another program cannot, and Orvima's own browser tools refuse to open the page, so the AI cannot approve itself. When an AI app starts Orvima, the link is in that app's MCP log. To skip looking for it, set `ORVIMA_API_TOKEN` to a password of your own in the app's MCP settings, open `http://127.0.0.1:8301/phone` and enter it once. A second app gets a page on another port.
+
+Keep the link to yourself, and out of the chat: anyone who has it can approve until that run ends.
 
 Check the current mode at any time:
 
@@ -202,7 +212,7 @@ Attach to a browser you already have running:
 orvima --attach http://127.0.0.1:9222 mcp
 ```
 
-`orvima serve` opens a local dashboard at `http://127.0.0.1:8301` where you can watch the work live, pause it and approve steps.
+`orvima serve` opens a local dashboard at `http://127.0.0.1:8301` where you can watch the work live. With `ORVIMA_API_TOKEN` set, you can also pause it and approve steps.
 
 For jobs Orvima runs by itself, save a free AI key with `orvima keys add gemini`, or use any OpenAI-compatible endpoint:
 
