@@ -45,8 +45,12 @@ def orvima(*args: str, env: dict | None = None) -> subprocess.CompletedProcess:
     A subprocess because the mode is read from the environment and stashed into
     os.environ at import time; setting it in-process would leak into other
     tests through the module-level defaults.
+
+    What conftest.py sets stays. Without it, the real run below opened the
+    developer's own browser profile and used their saved keys.
     """
-    child = {k: v for k, v in os.environ.items() if not k.startswith("ORVIMA_")}
+    ours = ("ORVIMA_PROFILE", "ORVIMA_BROWSER", "ORVIMA_KEYS_DIR")
+    child = {k: v for k, v in os.environ.items() if k in ours or not k.startswith("ORVIMA_")}
     child["PYTHONPATH"] = SRC
     if env:
         child.update(env)
