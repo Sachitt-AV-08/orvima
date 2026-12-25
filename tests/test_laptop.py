@@ -2,6 +2,7 @@
 
 import os
 import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -126,3 +127,18 @@ def test_a_second_copy_knocks_on_the_first():
 
 def test_only_known_helpers_run_inside_the_app():
     assert laptop.main(["-m", "http.server"]) == 2
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows events")
+def test_a_copy_with_another_folder_is_not_the_same_orvima(monkeypatch, tmp_path):
+    monkeypatch.setattr(laptop, "folder", lambda: tmp_path / "a")
+    mine = laptop.OnlyCopy()
+    monkeypatch.setattr(laptop, "folder", lambda: tmp_path / "b")
+    assert mine.first and laptop.OnlyCopy().first
+    monkeypatch.setattr(laptop, "folder", lambda: tmp_path / "a")
+    assert not laptop.OnlyCopy().first
+
+
+def test_uninstalling_never_closes_every_program_called_orvima():
+    script = (Path(__file__).parents[1] / "packaging/laptop/orvima.iss").read_text(encoding="utf-8")
+    assert "/IM " not in script  # `orvima serve` is an orvima.exe too

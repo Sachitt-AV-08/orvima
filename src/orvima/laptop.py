@@ -10,6 +10,7 @@ One copy runs at a time. Opening the app again brings the first one forward.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import runpy
@@ -53,9 +54,10 @@ def _write_to_a_file() -> None:
 
 
 class OnlyCopy:
-    """Whether this is the first copy, and a way for later ones to knock."""
+    """Whether this is the first copy for this Orvima folder, and a way for later ones to knock."""
 
-    def __init__(self, name: str = "OrvimaLaptop") -> None:
+    def __init__(self, name: str = "") -> None:
+        name = name or "OrvimaLaptop-" + hashlib.sha256(os.path.normcase(folder()).encode()).hexdigest()[:12]
         self.first = True
         self._knock = None
         if os.name != "nt":

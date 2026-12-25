@@ -49,4 +49,5 @@ Filename: "{app}\Orvima.exe"; Description: "Open Orvima"; Flags: nowait postinst
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Orvima"; ValueType: none; Flags: uninsdeletevalue dontcreatekey
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/IM Orvima.exe /T /F"; Flags: runhidden; RunOnceId: "CloseOrvima"
+; Only the copy being removed: `orvima serve` is an orvima.exe too, and so is a copy in another folder.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-Process Orvima -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq (Join-Path (Get-Location).Path 'Orvima.exe') } | ForEach-Object {{ taskkill /PID $_.Id /T /F }"""; WorkingDir: "{app}"; Flags: runhidden; RunOnceId: "CloseOrvima"
