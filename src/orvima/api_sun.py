@@ -20,6 +20,7 @@ class Choices(BaseModel):
     sun: bool | None = None
     drawing: bool | None = None
     voice: bool | None = None
+    hole: bool | None = None
     motion: bool | None = None
     in_shares: bool | None = None
 

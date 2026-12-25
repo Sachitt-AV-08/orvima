@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextvars
 import functools
+import logging
 import threading
 import time
 import unicodedata
@@ -18,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+log = logging.getLogger("orvima.doing")
 KEEP = 20
 #: How a run can end. "held" ended because a step needs a yes; the run goes on from there under a new note.
 ENDS = ("done", "failed", "stopped", "held")
@@ -45,6 +47,7 @@ class Job:
     state: str = "working"
     changed: float = field(default_factory=time.monotonic)
     halted: threading.Event = field(default_factory=threading.Event)
+    opened: bool = False  # it has opened an app on this PC
 
     def row(self) -> dict[str, Any]:
         paused = self.state == "working" and getattr(self.control, "status", "") == "paused"
@@ -120,11 +123,24 @@ def shown(run: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
     return noted
 
 
+#: Called when a run is about to open its first app on this PC, before it does. Orvima's window makes room then.
+before_opening: list[Callable[[], None]] = []
+
+
 def now(tool: str, args: dict[str, Any] | None = None) -> None:
     """The run this is called from is about to do this."""
     mine = _MINE.get()
-    if mine is not None:
-        mine.words = words_for(tool, args)
+    if mine is None:
+        return
+    mine.words = words_for(tool, args)
+    here = str((args or {}).get("peer_id") or "local") in ("local", "local:desktop")
+    if tool == "desktop_open" and here and not mine.opened:
+        mine.opened = True
+        for tell in list(before_opening):
+            try:
+                tell()
+            except Exception:  # noqa: BLE001 - the job matters more than the window
+                log.warning("Orvima's window did not make room", exc_info=True)
 
 
 def halted() -> bool:

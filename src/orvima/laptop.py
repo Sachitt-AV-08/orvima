@@ -271,9 +271,8 @@ class App:
 
     def _unfold(self) -> None:
         """Out of the taskbar, as large as it was: pywebview's own restore() makes a full window small."""
-        try:
-            handle = int(self.window.native.Handle.ToInt64())
-        except AttributeError:
+        handle = self._handle()
+        if not handle:
             self.window.restore()
             return
         import ctypes  # noqa: PLC0415
@@ -293,7 +292,7 @@ class App:
         if os.name != "nt":
             return
         try:
-            from . import api_sun, overlay  # noqa: PLC0415
+            from . import api_sun, doing, hole, overlay  # noqa: PLC0415
 
             self.stage = overlay.stage()
             chosen = sun.settings()
@@ -304,11 +303,14 @@ class App:
             )))
             sun.follow(self._settings_changed)
             api_sun.host = self
+            doing.before_opening.append(self.make_room)
         except Exception:  # noqa: BLE001
             log.warning("the sun could not start", exc_info=True)
             self.stage = None
             return
         threading.Thread(target=self._follow, daemon=True, name="orvima-sun").start()
+        scales = {m.scale for m in self.stage.screens}
+        threading.Thread(target=lambda: [hole.warm_up(s) for s in scales], daemon=True, name="orvima-warm-up").start()
         if not self.shown:
             self._away()
 
@@ -324,6 +326,31 @@ class App:
         """The window went to the taskbar or was closed: the sun comes up."""
         if self.stage is not None and not self.leaving and sun.settings()["sun"]:
             self._on_stage(lambda: self.stage.sun.rise())
+
+    def make_room(self) -> None:
+        """A job is about to open an app: the window falls into a small black hole and the sun is left."""
+        chosen = sun.settings()
+        if self.stage is None or self.leaving or not (chosen["sun"] and chosen["hole"]) or not self._window_in_sight():
+            return
+        from . import overlay  # noqa: PLC0415
+
+        handle = self._handle()
+        shot = overlay.picture_of(handle) if handle and chosen["motion"] else None
+        if shot is None:
+            self.window.minimize()  # and the sun comes up as it always does
+            return
+        self._on_stage(lambda: (self.stage.sun.swallow(shot), self.stage._set_pace()))
+        overlay.no_shrinking(handle, True)
+        try:
+            self.window.minimize()
+        finally:
+            overlay.no_shrinking(handle, False)
+
+    def _handle(self) -> int:
+        try:
+            return int(self.window.native.Handle.ToInt64())
+        except AttributeError:
+            return 0
 
     def _back(self, *_: Any) -> None:
         """The window is coming back. Nothing may lie over it, because it is where the person says yes."""

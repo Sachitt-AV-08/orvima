@@ -302,6 +302,69 @@ def test_nothing_is_drawn_where_a_person_says_yes(stage, window, title):
     _mark(stage)
 
 
+def _shot(at=(200, 120), size=(600, 400)):
+    import numpy as np
+
+    return overlay.Shot(np.full((size[1], size[0], 4), 255, np.uint8), at)
+
+
+@pytest.fixture
+def falling(risen):
+    risen.do(risen.sun.set)
+    risen.motion = True
+    risen.sun.place = {"screen": "", "bottom": True}
+    risen.do(lambda: (risen.sun.swallow(_shot()), risen._set_pace()))
+    return risen
+
+
+def test_the_window_falls_in_and_the_sun_is_left(falling):
+    from orvima import hole
+
+    lit = falling.sun
+    layer, fall, _began = lit._fall
+    assert lit.falling and layer.shown and not lit.body.shown and falling._pace == 15
+    assert _style(layer) & THROUGH  # the app that is opening gets every click
+    assert layer.pixels[120 - layer.at[1] + 200, 200 - layer.at[0] + 300, 3] == 255  # it starts as the window was
+    left, _top, right, _bottom = lit.screen.work
+    assert lit.middle[0] == (left + right) // 2
+    _tick(falling, .12 + hole.SECONDS * .5)
+    now = falling.do(layer.pixels.copy)  # on its own thread, or it could be half drawn
+    assert now[120 - layer.at[1] + 5, 200 - layer.at[0] + 5, 3] == 0  # its corner has left
+    assert now.any() and fall.picture is layer.pixels
+    lit.show(("working", "Opening Notes", ""))
+    falling.do(lit.raise_it)
+    assert not lit.body.shown
+    _tick(falling, hole.SECONDS)
+    assert not lit.falling and lit.body.shown and not layer.handle and lit.look[1] == "Opening Notes"
+
+
+def test_orvimas_window_coming_back_ends_the_fall(falling):
+    layer = falling.sun._fall[0]
+    falling.do(falling.sun.set)
+    assert not falling.sun.falling and not layer.handle and not falling.sun.body.shown
+
+
+def test_the_fall_never_covers_where_a_person_says_yes(falling, monkeypatch):
+    monkeypatch.setattr(overlay, "stack", lambda: [overlay.Seen((300, 300, 500, 500), True)])
+    _tick(falling, .3)
+    assert falling.sun.falling  # Orvima's own window may still be on its way out
+    _tick(falling, .3)
+    assert not falling.sun.falling and falling.sun.body.shown
+    falling.do(falling.sun.set)
+    falling.do(lambda: falling.sun.swallow(_shot(at=(900, 600), size=(300, 200))))
+    assert not falling.sun.falling and falling.sun.up
+
+
+def test_without_movement_the_sun_simply_rises(risen):
+    risen.do(risen.sun.set)
+    risen.do(lambda: risen.sun.swallow(_shot()))
+    assert not risen.sun.falling and risen.sun.body.shown
+
+
+def test_a_window_that_does_not_answer_has_no_picture():
+    assert overlay.picture_of(0) is None
+
+
 def test_the_sun_stays_over_the_marks(risen):
     _mark(risen, at=risen.sun.middle, words="")
     assert risen.do(lambda: _order(risen))[0] == risen.sun.body.handle

@@ -62,8 +62,18 @@ def test_a_screen_that_is_gone_does_not_take_the_sun_with_it():
 
 
 def test_let_go_it_picks_the_nearer_edge():
-    assert overlay.place_after_drag(300, 516, [MAIN, LEFT]) == {"screen": "A", "left": True, "down": .5}
-    assert overlay.place_after_drag(-100, 5000, [MAIN, LEFT]) == {"screen": "B", "left": False, "down": 1.0}
+    assert overlay.place_after_drag(300, 516, [MAIN, LEFT]) == {
+        "screen": "A", "bottom": False, "left": True, "down": .5}
+    assert overlay.place_after_drag(-100, 5000, [MAIN, LEFT]) == {
+        "screen": "B", "bottom": False, "left": False, "down": 1.0}
+
+
+def test_it_can_sit_in_the_middle_of_the_bottom():
+    screen, words_right, (x, y) = overlay.rest_place({"screen": "A", "bottom": True}, [MAIN, LEFT])
+    left, _top, right, bottom = MAIN.work
+    assert (screen.name, words_right, x) == ("A", True, (left + right) // 2) and bottom - 80 < y < bottom
+    assert overlay.place_after_drag(x + 100, y, [MAIN, LEFT])["bottom"] is True
+    assert overlay.place_after_drag(right - 60, y, [MAIN, LEFT])["bottom"] is False
 
 
 def test_only_what_can_be_seen_of_the_approval_window_counts():
@@ -325,7 +335,8 @@ def test_choices_are_remembered_and_a_broken_file_is_no_trouble(tmp_path):
     stop = sun.follow(told.append)
     assert sun.settings()["sun"] is True and sun.settings()["in_shares"] is False
     sun.change(sun=False, place={"screen": "B", "left": True, "down": 7})
-    assert sun.settings()["sun"] is False and sun.settings()["place"] == {"screen": "B", "left": True, "down": 1.0}
+    assert sun.settings()["sun"] is False and sun.settings()["place"] == {
+        "screen": "B", "bottom": False, "left": True, "down": 1.0}
     assert told[-1]["sun"] is False
     stop()
     (tmp_path / "sun.json").write_text('{"sun": "no", "place": [1], "x": 1}', encoding="utf-8")
@@ -433,6 +444,49 @@ def test_the_sun_rises_when_the_window_goes_and_sets_when_it_comes_back(app):
     sun.change(sun=False)
     app._away()
     assert app.stage.did == []
+
+
+def test_the_window_makes_room_when_a_job_opens_an_app(app, monkeypatch):
+    shot, quiet = object(), []
+    monkeypatch.setattr(overlay, "picture_of", lambda _handle: shot)
+    monkeypatch.setattr(overlay, "no_shrinking", lambda _handle, yes: quiet.append(yes))
+    monkeypatch.setattr(app, "_handle", lambda: 7)
+    app.stage._set_pace = lambda: None
+    sun.change(motion=True)
+    app.make_room()
+    # The hole is there before the window goes, and Windows' own shrinking is only left out meanwhile.
+    assert app.stage.did == ["swallow", "minimize"] and quiet == [True, False]
+    app.stage.did.clear()
+    sun.change(motion=False)
+    app.make_room()
+    assert app.stage.did == ["minimize"]  # it just steps aside
+    app.stage.did.clear()
+    for off in ({"hole": False}, {"hole": True, "sun": False}):
+        sun.change(**off)
+        app.make_room()
+    sun.change(sun=True)
+    app.shown = False
+    app.make_room()
+    assert app.stage.did == []
+
+
+def test_only_the_first_app_a_job_opens_on_this_pc_makes_room(monkeypatch):
+    asked = []
+    monkeypatch.setattr(doing, "before_opening", [lambda: asked.append(1), lambda: 1 / 0])
+
+    @doing.shown
+    def run(peer, goal, **_kw):
+        doing.now("desktop_snapshot", {"peer_id": peer})
+        assert asked == []
+        doing.now("desktop_open", {"peer_id": "peer:other", "target": "notepad"})
+        assert asked == []
+        doing.now("desktop_open", {"peer_id": peer, "target": "notepad"})
+        doing.now("desktop_open", {"peer_id": peer, "target": "calc"})
+        return {"ok": True}
+
+    assert run("local:desktop", "write a note")["ok"] and asked == [1]
+    doing.now("desktop_open", {"target": "notepad"})  # outside a job
+    assert asked == [1]
 
 
 def test_closing_to_the_tray_raises_it_too(app):

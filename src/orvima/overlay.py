@@ -72,7 +72,7 @@ def monitor_at(x: float, y: float, monitors: list[Monitor]) -> Monitor:
 
 
 def rest_place(place: dict[str, Any], monitors: list[Monitor]) -> tuple[Monitor, bool, tuple[int, int]]:
-    """Where the sun's middle goes: the screen, whether it is at the left edge, and the point.
+    """Where the sun's middle goes: the screen, whether its words go to the right of it, and the point.
 
     A screen that is unplugged is not forgotten: until it is back the sun sits on the main one.
     """
@@ -80,6 +80,8 @@ def rest_place(place: dict[str, Any], monitors: list[Monitor]) -> tuple[Monitor,
     screen = next((m for m in monitors if m.name == place.get("screen")), main)
     left, top, right, bottom = screen.work
     in_by, high = round(42 * screen.scale), round(46 * screen.scale)
+    if place.get("bottom"):
+        return screen, True, ((left + right) // 2, bottom - high)
     at_left = bool(place.get("left"))
     y = top + float(place.get("down", .62)) * (bottom - top)
     y = min(max(y, top + high), max(top + high, bottom - high))
@@ -87,11 +89,17 @@ def rest_place(place: dict[str, Any], monitors: list[Monitor]) -> tuple[Monitor,
 
 
 def place_after_drag(x: int, y: int, monitors: list[Monitor]) -> dict[str, Any]:
-    """The nearer side edge of the screen it was let go on."""
+    """The nearer side edge of the screen it was let go on, or the middle of its bottom edge."""
     screen = monitor_at(x, y, monitors)
     left, top, right, bottom = screen.work
     down = (y - top) / max(1, bottom - top)
-    return {"screen": screen.name, "left": x - left < right - x, "down": round(min(1.0, max(0.0, down)), 4)}
+    low = down > .8 and abs(x - (left + right) / 2) < (right - left) * .2
+    return {"screen": screen.name, "bottom": low, "left": x - left < right - x,
+            "down": round(min(1.0, max(0.0, down)), 4)}
+
+
+def _inside(a: Box, b: Box) -> bool:
+    return a[0] >= b[0] and a[1] >= b[1] and a[2] <= b[2] and a[3] <= b[3]
 
 
 class Seen(NamedTuple):
@@ -190,6 +198,8 @@ def _load() -> None:
         (u32, "SetCursor", w.HANDLE, [w.HANDLE]),
         (u32, "SetThreadDpiAwarenessContext", w.HANDLE, [w.HANDLE]),
         (u32, "SetThreadDesktop", w.BOOL, [w.HANDLE]),
+        (u32, "PrintWindow", w.BOOL, [w.HWND, w.HDC, UINT]),
+        (u32, "IsZoomed", w.BOOL, [w.HWND]),
         (u32, "FindWindowExW", w.HWND, [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR]),
         (gdi, "CreateCompatibleDC", w.HDC, [w.HDC]),
         (gdi, "CreateDIBSection", w.HANDLE, [w.HDC, PTR, UINT, ctypes.POINTER(PTR), w.HANDLE, w.DWORD]),
@@ -298,6 +308,85 @@ def stack() -> list[Seen]:
 
         walk(look, 0)
     return found
+
+
+class Shot(NamedTuple):
+    """What a window looks like now: blue, green, red, alpha, premultiplied, and where its top left corner is."""
+
+    picture: Any
+    at: tuple[int, int]
+
+
+def picture_of(handle: int, *, seconds: float = .8) -> Shot | None:
+    """A picture of one of our own windows, or None when it does not answer in time."""
+    found: list[Shot] = []
+
+    def take() -> None:
+        try:
+            with _real_pixels():
+                found.append(_print(handle))
+        except Exception:  # noqa: BLE001 - it then goes without one
+            log.info("no picture of the window", exc_info=True)
+
+    # The window draws itself on its own thread, which may be busy. This one is not left waiting for it.
+    taking = threading.Thread(target=take, daemon=True, name="orvima-shot")
+    taking.start()
+    taking.join(seconds)
+    return found[0] if found else None
+
+
+def _print(handle: int) -> Shot:
+    from ctypes import wintypes as w  # noqa: PLC0415
+
+    import numpy as np  # noqa: PLC0415
+
+    from . import overlay_art as art  # noqa: PLC0415
+
+    whole, seen = w.RECT(), w.RECT()
+    if not _u32.GetWindowRect(handle, ctypes.byref(whole)) or _u32.IsIconic(handle):
+        raise OSError("the window is not there")
+    dwm = ctypes.WinDLL("dwmapi").DwmGetWindowAttribute
+    dwm.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
+    if dwm(handle, 9, ctypes.byref(seen), ctypes.sizeof(seen)):  # without its invisible edges
+        seen = whole
+    wide, high = whole.right - whole.left, whole.bottom - whole.top
+    head = (ctypes.c_int32 * 10)(40, wide, -high, 1 | 32 << 16, 0, 0, 0, 0, 0, 0)
+    bits, dc = ctypes.c_void_p(), _gdi.CreateCompatibleDC(None)
+    bitmap = _gdi.CreateDIBSection(dc, head, 0, ctypes.byref(bits), None, 0)
+    try:
+        if not bitmap:
+            raise OSError("there is not enough memory for a picture")
+        old = _gdi.SelectObject(dc, bitmap)
+        try:
+            if not _u32.PrintWindow(handle, dc, 2):  # 2: also what the graphics card draws
+                raise OSError("the window did not draw itself")
+            made = np.frombuffer(ctypes.string_at(bits, wide * high * 4), np.uint8).reshape(high, wide, 4)
+        finally:
+            _gdi.SelectObject(dc, old)
+    finally:
+        if bitmap:
+            _gdi.DeleteObject(bitmap)
+        _gdi.DeleteDC(dc)
+    left, top = max(0, seen.left - whole.left), max(0, seen.top - whole.top)
+    made = made[top : top + seen.bottom - seen.top, left : left + seen.right - seen.left].copy()
+    made[..., 3] = 255
+    if not _u32.IsZoomed(handle):
+        round_ = np.asarray(art._rounded((made.shape[1], made.shape[0]), 8 * _scale_of(handle)), np.uint16)[..., None]
+        made = (made * round_ // 255).astype(np.uint8)
+    return Shot(np.ascontiguousarray(made), (max(seen.left, whole.left), max(seen.top, whole.top)))
+
+
+def _scale_of(handle: int) -> float:
+    ask = ctypes.WinDLL("user32").GetDpiForWindow
+    ask.argtypes, ask.restype = [ctypes.c_void_p], ctypes.c_uint
+    return (ask(handle) or 96) / 96
+
+
+def no_shrinking(handle: int, yes: bool) -> None:
+    """Whether Windows leaves out its own way of making this window small."""
+    ctypes.WinDLL("dwmapi").DwmSetWindowAttribute(
+        ctypes.c_void_p(handle), 3, ctypes.byref(ctypes.c_int(yes)), ctypes.c_uint(4)
+    )
 
 
 class _Update(ctypes.Structure):
@@ -724,6 +813,8 @@ class Stage:
     def _set_pace(self) -> None:
         """How often it looks after things: not at all when nothing moves and nothing can go wrong."""
         now, wanted = self.clock(), [0]
+        if self.sun is not None and self.sun.falling:
+            wanted.append(15)
         if any(m.moving(now) for m in self.marks) or (self.sun and self.sun.gliding):
             wanted.append(33)
         if self.sun is not None and self.sun.moves:
@@ -848,6 +939,8 @@ class Sun:
         self._dragged = False
         self._glide: tuple[float, tuple[int, int], tuple[int, int]] | None = None
         self._rose: float | None = None
+        self._fall: tuple[Layer, Any, float] | None = None  # the window on its way into the hole, and since when
+        self._guarded = 0.0
 
     # What it shows.
 
@@ -858,6 +951,10 @@ class Sun:
     @property
     def gliding(self) -> bool:
         return self._glide is not None or self._rose is not None
+
+    @property
+    def falling(self) -> bool:
+        return self._fall is not None
 
     def settings(self, chosen: dict[str, Any]) -> None:
         if chosen.get("place") and self._held is None and chosen["place"] != self.place:
@@ -870,7 +967,7 @@ class Sun:
             if look[0] != self.look[0]:
                 self._since = self.stage.clock()
             self.look = look
-            if self.up:
+            if self.up and not self.falling:
                 self.paint()
 
     def rise(self) -> None:
@@ -884,7 +981,62 @@ class Sun:
         self.paint()
         self.raise_it()
 
+    def swallow(self, shot: Shot) -> None:
+        """Rise out of a small black hole that Orvima's window, which looks like this, falls into."""
+        if self.up:
+            return
+        from . import hole  # noqa: PLC0415
+
+        high, wide = shot.picture.shape[:2]
+        screen = monitor_at(shot.at[0] + wide / 2, shot.at[1] + high / 2, self.stage.screens)
+        self.place = {**self.place, "screen": screen.name}  # where the window was, for this time
+        self.settle(glide=False)
+        box = (*shot.at, shot.at[0] + wide, shot.at[1] + high)
+        if not self.stage.motion or any(not _inside(spot, box) for spot in approval_spots(stack())):
+            self.rise()
+            return
+        fall = hole.Fall(shot.picture, shot.at, self.middle, screen.area, screen.scale)
+        layer = Layer(self.stage)
+        try:
+            layer.put(fall.draw(0), fall.box[:2])
+        except BaseException:
+            layer.close()
+            raise
+        fall.picture = layer.pixels  # from now on it draws straight into the window
+        layer.show()
+        self.up = True
+        # A moment for the real window to go from under it.
+        self._fall = (layer, fall, self.stage.clock() + .12)
+        self._guarded = self.stage.clock() + .5
+
+    def _land(self) -> None:
+        """The hole has become the sun, or something came up that must not be covered."""
+        if self._fall is None:
+            return
+        layer, self._fall = self._fall[0], None
+        if self.up:
+            self.paint()
+            self.raise_it()
+        layer.close()
+
+    def _tick_fall(self, now: float) -> None:
+        from . import hole  # noqa: PLC0415
+
+        layer, fall, began = self._fall  # type: ignore[misc]
+        share = (now - began) / hole.SECONDS
+        if now >= self._guarded:
+            self._guarded = now + GUARD_SECONDS
+            if any(meet(spot, layer.box) for spot in approval_spots(stack())):
+                share = 1.0
+        if share >= 1:
+            self._land()
+        elif share > 0:
+            fall.draw(share)
+            layer.changed(fall.changed)
+
     def set(self) -> None:
+        self.up = False
+        self._land()
         self.up, self._glide, self._rose, self._held = False, None, None, None
         self._close_menu()
         self.glow.hide()
@@ -897,7 +1049,9 @@ class Sun:
         self.body.close()
 
     def raise_it(self) -> None:
-        if self.up:
+        if self._fall is not None:
+            self._fall[0].show()
+        elif self.up:
             for layer in (self.glow, self.body, *((self.menu.layer,) if self.menu else ())):
                 layer.show()
 
@@ -925,6 +1079,7 @@ class Sun:
 
     def settle(self, *, glide: bool = True) -> None:
         """Go to its place at the edge."""
+        self._land()
         before, self._glide = self.middle, None
         self.screen, self.left, there = rest_place(self.place, self.stage.screens)
         if glide and self.stage.motion and self.up:
@@ -936,6 +1091,9 @@ class Sun:
                 self.paint()
 
     def tick(self, now: float) -> None:
+        if self._fall is not None:
+            self._tick_fall(now)
+            return
         if self._rose is not None:
             share = min(1.0, (now - self._rose) / .25)
             self.glow.fade(255 * share)

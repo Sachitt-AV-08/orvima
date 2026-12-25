@@ -21,11 +21,12 @@ DEFAULTS: dict[str, bool] = {
     "sun": True,  # the sun at the edge of the screen while Orvima's window is away
     "drawing": True,  # Orvima may point and draw on the screen
     "voice": True,  # and may say a line out loud with it
+    "hole": True,  # when a job opens an app, the window falls into a small black hole and becomes the sun
     "motion": True,  # things move; off, they simply appear. Until the person chooses, as Windows is set
     "in_shares": False,  # other people see the sun and the drawings when you share or record your screen
 }
-#: Where the sun sits: the screen's name, the left or right edge, and how far down.
-PLACE = {"screen": "", "left": False, "down": .62}
+#: Where the sun sits: the screen's name, and the middle of its bottom edge or how far down its left or right one.
+PLACE = {"screen": "", "bottom": True, "left": False, "down": .62}
 
 _LOCK = threading.Lock()
 _told: list[Callable[[dict[str, Any]], None]] = []
@@ -58,6 +59,8 @@ def _tidy(found: dict[str, Any]) -> dict[str, Any]:
     down = place.get("down")
     kept["place"] = {
         "screen": str(place.get("screen") or "")[:200],
+        # A place remembered before the bottom could be chosen is at a side.
+        "bottom": place.get("bottom", "down" not in place) is True,
         "left": place.get("left") is True,
         "down": min(1.0, max(0.0, float(down))) if isinstance(down, (int, float)) else PLACE["down"],
     }
