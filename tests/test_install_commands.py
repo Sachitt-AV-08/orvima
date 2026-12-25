@@ -13,7 +13,7 @@ import orvima
 ROOT = Path(__file__).resolve().parent.parent
 SHOWN = [
     "README.md", "install.ps1", "install.sh", "docs/index.html", "docs/quickstart.md", "src/orvima/__init__.py",
-    ".github/workflows/release.yml", "web/src/app/page.tsx", "web/src/app/docs/page.tsx",
+    ".github/workflows/release.yml", "web/public/index.html", "web/src/app/(glass)/docs/page.tsx",
 ]
 
 
