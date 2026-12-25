@@ -6,6 +6,9 @@ and a built-in unit converter. All local, no API keys.
 
 from __future__ import annotations
 
+import ast
+import math
+import operator
 import re
 
 #: The only names an expression may use besides plain variables.
@@ -15,6 +18,76 @@ _FUNCTIONS = (
 ).split()
 _CONSTANTS = ("pi", "E", "I", "oo")
 _ALLOWED = re.compile(r"[\w\s+\-*/^().,!%]*", re.UNICODE)
+#: Longest exact number worked out, in digits. Past this one sum can keep the server busy for minutes.
+_MOST_DIGITS = 10_000
+
+
+def _number(node: ast.AST) -> float | None:
+    """The value of plain arithmetic in ordinary, inexact numbers. None for anything else."""
+    if isinstance(node, ast.Constant):
+        return float(node.value)
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("Integer", "Float") and len(node.args) == 1:
+        return _number(node.args[0])
+    if isinstance(node, ast.UnaryOp) and (inside := _number(node.operand)) is not None:
+        return -inside if isinstance(node.op, ast.USub) else inside
+    work = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+            ast.Pow: math.pow}
+    if isinstance(node, ast.BinOp) and type(node.op) in work:
+        left, right = _number(node.left), _number(node.right)
+        if left is not None and right is not None:
+            try:
+                return work[type(node.op)](left, right)
+            except OverflowError:
+                return math.inf
+            except (ValueError, ZeroDivisionError):
+                return None
+    return None
+
+
+def _power(base: float, exponent: float) -> float:
+    try:
+        return max(base, 1.0) ** exponent
+    except OverflowError:
+        return math.inf
+
+
+def _size(node: ast.AST) -> tuple[float, float]:
+    """`(digits, value)`: at most how long the exact result is and how big, without working it out."""
+    parts = [_size(child) for child in ast.iter_child_nodes(node) if isinstance(child, ast.expr)]
+    digits, value = sum(d for d, _ in parts), max((v for _, v in parts), default=1.0)
+    if isinstance(node, ast.Constant):
+        digits, value = len(str(node.value)), abs(_number(node)) if str(node.value)[:1] in "0123456789." else 1.0
+    elif isinstance(node, ast.Name):
+        digits, value = 1, 4.0 if node.id in ("pi", "E", "e", "\u03c0") else 1.0
+    elif isinstance(node, ast.BinOp):
+        (a, x), (_, y) = parts
+        known = _number(node.right)
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            value = x + y
+        elif isinstance(node.op, ast.Mult):
+            value = x * y if x and y else 0.0
+        elif isinstance(node.op, ast.Div):
+            value = x / abs(known) if known else x
+        elif isinstance(node.op, ast.Pow):
+            y = y if known is None else abs(known)
+            digits = a * max(y, 1.0) if y < _MOST_DIGITS else math.inf
+            value = _power(x, y)
+    elif isinstance(node, ast.Call):
+        name = getattr(node.func, "id", "")
+        digits, value = sum(d for d, _ in parts[1:]), max((v for _, v in parts[1:]), default=1.0)
+        if name in ("factorial", "gamma", "binomial"):
+            if name == "binomial":
+                digits = max(1.0, parts[-1][1] * math.log10(value + 10))
+            else:
+                digits = max(1.0, math.lgamma(value + 1) / math.log(10)) if value < _MOST_DIGITS else math.inf
+            value = _power(10.0, digits)
+        elif name == "exp":
+            value = _power(math.e, value)
+        elif name in ("floor", "ceiling"):
+            digits = max(digits, math.log10(value + 10))
+    if digits > _MOST_DIGITS:
+        raise ValueError("the numbers in this expression are too large to work out")
+    return digits, value
 
 
 def _parse(expression: str, variable: str = "x"):
@@ -32,15 +105,11 @@ def _parse(expression: str, variable: str = "x"):
         raise ValueError("the expression is empty")
     if len(text) > 1000:
         raise ValueError("the expression is too long")
-    if not _ALLOWED.fullmatch(text) or "__" in text or re.search(r"[^\W\d_]\s*\.|\.\s*[^\W\d_]", text):
+    if not _ALLOWED.fullmatch(text) or "__" in text or re.search(r"[^\W\d]\s*\.|\.\s*[^\W\d]", text):
         raise ValueError(f"not a maths expression: {text[:80]!r}")
-    if re.search(r"(\*\*|\^)\s*\(?\s*\d{5,}|(\*\*|\^)\s*\(?\s*\d+\s*(\*\*|\^)\s*\(?\s*\d", text) or re.search(
-        r"(factorial\s*\(\s*\d{5,})|(\d{5,}\s*!)", text
-    ):
-        raise ValueError("the numbers in this expression are too large to work out")
 
     names = {name: getattr(sp, name) for name in (*_FUNCTIONS, *_CONSTANTS)}
-    names["abs"] = sp.Abs
+    names |= {"abs": sp.Abs, "\u03c0": sp.pi}
     if variable != "e":
         names["e"] = sp.E
     for word in set(re.findall(r"[^\W\d]\w*", text)) - set(names):
@@ -50,6 +119,7 @@ def _parse(expression: str, variable: str = "x"):
         names.setdefault(helper, getattr(sp, helper))
     names["__builtins__"] = {}
     steps = (*parser.standard_transformations, parser.convert_xor, parser.implicit_multiplication)
+    _size(ast.parse(parser.stringify_expr(text, {}, names, steps).strip(), mode="eval").body)
     return parser.parse_expr(text, local_dict={}, global_dict=names, transformations=steps)
 
 
@@ -158,14 +228,21 @@ for _kind, _table in {
     "data": {"b byte bytes": 1, "bit bits": 0.125, "kb": 1e3, "mb": 1e6, "gb": 1e9, "tb": 1e12, "kib": 1024,
              "mib": 1024**2, "gib": 1024**3, "tib": 1024**4},
     "energy": {"j": 1, "kj": 1000, "cal": 4.184, "kcal": 4184, "wh": 3600, "kwh": 3.6e6, "btu": 1055.05585262},
-    "power": {"w watt watts": 1, "kw": 1000, "mw": 1e6, "hp": 745.69987158227},
+    "power": {"w watt watts": 1, "kw": 1000, "hp": 745.69987158227},
     "pressure": {"pa": 1, "kpa": 1000, "hpa": 100, "bar": 1e5, "psi": 6894.757293168, "atm": 101325,
                  "mmhg": 133.322387415},
     "angle": {"rad radian radians": 1, "deg degree degrees": 0.017453292519943295},
 }.items():
-    for _names, _size in _table.items():
+    for _names, _much in _table.items():
         for _unit in _names.split():
-            _UNITS[_unit] = (_kind, float(_size))
+            _UNITS[_unit] = (_kind, float(_much))
+#: Units in which a capital letter changes the meaning. Every other unit may be written either way.
+_UNITS |= {"mW": ("power", 1e-3), "MW": ("power", 1e6), "Mb": ("data", 125e3), "Gb": ("data", 125e6),
+           "Tb": ("data", 125e9)}
+
+
+def _unit(name: str) -> tuple[str, float] | None:
+    return _UNITS.get(name.strip()) or _UNITS.get(name.strip().lower())
 
 
 def unit_convert(value: float, from_unit: str, to_unit: str) -> dict:
@@ -186,7 +263,7 @@ def unit_convert(value: float, from_unit: str, to_unit: str) -> dict:
     tc = _temp_canonical(to_u)
 
     # Identity conversion (any unit, including temperature aliases).
-    if from_u == to_u or (fc is not None and fc == tc):
+    if from_unit.strip() == to_unit.strip() or (fc is not None and fc == tc):
         return {"ok": True, "value": value, "from": from_unit, "to": to_unit,
                 "result": round(value, 6) if isinstance(value, (int, float)) else value}
 
@@ -209,7 +286,7 @@ def unit_convert(value: float, from_unit: str, to_unit: str) -> dict:
         return {"ok": True, "value": value, "from": from_unit, "to": to_unit,
                 "result": round(result, 6)}
 
-    source, target = _UNITS.get(from_u), _UNITS.get(to_u)
+    source, target = _unit(from_unit), _unit(to_unit)
     if source and target and source[0] == target[0]:
         result = value * source[1] / target[1]
         return {"ok": True, "value": value, "from": from_unit, "to": to_unit,

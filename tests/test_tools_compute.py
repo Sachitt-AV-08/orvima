@@ -102,7 +102,18 @@ def test_attributes_that_start_with_an_underscore_are_refused(attack):
         compute._parse(attack)
 
 
-@pytest.mark.parametrize("bomb", ["(9^9999)^9999", "factorial(9999*9999)", "gamma(99999999)"])
+@pytest.mark.parametrize(
+    "text", ["2^(5!)", "9^9999 % 7", "1000!/999!", "x^(1/(2+1))", "10^(3/0.5)", "2^(10/x)", "exp(9999)"]
+)
+def test_big_numbers_that_are_no_trouble_are_worked_out(text):
+    assert compute.math_simplify(text)["ok"] is True
+
+
+@pytest.mark.parametrize(
+    "bomb",
+    ["(9^9999)^9999", "factorial(9999*9999)", "gamma(99999999)", "9^(1/0.0000001)", "(3000!)!", "2^1e9",
+     "binomial(99999999, 49999999)", "floor(exp(99999999))"],
+)
 def test_a_giant_number_in_disguise_does_not_hang_the_server(bomb):
     """In a process of its own, so that the test can stop what the tool cannot."""
     code = "import sys; from orvima import compute; print(compute.math_simplify(sys.argv[1])['ok'])"

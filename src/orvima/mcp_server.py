@@ -19,6 +19,7 @@ import os
 import sys
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, get_type_hints
 
 from . import (
@@ -411,28 +412,14 @@ def run(
         else:
             await server.run_stdio_async()
 
-    loop = asyncio.get_event_loop_policy().get_event_loop()
-    if loop.is_running():
-        # Only for a caller that is itself inside a loop. Applied always, it kept the thread
-        # that reads stdin from being told to stop, so the server outlived its AI app.
-        try:
-            import nest_asyncio  # noqa: PLC0415
-
-            nest_asyncio.apply()
-        except ImportError:
-            pass
-        future = asyncio.ensure_future(_serve(), loop=loop)
-        try:
-            loop.run_until_complete(future)
-        except RuntimeError:
-            import time
-
-            while not future.done():
-                time.sleep(0.1)
-            if future.exception():
-                raise future.exception() from None
-    else:
-        loop.run_until_complete(_serve())
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(_serve())
+        return 0
+    # The caller is inside an event loop of its own (a notebook, an async program): serve beside it.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="orvima-mcp") as beside:
+        beside.submit(asyncio.run, _serve()).result()
     return 0
 
 
