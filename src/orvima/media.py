@@ -313,9 +313,45 @@ def media_generate(
     width: int = 512,
     height: int = 512,
     seed: int = 0,
+    owner_here: bool = False,
 ) -> dict:
-    """Generate image, video, 3D CAD, or voice routed by host/caller capabilities."""
+    """Generate image, video, 3D CAD, or voice routed by host/caller capabilities.
+
+    `owner_here` says that this computer's owner is asking. Only then may it use their Google Colab.
+    """
     norm_kind = kind.strip().lower()
+    note = ""
+    if owner_here and norm_kind in ("image", "video") and not forma_code and not worker_url:
+        made, note = _from_colab(norm_kind, prompt, prefer, width, height, seed)
+        if made:
+            return made
+    out = _generate_here(norm_kind, prompt, forma_code, worker_url, caller_capabilities, prefer, width, height, seed)
+    if note:
+        out["note"] = note
+    return out
+
+
+def _from_colab(kind: str, prompt: str, prefer: str, width: int, height: int, seed: int) -> tuple[dict | None, str]:
+    """What the owner's Colab made, or nothing and the reason why not."""
+    from . import colab  # noqa: PLC0415
+
+    if prefer in ("local", "offload") or not colab.is_on():
+        return None, ""
+    out = _media_file(".png" if kind == "image" else ".mp4")
+    try:
+        made = colab.make(
+            kind, prompt, out, width=width, height=height, seed=seed, spend_units=prefer == "colab",
+        )
+    except colab.ColabError as exc:
+        return None, f"Google Colab did not make this: {exc}. It was tried without Colab instead."
+    return {"kind": kind, "mode": "google_colab", "prompt": prompt, **made}, ""
+
+
+def _generate_here(
+    norm_kind: str, prompt: str, forma_code: str, worker_url: str, caller_capabilities: dict | None, prefer: str,
+    width: int, height: int, seed: int,
+) -> dict:
+    """The same without Colab: this computer, or a worker of the owner's."""
     caps = media_capabilities(worker_url=worker_url)
     host_mods = (caps.get("host") or {}).get("modalities") or {}
     local_mod = host_mods.get(norm_kind, {})
@@ -751,10 +787,13 @@ def media_generate_image(
 ) -> dict:
     """Make a picture from a description, on this computer's graphics card; returns the PNG's path.
 
+    If the user switched on Google Colab (`orvima colab on`), it is made there, larger; the first one takes minutes.
+
     With forma_code, renders that 3D model instead. The same seed gives the same picture.
     """
     return media_generate(
-        "image", prompt, forma_code=forma_code, worker_url=worker_url, width=width, height=height, seed=seed
+        "image", prompt, forma_code=forma_code, worker_url=worker_url, width=width, height=height, seed=seed,
+        owner_here=True,
     )
 
 
@@ -763,10 +802,13 @@ def media_generate_video(
 ) -> dict:
     """Make a two-second silent clip from a description, on this computer's graphics card; returns the MP4's path.
 
+    If the user switched on Google Colab (`orvima colab on`), it is made there: three seconds, taking many minutes.
+
     With forma_code, films that 3D model turning round instead.
     """
     return media_generate(
-        "video", prompt, forma_code=forma_code, worker_url=worker_url, width=width, height=height, seed=seed
+        "video", prompt, forma_code=forma_code, worker_url=worker_url, width=width, height=height, seed=seed,
+        owner_here=True,
     )
 
 

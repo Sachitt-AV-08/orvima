@@ -378,6 +378,35 @@ def cmd_media(action: str) -> int:
     return 0 if done and host.get("cuda_available") else 1
 
 
+def cmd_colab(action: str) -> int:
+    """Make pictures and clips on the owner's own Google Colab, or stop doing so."""
+    from . import colab  # noqa: PLC0415
+
+    if action == "stop":
+        try:
+            name = colab.stop()
+        except colab.ColabError as exc:
+            print(f"the Colab machine could not be stopped: {exc}")
+            return 1
+        print("stopped the Colab machine Orvima opened" if name else "Orvima has no Colab machine open")
+        return 0
+    if action == "off":
+        colab.switch(False)
+        print("Colab is off. Pictures and clips are made on this computer.")
+        return 0
+    told = colab.switch(True) if action == "on" else colab.status()
+    print("Colab: " + ("on" if told["on"] else "off"))
+    if not told["ok"]:
+        print(told["error"])
+        return 1
+    print(f"plan: {told['plan']}")
+    if told["plan"] != "free":
+        print("a graphics card could use up paid units on this plan, so Orvima will not open one")
+    print("free graphics card: " + ("offered" if told["free_card"] else "not offered now"))
+    print("machine open: " + ("yes. To give it back: orvima colab stop" if told["runtime"] else "no"))
+    return 0
+
+
 def cmd_keys(action: str, service: str) -> int:
     """Save or check keys. A key is typed hidden and never printed."""
     from . import pool  # noqa: PLC0415
@@ -1054,6 +1083,9 @@ def main(argv: list[str] | None = None) -> int:
     p_media = sub.add_parser("media", help="fetch the free picture and clip models (4.5 GB, once), or check them")
     p_media.add_argument("action", choices=("setup", "status"))
 
+    p_colab = sub.add_parser("colab", help="make pictures and clips on your own Google Colab (free card only)")
+    p_colab.add_argument("action", nargs="?", default="status", choices=("status", "on", "off", "stop"))
+
     p_bench = sub.add_parser("bench", help="measure agent-loop task pass rate (no browser needed)")
     p_bench.add_argument("--json", action="store_true", help="machine-readable summary")
     p_bench.add_argument("--shape", help="only run tasks of this shape")
@@ -1135,6 +1167,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_crew(args.goal, plan_only=args.plan, call=args.call)
         if args.command == "media":
             return cmd_media(args.action)
+        if args.command == "colab":
+            return cmd_colab(args.action)
         if args.command == "live":
             return cmd_live(args.goal, voice=args.voice)
         if args.command == "every":

@@ -111,6 +111,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
             worker_url=body.worker_url,
             caller_capabilities=body.caller_capabilities,
             prefer=body.prefer,
+            owner_here=is_owner(request),
         )
         # Whoever calls this over the web is not an AI that could write the model, so Orvima's own does.
         cannot = out.get("reason") in ("needs_forma_code", "no_capable_backend")
