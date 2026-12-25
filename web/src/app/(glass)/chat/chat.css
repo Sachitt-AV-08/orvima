@@ -124,3 +124,10 @@ select,.field input{width:100%;min-height:48px;border-radius:15px;background:var
 .slim .rail{align-items:center}.slim .brand{flex-direction:column;padding:4px 0 10px;gap:6px}.slim .brand .ib{margin:0}.slim .rail .btn{width:46px;padding:0;flex:none}.slim .seek{margin-top:8px}.slim .find{display:none}
 .slim .rail span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.slim .list{visibility:hidden;width:0}.slim .dev{display:grid;gap:4px;justify-items:center;width:46px}.slim .dev button{width:46px;height:46px;padding:0;justify-content:center}}
 @media(min-width:821px) and (max-width:1180px){.app.slim.open{grid-template-columns:74px minmax(0,1fr)}}
+/* By the clock: the glass takes a tint from the hour, its edge catches the light from where the sun is, and it clears at night so the stars come through. */
+.hours .pane{background:linear-gradient(var(--tint,#0000),var(--tint,#0000)),var(--pane)}.hours .rail{background:linear-gradient(var(--tint,#0000),var(--tint,#0000)),var(--pane2)}
+.turning .app,.turning .app *{transition:color .8s,background-color .8s,border-color .8s}
+:root.hours:not(.eve){--rim:linear-gradient(var(--from,135deg),#fff,#ffffff40 28%,#ffffff1a 55%,#ffe2b0b8 82%,#fff)}:root.hours.eve{--rim:linear-gradient(var(--from,135deg),#ffffffb3,#ffffff1f 28%,#ffffff0d 55%,#ff9a6a70 82%,#ffffff80);--see:blur(10px) saturate(1.12) brightness(.92)}
+:root.hours.moonlit{--rim:linear-gradient(var(--from,135deg),#e6fbffb8,#ffffff24 30%,#ffffff0d 60%,#8fd0dc5c 84%,#ffffff70);--see:blur(1.6px) saturate(1.2) brightness(.8)}
+.moonlit .a>p,.moonlit .a>div:not([class]),.moonlit .hello h2{text-shadow:0 1px 10px #02121c}.moonlit .main .job,.moonlit .main .box,.moonlit .main .tile{-webkit-backdrop-filter:blur(12px) brightness(.62);backdrop-filter:blur(12px) brightness(.62)}
+@media(max-width:1180px){.hours .stage{background:var(--frost)}}@media(max-width:820px){.hours .rail{background:var(--frost)}}
