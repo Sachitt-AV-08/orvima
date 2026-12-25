@@ -1353,6 +1353,19 @@ export default function OrvimaChatPage() {
                 </small>
               </span>
             </button>
+            {home && (
+              <button
+                type="button"
+                title={slim ? "Meeting" : undefined}
+                onClick={() => {
+                  // Only Orvima on this computer has it, and it needs the same password as this page.
+                  window.location.href = `${home}/meeting#token=${encodeURIComponent(ownPassword() || "")}`;
+                }}
+              >
+                <Icon n="mic" />
+                <span>Meeting</span>
+              </button>
+            )}
             <button
               type="button"
               title={slim ? "Settings" : undefined}

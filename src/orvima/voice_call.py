@@ -135,9 +135,9 @@ def _transcribe(audio: np.ndarray, sample_rate: int = 16000, language: str = "en
     return _transcribe_with_language(audio, language)[0]
 
 
-def _transcribe_with_language(audio: np.ndarray, language: str = "") -> tuple[str, str]:
+def _transcribe_with_language(audio: np.ndarray, language: str = "", hotwords: str = "Orvima") -> tuple[str, str]:
     segments, info = _get_whisper_model().transcribe(
-        audio, language=language or None, beam_size=1, vad_filter=True, hotwords="Orvima"
+        audio, language=language or None, beam_size=1, vad_filter=True, hotwords=hotwords
     )
     return " ".join(seg.text.strip() for seg in segments).strip(), str(getattr(info, "language", language) or "")
 
