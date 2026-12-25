@@ -50,7 +50,7 @@ interface Fact {
 type Tab = "regular" | "done" | "knows";
 
 const TABS: [Tab, string][] = [
-  ["regular", "Regular jobs"],
+  ["regular", "Regular"],
   ["done", "Done"],
   ["knows", "Remembers"],
 ];
@@ -85,7 +85,7 @@ const minutes = (seconds: number) => {
 const took = (seconds: number) => (seconds < 60 ? `${Math.max(1, Math.round(seconds))} sec` : minutes(seconds));
 const moment = (at: number) => {
   const d = new Date(at * 1000);
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
   const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
   const day =
     days === 0
@@ -285,7 +285,7 @@ export default function Work({
             }}
           >
             <label className="field">
-              <b>Something Orvima should do again and again</b>
+              <b>A job for Orvima to repeat</b>
               <textarea rows={2} value={goal} maxLength={4000} placeholder={IDEAS[0]} onChange={(e) => setGoal(e.target.value)} />
             </label>
             {!goal && regular?.length === 0 && (

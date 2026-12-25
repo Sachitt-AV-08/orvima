@@ -290,3 +290,9 @@ def test_a_notification_keeps_its_words_out_of_the_command(monkeypatch):
     command, env = ran[0]
     assert not any("calc" in part for part in command)
     assert env["ORVIMA_TITLE"] == "$(calc) ';x" and len(env["ORVIMA_BODY"]) == 200
+
+
+def test_the_same_thing_is_remembered_once():
+    first = standing.remember("Closed on Sundays")
+    assert standing.remember("closed on  sundays")["id"] == first["id"]
+    assert len(standing.facts()) == 1

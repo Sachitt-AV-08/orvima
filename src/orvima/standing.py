@@ -255,6 +255,9 @@ def remember(text: str) -> dict[str, Any]:
     if not text or len(text) > 500:
         raise ValueError("say one thing, in at most 500 characters")
     with _open() as db:
+        known = db.execute("SELECT id, text FROM facts WHERE text = ? COLLATE NOCASE", (text,)).fetchone()
+        if known:
+            return dict(known)
         if db.execute("SELECT count(*) FROM facts").fetchone()[0] >= MAX_FACTS:
             raise ValueError(f"there are already {MAX_FACTS} things to remember. Forget one first")
         made = db.execute("INSERT INTO facts (at, text) VALUES (?, ?)", (time.time(), text))
