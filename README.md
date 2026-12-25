@@ -1,32 +1,23 @@
 # Orvima
 
-One AI tool gets eyes and hands on the web - on your machine. Open-source, local-first browser automation MCP server: 71 tools across 11 domains, a Sentinel safety gate, local OCR/vision, Edge TTS voice, free voice calling (mic + WebRTC), and CDP real-profile attach. Runs at `127.0.0.1`.
+**Give your AI your computer. Keep the final say.**
+
+Orvima lets Claude, Cursor or any other MCP app work in your browser, your apps and your phone. Ask once and it does the job. When a step looks risky, such as sending, paying or deleting, it stops and waits for you.
+
+It is free, open source and runs on your own machine.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-blue.svg)](pyproject.toml)
 [![CI](https://github.com/Sachitt-AV-08/orvima/actions/workflows/ci.yml/badge.svg)](https://github.com/Sachitt-AV-08/orvima/actions/workflows/ci.yml)
 
-## Why Orvima
+## Two ways to use it
 
-- **Live viewport** - frames stream to a local dashboard (`http://127.0.0.1:8301`) you can watch.
-- **Human-in-the-loop** - pause/resume always; an optional fail-closed Sentinel gate holds risky actions.
-- **Verified steps** - every mutating action confirms the DOM result before the agent proceeds.
-- **Local-first** - cookies, sessions, and scrapes stay on your machine. Loopback only by default.
-- **Any brain** - Claude, Cursor, Copilot, or any OpenAI-compatible model including local Ollama.
+**Connect the AI you already have.** Orvima is an MCP server, so Claude, Cursor, VS Code and others can use its tools. See [Connect your AI app](#connect-your-ai-app).
+
+**Talk to it in Orvima Chat.** One box with five modes: Chat, Device, 3D Model, Image, and Video & Voice. Type, or press Call and speak. Previews open beside the conversation. Try it at [orvima.in/chat](https://orvima.in/chat/), or point it at your own Orvima in Settings.
 
 ## Quick start
-
-Install from source (verified against a clean checkout):
-
-```bash
-git clone https://github.com/Sachitt-AV-08/orvima.git
-cd orvima
-python -m pip install -e ".[mcp]"
-orvima doctor
-```
-
-One-line installers are also provided:
 
 ```bash
 # Windows (PowerShell)
@@ -36,34 +27,60 @@ irm https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.ps1 | ie
 curl -fsSL https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.sh | sh
 ```
 
-Try it with no browser, no internet, and no keys:
+Then check it, and connect Claude Code:
+
+```bash
+orvima doctor
+claude mcp add orvima -- orvima mcp
+```
+
+Try it with no browser, no internet and no keys:
 
 ```bash
 orvima run "send a message to Acme support" --mode demo
 ```
 
-Drive your own browser:
+To install from source:
 
 ```bash
-orvima serve                 # dashboard + API at http://127.0.0.1:8301
-orvima mcp                   # stdio MCP server for any AI tool
+git clone https://github.com/Sachitt-AV-08/orvima.git
+cd orvima
+python -m pip install -e ".[mcp]"
 ```
 
-Attach to a browser you already have running (CDP):
+## What you can ask for
 
-```bash
-orvima --attach http://127.0.0.1:9222 mcp
-```
+87 tools are there by default, and 105 with the voice extra. An AI picks the ones a job needs.
 
-Autonomous runs need a brain - any OpenAI-compatible endpoint:
+| Ask it to | Tools | What you need |
+|---|---|---|
+| **Use any website**: open, read, search, fill in, download, upload | 22 `browse_*` | Chrome, Edge or Brave |
+| **Use your Android phone**: open apps, tap, type, read notifications | 19 `android_*` | A connected phone. Early preview |
+| **Use apps on your PC**: open, read the window, click, type | 6 `desktop_*` | New. Tried on Windows 11 so far |
+| **Read pictures, scans and video** | 11 `vision_*` | [Tesseract](https://github.com/tesseract-ocr/tesseract). Runs offline |
+| **Send and read messages** | 5 `whatsapp_*`, 2 `mail_*` | WhatsApp Desktop with `parley-wa`; your mail server settings |
+| **Talk, listen and make calls** | 18 more `voice_*`, plus 2 for phone calls | The voice extra: `pip install -e ".[voice]"`. Phone calls need your own Twilio account, which charges you |
+| **Make 3D models, images and video** | 4 `media_*` | Forma for 3D; a graphics card for images and video |
+| **Find videos and music** | 2 `youtube_*`, 2 `music_*` | Internet |
+| **Do maths and convert units** | 5 `math_*`, `unit_convert`, `science_constants` | Nothing |
+| **Follow a reviewed recipe** (Errands) | 2 `goal_*` | Nothing |
+| **Check how risky a step is** (Sentinel) | 3 `gate_*` | Nothing |
 
-```bash
-export ORVIMA_LLM_BASE=http://localhost:11434/v1   # or https://api.openai.com/v1
-export ORVIMA_LLM_KEY=sk-...
-export ORVIMA_LLM_MODEL=llama3.1                     # default gpt-4o-mini
-```
+Every tool is described in [docs/api.md](docs/api.md).
 
-## MCP client configuration
+## How it knows when to stop
+
+Sentinel checks each step before it happens. Reading a page or typing a word goes straight through. Sending, paying, deleting or running something waits for you.
+
+- **It lives in code, not in the prompt.** A long chat can push your instructions out of an AI's memory. It cannot push out Sentinel.
+- **It decides on your machine.** The default rules use no AI and no internet.
+- **If it breaks, it says no.** A missing policy, a crash or a timeout holds the action.
+- **A yes is only for that step.** Approving "place your order" does not approve "delete account", and an old approval expires.
+- **Browser steps are checked afterwards.** Actions report whether the page really changed.
+
+Sentinel follows rules, so it is wrong in both directions: it will hold some harmless clicks and can miss a risky one. It also only sees actions that go through Orvima. Do not use it for anything you cannot undo.
+
+## Connect your AI app
 
 **Claude Desktop** (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows):
 
@@ -82,7 +99,7 @@ export ORVIMA_LLM_MODEL=llama3.1                     # default gpt-4o-mini
 **Claude Code:**
 
 ```bash
-claude mcp add orvima orvima mcp
+claude mcp add orvima -- orvima mcp
 ```
 
 **Cursor** (`.cursor/mcp.json`):
@@ -117,99 +134,16 @@ claude mcp add orvima orvima mcp
 
 To run against the offline simulator instead of a real browser, add `"--mode", "demo"` to `args`.
 
-## Feature categories (71 MCP tools)
-
-| Category | Count | Highlights |
-|----------|-------|------------|
-| browse | 22 | navigation, click, hover, type, fill, select, press, scroll, snapshot, screenshot, extract, eval (audited), tabs, download, set files |
-| mail | 2 | `mail_send`, `mail_read` via SMTP/IMAP |
-| whatsapp | 5 | status, list chats, read, send, react (via WhatsApp Desktop/parley) |
-| voice | 4 | `voice_say` (Edge TTS + Ultron modulation), `voice_listen` (Whisper STT), styles |
-| media | 4 | YouTube transcript, YouTube search, music search, music play |
-| compute | 7 | math solve/simplify/derivative/integral/plot data, unit conversion, science constants |
-| gate | 3 | classify risk, describe action, risk concepts (Sentinel-backed) |
-| router | 2 | list recipes, route a goal to a reviewed recipe or refuse |
-| vision | 11 | OCR, region OCR, find text, image description, template match, face detection (boxes only), video frames, video OCR, scene changes, multi-pass OCR, browser-screenshot OCR |
-
-All tools are plain dict-in/dict-out. Credentials come from arguments or environment variables, never hardcoded.
-
-## Browser tool reference
-
-| Tool | Does |
-|------|------|
-| `browse_navigate(url)` | open a URL and wait for it to be interactive |
-| `browse_click(selector)` / `browse_hover(selector)` | click / hover |
-| `browse_type` / `browse_fill` / `browse_select` / `browse_press` | input fields, dropdowns, keys |
-| `browse_go_back()` / `browse_wait(ms)` / `browse_wait_for(selector)` / `browse_scroll` | navigation and timing |
-| `browse_snapshot()` / `browse_extract(selector)` / `browse_screenshot()` | read page |
-| `browse_eval(expression, reason)` / `browse_eval_audit()` | audited JS escape hatch (not a sandbox) |
-| `browse_download(selector)` / `browse_set_files(paths, selector)` | downloads and file attachment |
-| `browse_open_tab` / `browse_list_tabs` / `browse_switch_tab` / `browse_close_tab` | multi-tab |
-
-Mutating tools return `{"ok": true, ...}` with a `verified` flag. Read tools return `ok: true` without `verified`. `browse_eval` returns `mutating` instead. `browse_click` and `browse_navigate` accept optional `expect_url`, `expect_text`, `expect_count` (+ `expect_for`) polled up to `expect_timeout_ms`; an unmet expectation is a hard error.
-
-## Architecture overview
-
-| File | Role |
-|------|------|
-| `src/orvima/mcp_server.py` | MCP stdio server binding all 71 tools |
-| `src/orvima/tools.py` | `browse_*` tools as dict-in/dict-out functions |
-| `src/orvima/browser.py` | real browser controller (persistent profile or CDP attach) |
-| `src/orvima/cdp.py` | page-level CDP client attaching to a single open tab's socket |
-| `src/orvima/demo.py` | offline simulator with the same tool surface |
-| `src/orvima/planner.py` | adaptive step planner (`LLMPlanner` any OpenAI endpoint + `DemoPlanner`) |
-| `src/orvima/agent.py` | sessions, event bus, and agent loop (snapshot -> decide -> act -> verify) |
-| `src/orvima/api.py` | FastAPI app + SSE events; serves dashboard at `/` |
-| `src/orvima/dashboard.py` | self-served control dashboard (no framework/CDN) |
-| `src/orvima/cli.py` | `demo`, `serve`, `mcp`, `run`, `bench`, `doctor` |
-| `src/orvima/sentinel_gate.py` + `src/orvima/sentinel/` | safety gate: risk classification, approval memory, override |
-| `src/orvima/vision.py` | local OCR, image matching/description, video analysis |
-| `src/orvima/compute.py` / `media.py` / `mail.py` / `whatsapp.py` / `voice.py` | domain modules |
-| `src/orvima/errands/` (core/recipes/router) | goal-to-reviewed-recipe router, used by `router` tools |
-| `src/orvima/voice.py` | Edge TTS + Ultron modulation (pitch shift, reverb, metallic EQ) + Whisper STT |
-
-Everything runs on `127.0.0.1`; no cloud dependency for core operation.
-
-## Safety gate (Sentinel)
-
-Sentinel is an **optional** package and is not a declared dependency. When it is missing or broken the gate is **fail-closed**: no action can be judged, so no action is auto-approved. Modes:
-
-| How you run it | What happens |
-|----------------|--------------|
-| `orvima run` (CLI) | fully unattended; no gate constructed |
-| `orvima serve`, Sentinel not installed | every action waits for a human (including reads) |
-| `orvima serve`, Sentinel installed | only flagged actions are held for a human verdict |
-| `ORVIMA_SENTINEL=off` | fully unattended, deliberately; reported as `gate: "off"` |
-
-Check state:
-
-```bash
-curl -s localhost:8301/api/gate/stats
-# {"gate":"degraded","available":false,...}  <- nothing is being judged
-# {"gate":"on","available":true,...}          <- judging is in force
-# {"gate":"off",...}                         <- deliberately unattended
-```
-
-Key mechanisms:
-
-- **Local, no LLM, no network on the decision path.** Default `classifier_mode=off` decides in ~0.1 ms via pure string matching.
-- **Fail closed, loudly.** A throwing classifier, missing policy, or timeout returns `allowed: false` with `degraded: true` - a classifier bug never becomes permission.
-- **Approval memory.** After a human approves an action, its exact signature (tool + selector/ref/url/value/text) is stored and matching actions are auto-approved without re-running the classifier. Approving "place your order" does not auto-approve "delete account".
-- **Strong-request override.** An explicit user request can lift an outward-risk hold to allow, but can never override a destructive-risk denial.
-- **Revalidation.** A queued approval can expire while the page changes; the gate rechecks that the referenced element has not moved and the risk has not increased before honouring it (`approval_ttl` default 300 s).
-- **Auditable.** Every decision (risk, reason, classifier output) lands in the session transcript; overrides are appended to an override log.
-
-The gate is a classifier plus a word list - it is wrong in both directions. It reduces reading load; it does not replace judgement.
-
 ## Approvals
 
-The three run modes and what they mean for approvals:
+How you start Orvima decides whether anything waits for you:
 
 | Mode | Command | Gate status | Behaviour |
 |------|---------|-------------|-----------|
 | CLI unattended | `orvima run "goal"` | **none** (no gate constructed) | Every action runs without approval. No pauses, no gate. |
-| API serve (Sentinel missing) | `orvima serve` | **degraded** (fail-closed) | Every action is refused until a human approves via the dashboard or `/api/gate/approve`. |
-| API serve (Sentinel installed) | `orvima serve` | **on** | Only flagged actions wait for approval; reads and safe actions proceed. |
+| AI app over MCP | `orvima mcp` | **on** | Only flagged actions wait for approval. Add `--watch` to get the approval page at `http://127.0.0.1:8301/phone`. |
+| API serve (Sentinel failed to load) | `orvima serve` | **degraded** (fail-closed) | Every action is refused until a human approves via the dashboard or `/api/gate/approve`. |
+| API serve (normal) | `orvima serve` | **on** | Only flagged actions wait for approval; reads and safe actions proceed. |
 | Explicit off | `ORVIMA_SENTINEL=off orvima serve` | **off** | Every action runs without approval. Deliberate escape hatch. |
 
 Check the current mode at any time:
@@ -221,23 +155,7 @@ curl -s localhost:8301/api/gate/stats
 # {"gate":"off",...}                       <- deliberately unattended
 ```
 
-If a session appears stuck, check `/api/gate/stats` first. A `degraded` gate means Sentinel is not installed or failed to load - install it or set `ORVIMA_SENTINEL=off` if you intentionally want no gate.
-
-## Vision module
-
-All vision operations are local-first: Tesseract 5.x for OCR, OpenCV for image/video processing, Pillow for image I/O. No API keys, no network calls.
-
-- **OCR**: grayscale, denoise, unsharp-mask, Otsu threshold, deskew, then multi-source x multi-PSM passes; best-confidence result wins. Low-confidence output is flagged.
-- **Region OCR** reads one rectangle (price badge, button label) instead of the whole page.
-- **Text find** reports whether a query appears and where.
-- **Image describe** returns dimensions, dominant colors, and edge density.
-- **Template match** locates a template image inside a page and returns center coords.
-- **Face detection** returns count + bounding boxes only. No identity, no recognition, no image data uploaded.
-- **Video**: adaptive frame sampling; OCR per sampled frame; scene changes via inter-frame pixel diff.
-- **Multi-pass OCR** tries 4 rotations x 3 modes and reports which orientation read best - use as a last resort for sideways screenshots.
-- **Browser-screenshot OCR**: screenshots the bound browser's current page and OCRs it in one call (`vision_ocr_screenshot`).
-
-Dependencies: Tesseract binary is auto-detected from PATH and common install dirs. If missing, every tool returns a clear `not available` message rather than making the server fail to load. Install via `winget install tesseract-ocr.tesseract` on Windows or your package manager elsewhere.
+If a session appears stuck, check `/api/gate/stats` first. A `degraded` gate means Sentinel failed to load - reinstall Orvima, or set `ORVIMA_SENTINEL=off` if you intentionally want no gate.
 
 ## CLI reference
 
@@ -263,6 +181,27 @@ With one or more keys saved, every run uses a pool of free models. Each step goe
 `orvima crew` splits a request. Up to three lookups run at once, each in its own private browser that is signed in to nothing. Work on your screen, in your own browser or on your phone takes turns, because there is only one of each. A failed task stops only the tasks that need it. Everything goes through the same approvals as a single run, and it will not start with the gate off.
 
 The same is available over HTTP: `POST /api/crew` with `{"goal": "..."}`, then `GET` or `DELETE /api/crew/{id}`, and `GET /api/models`.
+
+## Use your own browser or your own model
+
+Attach to a browser you already have running:
+
+```bash
+orvima --attach http://127.0.0.1:9222 mcp
+```
+
+`orvima serve` opens a local dashboard at `http://127.0.0.1:8301` where you can watch the work live, pause it and approve steps.
+
+For jobs Orvima runs by itself, save a free AI key with `orvima keys add gemini`, or use any OpenAI-compatible endpoint:
+
+```bash
+export ORVIMA_LLM_BASE=http://localhost:11434/v1   # Ollama, fully local
+export ORVIMA_LLM_MODEL=llama3.1
+```
+
+## What stays on your machine
+
+Cookies, sessions and page contents stay on your computer, and Orvima only listens on `127.0.0.1` by default. The AI you connect still receives what it needs for the job, so choose a local model for anything private. Messages sent through orvima.in/chat go to Orvima's hosted server unless you point it at your own.
 
 ## Contributing
 
