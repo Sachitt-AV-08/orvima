@@ -81,9 +81,18 @@ _WORDS_JS = """
     if (!all.length && el.matches(PRESSABLE)) all.push(...clean([hints(el)]));
     return all.map(t => t.slice(0, 200));
   };
+  const press = el => climb(el, PRESSABLE) || climb(el, 'label')?.control || el;
+  /* A drawing in a clickable row says nothing itself: read the row, and what the drawing is called. */
+  const said = el => {
+    const pressed = press(el), own = names(pressed);
+    if (own.length || pressed.matches('input,textarea,select')) return own;
+    const clicks = n => n && (n.onclick || getComputedStyle(n).cursor === 'pointer');
+    let row = pressed;
+    while (clicks(up(row))) row = up(row);
+    return clicks(row) ? clean([...names(row), hints(pressed)]) : own;
+  };
   window.__orvimaWords = {
-    PRESSABLE, clean, up, climb, labelledBy, pressables, names,
-    press: el => climb(el, PRESSABLE) || climb(el, 'label')?.control || el,
+    PRESSABLE, clean, up, climb, labelledBy, pressables, names, press, said,
     focused: () => {
       let el = document.activeElement;
       while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
@@ -93,6 +102,10 @@ _WORDS_JS = """
 })();
 """
 _FOCUSED_JS = "() => {" + _WORDS_JS + "return window.__orvimaWords.focused()}"
+_IS_TEXT_BOX_JS = (
+    "el => !!el && (el.isContentEditable || el.matches('textarea,input,[role=textbox]')) && "
+    "!/^(submit|button|image|reset|checkbox|radio|file|range|color)$/.test(el.type)"
+)
 #: What Enter would press, and whether that is a guess: {words, unsure}.
 _ENTER_JS = """
 (() => {
@@ -359,7 +372,9 @@ class BrowserController(NavigationBackend):
         """
         if selector:
             self._judged = (selector, None)
-            words = self._names_behind(self._target(selector), self._locate(selector), self.CLICK_WAIT_MS)
+            # A ref is on the page or it is gone; only a selector is worth waiting for.
+            wait = 1500 if _REF_SELECTOR_RE.match(selector) else self.CLICK_WAIT_MS
+            words = self._names_behind(self._target(selector), self._locate(selector), wait)
             self._judged = (selector, words)
             return words
         found = self._focused_frame().evaluate(_WORDS_JS + _ENTER_JS)
@@ -377,17 +392,18 @@ class BrowserController(NavigationBackend):
 
     @staticmethod
     def _names_behind(target, selector: str, wait_ms: int) -> list[str]:
-        script = "el => {" + _WORDS_JS + "const w = window.__orvimaWords; return w.names(w.press(el)); }"
+        script = "el => {" + _WORDS_JS + "const w = window.__orvimaWords; return w.said(el); }"
         return target.locator(selector).first.evaluate(script, timeout=wait_ms)
 
     def _refuse_if_changed(self, asked: str, target, selector: str) -> None:
         """A click waits for its button, so the button can change after it was judged. Wait first, then look again."""
-        if _REF_SELECTOR_RE.match(asked):  # judged from the snapshot, which `_guard_ref` has just compared
+        judged = self._judged[1] if self._judged is not None and self._judged[0] == asked else None
+        if judged is None and _REF_SELECTOR_RE.match(asked):  # judged from the snapshot, which `_guard_ref` compared
             words = self._names_behind(target, selector, self.CLICK_WAIT_MS)
         elif self._judged is None or self._judged[0] != asked:
             return
         else:
-            words = self._judged[1]
+            words = judged
         if words is None:
             raise BrowserError(f"click {asked!r} refused: nothing on the page matched it. Look again, then retry.")
         target.click(selector, timeout=self.CLICK_WAIT_MS, trial=True)
@@ -783,14 +799,16 @@ class BrowserController(NavigationBackend):
         verified = value.strip() == text.strip()
         return {"typed": text, "value": value, "verified": verified, **self._state()}
 
+    def in_text_box(self) -> bool:
+        """Whether the keyboard is in a box that takes text."""
+        self._require_open()
+        return bool(self._focused_frame().evaluate_handle(_FOCUSED_JS).evaluate(_IS_TEXT_BOX_JS))
+
     def type_focused(self, text: str) -> dict:
         """Type into whatever has the keyboard. `value` is read before a closing Enter, which may leave the page."""
         self._require_open()
         box = self._focused_frame().evaluate_handle(_FOCUSED_JS)
-        if not box.evaluate(
-            "el => !!el && (el.isContentEditable || el.matches('textarea,input,[role=textbox]')) && "
-            "!/^(submit|button|image|reset|checkbox|radio|file|range|color)$/.test(el.type)"
-        ):
+        if not box.evaluate(_IS_TEXT_BOX_JS):
             raise BrowserError("no text box has the keyboard; pass 'ref' or 'selector'")
         words = text.rstrip("\r\n")
         try:
@@ -979,6 +997,10 @@ class BrowserController(NavigationBackend):
 
         suggested = download.suggested_filename
         target_path = Path(self._download_dir) / suggested
+        for n in range(1, 1000):  # never over a file that is already there
+            if not target_path.exists():
+                break
+            target_path = target_path.with_name(f"{Path(suggested).stem} ({n}){Path(suggested).suffix}")
         try:
             target_path.parent.mkdir(parents=True, exist_ok=True)
             download.save_as(str(target_path))
@@ -991,7 +1013,7 @@ class BrowserController(NavigationBackend):
         size = target_path.stat().st_size if target_path.exists() else 0
         return {
             "savedTo": str(target_path),
-            "filename": suggested,
+            "filename": target_path.name,
             "bytes": size,
             **self._state(),
         }

@@ -466,7 +466,9 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         That state is safe but not useful - every action will be gated - so it is
         reported plainly here rather than showing up as unexplained prompts.
         """
-        active = get_gate(rebuild=rebuild)
+        # A new gate does not know the questions the old one is waiting on, so nobody could answer them.
+        waiting = _gate is not None and bool(_gate.pending())
+        active = get_gate(rebuild=rebuild and not waiting)
         if active is None:
             return {"ok": True, "gate": gate_status(), "available": False}
         # Spread from the shared builder so this endpoint cannot report a

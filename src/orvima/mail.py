@@ -33,16 +33,30 @@ def _env(name: str, default: str | None = None) -> str | None:
     return os.environ.get(name, default)
 
 
+def _password(args: dict, host: str, own: tuple[str | None, ...]) -> dict:
+    """The password for this server, or why there is none. The saved one goes to the owner's own servers only.
+
+    An AI chooses `host`, and a web page can tell it which: logging in there would hand over the password.
+    """
+    if args.get("password"):
+        return {"password": args["password"]}
+    if args.get("host") and host.strip().lower() not in {(h or "").strip().lower() for h in own}:
+        return {"password": "", "refused": f"the saved mail password is not for {host}, so it was not sent there"}
+    return {"password": _env("ORVIMA_MAIL_PASS") or ""}
+
+
 def _smtp_config(args: dict) -> dict:
     # Treat explicit None as "not provided" so env defaults apply
     use_tls = args.get("use_tls")
     if use_tls is None:
         use_tls = _env("ORVIMA_MAIL_USE_TLS", "1") == "1"
+    own = _env("ORVIMA_MAIL_HOST") or "smtp.gmail.com"
+    host = args.get("host") or own
     return {
-        "host": args.get("host") or _env("ORVIMA_MAIL_HOST") or "smtp.gmail.com",
+        "host": host,
         "port": int(args.get("port") or _env("ORVIMA_MAIL_PORT") or "587"),
         "user": args.get("user") or _env("ORVIMA_MAIL_USER") or "",
-        "password": args.get("password") or _env("ORVIMA_MAIL_PASS") or "",
+        **_password(args, host, (own,)),
         "use_tls": use_tls,
     }
 
@@ -52,17 +66,20 @@ def _imap_config(args: dict) -> dict:
     use_ssl = args.get("use_ssl")
     if use_ssl is None:
         use_ssl = _env("ORVIMA_MAIL_IMAP_USE_SSL", "1") == "1"
+    own = _env("ORVIMA_MAIL_IMAP_HOST") or _env("ORVIMA_MAIL_HOST") or "imap.gmail.com"
+    host = args.get("host") or own
     return {
-        "host": args.get("host") or _env("ORVIMA_MAIL_IMAP_HOST")
-                or _env("ORVIMA_MAIL_HOST") or "imap.gmail.com",
+        "host": host,
         "port": int(args.get("port") or _env("ORVIMA_MAIL_IMAP_PORT") or "993"),
         "user": args.get("user") or _env("ORVIMA_MAIL_USER") or "",
-        "password": args.get("password") or _env("ORVIMA_MAIL_PASS") or "",
+        **_password(args, host, (own, _env("ORVIMA_MAIL_HOST"))),
         "use_ssl": use_ssl,
     }
 
 
 def _need_creds(cfg: dict) -> dict | None:
+    if cfg.get("refused"):
+        return {"ok": False, "error": cfg["refused"]}
     if not cfg["user"] or not cfg["password"]:
         return {
             "ok": False,

@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -507,8 +508,6 @@ def android_type(text: str, target: str = "", submit: bool = False, device: str 
                 return tapped
         if kind == "daemon":
             return DAEMON_HUB.call(target_id, "type", {"text": text, "target": target, "submit": submit})
-        import shlex  # noqa: PLC0415
-
         escaped = shlex.quote(text.replace(" ", "%s"))
         _adb("shell", "input", "text", escaped, device=target_id)
         if submit:
@@ -593,7 +592,7 @@ def android_key(key: str, device: str = "") -> dict:
             return DAEMON_HUB.call(target_id, "key", {"key": key.strip().lower()})
         raw = key.strip().lower()
         code = _KEYCODES.get(raw) or (key.upper() if key.upper().startswith("KEYCODE_") else f"KEYCODE_{key.upper()}")
-        _adb("shell", "input", "keyevent", code, device=target_id)
+        _adb("shell", "input", "keyevent", shlex.quote(code), device=target_id)
         return {"ok": True, "device": target_id, "key": code}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
@@ -630,7 +629,9 @@ def android_open_app(package_or_name: str, device: str = "") -> dict:
             if not matches:
                 return {"ok": False, "device": target_id, "error": f"No package matched {target!r}"}
             target = sorted(matches, key=lambda p: (not p.endswith("." + low), len(p)))[0]
-        _adb("shell", "monkey", "-p", target, "-c", "android.intent.category.LAUNCHER", "1", device=target_id)
+        # The phone's shell reads what follows "shell" again, so a name with ";" in it was a command.
+        safe = shlex.quote(target)
+        _adb("shell", "monkey", "-p", safe, "-c", "android.intent.category.LAUNCHER", "1", device=target_id)
         time.sleep(1.0)
         return {"ok": True, "device": target_id, "package": target}
     except Exception as exc:
@@ -779,7 +780,7 @@ def android_open_url(url: str, device: str = "") -> dict:
         kind, target_id = _resolve_backend(device)
         if kind == "daemon":
             return DAEMON_HUB.call(target_id, "open_url", {"url": url})
-        _adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, device=target_id)
+        _adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", shlex.quote(url), device=target_id)
         return {"ok": True, "device": target_id, "url": url}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
