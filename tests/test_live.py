@@ -193,6 +193,80 @@ def test_no_means_it_waits_to_hear_what_to_do_instead(pc):
     assert pc.did == [("type", "draft")]
 
 
+@pytest.mark.parametrize("words", ["stop", "wait"])
+def test_words_said_just_after_yes_still_win(pc, monkeypatch, words):
+    """Bringing the window back takes a moment, and the step came after it."""
+    said = []
+
+    def go_back(window):
+        if not said:
+            said.append(run.say(words))
+        pc.front = window
+        return True
+
+    monkeypatch.setattr(front_window, "go_back_to", go_back)
+    run, _ = _start(_click("Send"))
+    _wait(lambda: run.status == "needs_ok")
+    run.say("yes")
+    _wait(lambda: run.status in ("stopped", "paused"))
+    time.sleep(0.05)
+    assert said and not pc.did
+    run.stop()
+    _over(run)
+
+
+def test_words_said_while_a_step_is_checked_win(pc):
+    real = make_gate()
+
+    def check(*args, **options):
+        run.say("stop")
+        return real.check(*args, **options)
+
+    brain = Brain(_type("a"))
+    run = live.LiveRun("x", planner=lambda _s: brain, gate=SimpleNamespace(check=check))
+    assert _over(run.start()).status == "stopped"
+    assert not pc.did
+
+
+def test_a_wait_counts_before_the_first_step(pc):
+    screen = crew._LANES["screen"]
+    screen.acquire()  # something else has the mouse
+    run, _ = _start(_type("a"))
+    run.say("wait")
+    screen.release()
+    time.sleep(0.3)
+    assert run.status == "paused" and not pc.did
+    run.say("go on")
+    assert _over(run).status == "done" and pc.did == [("type", "a")]
+
+
+@pytest.mark.parametrize("how", ["words", "mouse"])
+def test_a_long_text_stops_when_the_user_steps_in(pc, monkeypatch, how):
+    typed = []
+
+    def desktop_type(text="", submit=False, peer_id=""):
+        stepped_in = remote_desktop.STEPPED_IN.get()
+        for letter in text:
+            if stepped_in():
+                return {"ok": False, "error": "you stepped in"}
+            typed.append(letter)
+            if len(typed) == 3:
+                if how == "words":
+                    run.say("wait")
+                else:
+                    pc.cursor = (400, 400)
+        return {"ok": True}
+
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_type,))
+    brain = Brain(_type("a long text"))
+    run = live.LiveRun("x", planner=lambda _s: brain, gate=make_gate())
+    run.start()
+    _wait(lambda: run.status == "paused")
+    assert typed == list("a l")
+    run.stop()
+    _over(run)
+
+
 def test_steps_it_is_sure_of_take_one_thought(pc):
     more = [_click("Surname"), _type("b"), _click("Town"), _type("c")]
     run, brain = _start(_type("a", then=more))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime
 from types import SimpleNamespace
@@ -257,6 +258,22 @@ def test_the_commands(capsys):
     assert main(["remember", "tea"]) == 0 and main(["forget", "1"]) == 0 and main(["forget", "1"]) == 1
     assert main(["inbox"]) == 0
     assert "nothing new" in capsys.readouterr().out
+
+
+def test_the_inbox_marks_only_what_it_showed(capsys):
+    from orvima.cli import main
+
+    for n in range(60):
+        standing._record({"id": 1}, "news", f"news {n}", "")
+    assert main(["inbox"]) == 0
+    assert "news 59" in capsys.readouterr().out
+    assert [r["title"] for r in standing.news()] == [f"news {n}" for n in range(9, -1, -1)]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="file modes")
+def test_nobody_else_on_the_computer_can_read_it():
+    standing.remember("tea")
+    assert standing._path().stat().st_mode & 0o077 == 0
 
 
 def test_a_notification_keeps_its_words_out_of_the_command(monkeypatch):

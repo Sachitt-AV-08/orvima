@@ -149,7 +149,7 @@ class LiveRun:
 
     def pause(self, why: str = "Paused.") -> None:
         with self._changed:
-            if self._busy and self.status in ("working", "needs_ok"):
+            if self._busy and self.status in ("waiting", "working", "needs_ok"):
                 self.status, self.note = "paused", why
                 self._add("orvima", why)
             self._changed.notify_all()

@@ -69,6 +69,25 @@ def test_letters_go_one_at_a_time_and_stop_if_the_window_changes(monkeypatch):
 
 
 @windows_only
+def test_typing_stops_at_the_next_letter_when_the_user_steps_in(monkeypatch):
+    sent = []
+
+    class U32:
+        GetForegroundWindow = staticmethod(lambda: 7)
+        SendInput = staticmethod(lambda n, arr, _size: sent.append(1) or n)
+
+    monkeypatch.setattr(remote_desktop.ctypes, "windll", type("W", (), {"user32": U32}))
+    monkeypatch.setattr(remote_desktop, "TYPE_SECONDS", 0)
+    before = remote_desktop.STEPPED_IN.set(lambda: len(sent) == 5)
+    try:
+        with pytest.raises(RuntimeError, match="stepped in, so typing stopped after 5 characters"):
+            REAL("x" * 200)
+    finally:
+        remote_desktop.STEPPED_IN.reset(before)
+    assert len(sent) == 5
+
+
+@windows_only
 def test_a_slow_app_gets_every_letter_in_order(monkeypatch):
     """Windows holds one letter at a time; one picked up late is a later one."""
     held, box, looks = [""], [], [0]

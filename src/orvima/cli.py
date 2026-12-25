@@ -553,7 +553,8 @@ def cmd_inbox(everything: bool = False) -> int:
     if not rows:
         print("nothing new")
     if not everything:
-        standing.mark_read()
+        for row in rows:  # only what was shown: there can be more, or something new
+            standing.mark_read(row["id"])
     return 0
 
 

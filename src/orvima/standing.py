@@ -132,6 +132,7 @@ def _path() -> Path:
 def _open() -> closing[sqlite3.Connection]:
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch(mode=0o600, exist_ok=True)  # it can hold what a job read in the user's mail
     db = sqlite3.connect(str(path), timeout=10, isolation_level=None)
     db.row_factory = sqlite3.Row
     db.executescript(

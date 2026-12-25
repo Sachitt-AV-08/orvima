@@ -36,6 +36,10 @@ from . import device_approvals, front_window, window_only
 
 #: The window the user talks to a live run from. The brain is never shown it.
 TALKING_FROM: contextvars.ContextVar[Any] = contextvars.ContextVar("orvima_talking_from", default=None)
+#: Whether the user has stepped in. A long text stops at the next letter.
+STEPPED_IN: contextvars.ContextVar[Callable[[], bool]] = contextvars.ContextVar(
+    "orvima_stepped_in", default=lambda: False
+)
 
 #: Between two typed letters.
 TYPE_SECONDS = 0.012
@@ -276,11 +280,13 @@ def _win32_type_text(text: str, shown: Callable[[], int | None] = lambda: None) 
     KEYEVENTF_UNICODE = 0x0004
     VK_RETURN = 0x0D
     u32 = ctypes.windll.user32
-    front = u32.GetForegroundWindow()
+    front, stepped_in = u32.GetForegroundWindow(), STEPPED_IN.get()
     length, late = shown(), 0
     for done, ch in enumerate(text.replace("\r\n", "\n").replace("\r", "\n")):
         if u32.GetForegroundWindow() != front:
             raise RuntimeError(f"another window came to the front, so typing stopped after {done} characters")
+        if stepped_in():
+            raise RuntimeError(f"you stepped in, so typing stopped after {done} characters")
         if ch == "\n":
             keys = [(VK_RETURN, 0x1C, 0), (VK_RETURN, 0x1C, KEYEVENTF_KEYUP)]
         else:
@@ -907,6 +913,11 @@ class _UserInterruptMonitor:
         except Exception:
             return None
 
+    def mouse_moved_since(self, start: tuple[int, int] | None) -> bool:
+        """For steps that never move the mouse themselves."""
+        now = self._read_cursor_pos()
+        return bool(start and now) and max(abs(now[0] - start[0]), abs(now[1] - start[1])) > self.move_threshold_px
+
     def record_ai_input(self) -> None:
         """After our own step: whatever input comes later is the user's."""
         self.record_ai_cursor()
@@ -1351,15 +1362,24 @@ def run_remote_brain_goal(
                 "would_run": {"tool": tool_name, "args": clean_args},
                 "history": steps_log,
             }
+        if control is not None and control.interrupted():
+            queued = []
+            continue  # said while the step was being checked, or while its window was brought back
         # Thinking takes seconds. Someone who took the mouse meanwhile keeps it.
         if drives_this_pc and control is not None and (reason := interrupt.check_interrupted()):
             control.pause(f"{reason} It is yours. Say go on when you want me to carry on.")
             continue
+        typing = control is not None and drives_this_pc and tool_name == "desktop_type"
+        if typing:
+            cursor = interrupt._read_cursor_pos()
+            STEPPED_IN.set(lambda cursor=cursor: control.interrupted() or interrupt.mouse_moved_since(cursor))
         try:
             res = fn(**clean_args)
         except Exception as exc:
             res = {"ok": False, "error": f"{tool_name} failed: {exc}"}
         if control is not None:
+            if typing and interrupt.mouse_moved_since(cursor):
+                control.pause("Paused: user moved the mouse. It is yours. Say go on when you want me to carry on.")
             time.sleep(BETWEEN_STEPS_SECONDS)
             interrupt.record_ai_input()
         elif tool_name in ("desktop_click", "desktop_scroll") and res.get("ok"):
