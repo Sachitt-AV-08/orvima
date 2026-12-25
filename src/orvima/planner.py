@@ -21,6 +21,7 @@ from typing import Any
 from . import tools
 from .agent import _redact_sensitive
 from .context import render_transcript
+from .errors import NoAnswerError, ai_trouble
 
 #: Steps a model may name beyond the next one.
 MAX_THEN = 4
@@ -445,9 +446,8 @@ def make_planner(
         )
 
     raise RuntimeError(
-        "real-mode planning needs an LLM: pass api_key or set GEMINI_API_KEY, "
-        "ANTHROPIC_API_KEY, OPENAI_API_KEY, ORVIMA_LLM_BASE+ORVIMA_LLM_KEY, "
-        "ORVIMA_BHAASM_URL, or run Ollama locally."
+        "No AI is set up yet. Add a free key in Settings, run `orvima keys add gemini` on the "
+        "Orvima computer, or start Ollama. For another service set ORVIMA_LLM_BASE and ORVIMA_LLM_KEY."
     )
 
 
@@ -666,11 +666,15 @@ class LLMPlanner(Planner):
                 prompt = f"{user_text}\n\nYour last reply could not be used: {exc}. Reply with one JSON object only."
             except httpx.HTTPStatusError as exc:
                 if last or exc.response.status_code not in _RETRY_STATUS:
-                    raise
+                    if self.same_model_only:  # the pool reads the code itself
+                        raise
+                    raise NoAnswerError(ai_trouble(exc, self._base)) from exc
                 time.sleep(self._retry_wait(exc.response, attempt))
-            except httpx.TransportError:
+            except httpx.TransportError as exc:
                 if last:
-                    raise
+                    if self.same_model_only:
+                        raise
+                    raise NoAnswerError(ai_trouble(exc, self._base)) from exc
                 time.sleep(RETRY_WAITS[min(attempt, len(RETRY_WAITS) - 1)])
         raise RuntimeError("the planner gave no answer")  # pragma: no cover - the loop returns or raises
 

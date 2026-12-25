@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
@@ -105,6 +106,51 @@ def check_bind(host: str) -> str | None:
     )
 
 
+def _orvima_answers(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as resp:
+            told = json.loads(resp.read(10000).decode("utf-8", errors="ignore") or "{}")
+            return resp.status == 200 and told.get("ok") is True and "sessions" in told
+    except Exception:  # noqa: BLE001 - whatever it is, it is not Orvima
+        return False
+
+
+def port_problem(host: str, port: int) -> str | None:
+    """Why Orvima cannot listen there, in words to act on, or None. Asked before it gives out a link."""
+    if not 0 <= port <= 65535:
+        return f"{port} is not a port. Use a number from 1 to 65535, such as --port 8301."
+    try:
+        family = socket.getaddrinfo(host or None, port, type=socket.SOCK_STREAM)[0][0]
+        with socket.socket(family, socket.SOCK_STREAM) as s:
+            if os.name == "nt":  # Windows otherwise lets two programs share a port
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind((host, port))
+        return None
+    except OSError as exc:
+        no_such = (errno.EADDRNOTAVAIL, getattr(errno, "WSAEADDRNOTAVAIL", errno.EADDRNOTAVAIL))
+        if isinstance(exc, socket.gaierror) or exc.errno in no_such:
+            return f"this computer has no address {host}. Use --host 127.0.0.1."
+        if os.name != "nt" and exc.errno == errno.EACCES:
+            return f"port {port} is only for administrators here. Use --port 8301."
+        if _orvima_answers(port):
+            return f"Orvima is already running. Open http://127.0.0.1:{port}, or close that one first."
+        return f"another program is using port {port}. Close it, or choose another one: --port {port % 65535 + 1}"
+
+
+def _cannot_start(host: str, port: int) -> bool:
+    """Say why this address will not do, if it will not. Else keep the AI's own browser off it."""
+    problem = check_bind(host) or port_problem(host, port)
+    if problem:
+        print(f"orvima: {problem}", file=sys.stderr)
+        return True
+    from .api_access import note_approval_port  # noqa: PLC0415
+
+    note_approval_port(port)
+    return False
+
+
 def _keep_jobs(app) -> None:
     """Standing jobs run for as long as this server does."""
     from .standing import start_keeper  # noqa: PLC0415
@@ -115,9 +161,7 @@ def _keep_jobs(app) -> None:
 def cmd_serve(host: str, port: int, mode: str) -> int:
     import uvicorn  # noqa: PLC0415
 
-    problem = check_bind(host)
-    if problem:
-        print(f"orvima: {problem}", file=sys.stderr)
+    if _cannot_start(host, port):
         return 1
 
     # mode is per-session when creating a session; server just carries the app
@@ -131,7 +175,8 @@ def cmd_serve(host: str, port: int, mode: str) -> int:
     from . import webchat  # noqa: PLC0415
 
     if webchat.mounted(app):
-        print(f"Open Orvima in your browser: http://{host}:{port}")
+        shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host  # every address: not one a browser can open
+        print(f"Open Orvima in your browser: http://{shown}:{port}")
         print("The control page is at /control, and the API docs are at /docs")
     else:
         print(f"orvima API listening on http://{host}:{port}  (docs at /docs)")
@@ -223,9 +268,7 @@ def cmd_jarvis(host: str = "127.0.0.1", port: int = 8301, mode: str = "real") ->
 
     import uvicorn  # noqa: PLC0415
 
-    problem = check_bind(host)
-    if problem:
-        print(f"orvima: {problem}", file=sys.stderr)
+    if _cannot_start(host, port):
         return 1
     _mode_env(mode)
     from .api import create_app  # noqa: PLC0415
@@ -279,9 +322,7 @@ def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_
 
     import uvicorn  # noqa: PLC0415
 
-    problem = check_bind(host)
-    if problem:
-        print(f"orvima: {problem}", file=sys.stderr)
+    if _cannot_start(host, port):
         return 1
     _mode_env(mode)
     from .api import create_app  # noqa: PLC0415
@@ -846,7 +887,7 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
         auto_attach = _auto_detach_url()
     detail = ""
     if drives_a_browser and auto_attach:
-        detail = f"detected a running browser at {auto_attach} (will attach to it)"
+        detail = f"would use {channel or 'bundled Chromium'}; to use the one that is open: --attach {auto_attach}"
     elif channel:
         detail = f"would use {channel}"
     elif bundle:
@@ -879,24 +920,14 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
     checks.append({"name": "Profile dir", "ok": profile_ok, "detail": detail})
 
     # 3. API port free (or already serving Orvima /api/health)
-    port_free = True
+    port_free = port_problem("127.0.0.1", 8301) is None
     port_detail = "free"
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind(("127.0.0.1", 8301))
-    except OSError:
-        try:
-            with urllib.request.urlopen("http://127.0.0.1:8301/api/health", timeout=1) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
-                if resp.status == 200 and data.get("ok") is True:
-                    port_free = True
-                    port_detail = "Orvima API already live on 127.0.0.1:8301"
-                else:
-                    port_free = False
-                    port_detail = "in use (another service on 8301)"
-        except Exception:
-            port_free = False
-            port_detail = "in use (another process or server running)"
+    if not port_free:
+        port_free = _orvima_answers(8301)
+        port_detail = (
+            "Orvima API already live on 127.0.0.1:8301" if port_free
+            else "in use by another program. Close it, or start with: orvima serve --port 8302"
+        )
     checks.append(
         {
             "name": "API port 8301",
@@ -921,8 +952,14 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
             llm_ok = False
             detail = f"unreachable: {exc}"
     else:
-        llm_ok = None
-        detail = "not configured (set ORVIMA_LLM_BASE and ORVIMA_LLM_KEY for real mode)"
+        from . import pool  # noqa: PLC0415
+
+        saved = [s.title for s in pool.SERVICES if pool.key_for(s)]
+        llm_ok = True if saved else None
+        detail = (
+            f"free AI keys for {', '.join(saved)} (check them with: orvima keys test)" if saved
+            else "not configured. Save a free key with: orvima keys add gemini"
+        )
     checks.append({"name": "LLM endpoint", "ok": llm_ok, "detail": detail})
 
     # 5. MCP config validity (basic JSON check)
@@ -942,7 +979,7 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
             detail = f"invalid JSON: {exc}"
     else:
         mcp_ok = None
-        detail = "not found (run 'orvima mcp' to generate a starter config)"
+        detail = "none, and none is needed: add Orvima in your AI app, with the command orvima and the argument mcp"
     checks.append({"name": "MCP config", "ok": mcp_ok, "detail": detail})
 
     # Optional capabilities: these broaden what Orvima can do but are not
@@ -970,12 +1007,13 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
         # Say which surfaces are actually usable. In real mode with no LLM
         # configured, `orvima mcp` works and `orvima run` raises -- and a bare
         # "ready" sends the first-time user straight into the one that fails.
-        llm_missing = not (os.environ.get("ORVIMA_LLM_BASE") and os.environ.get("ORVIMA_LLM_KEY"))
+        llm_missing = llm_ok is None
         if drives_a_browser and llm_missing:
             print(
                 f"All checks passed — Orvima is ready for MCP ({active} mode).\n"
                 "  'orvima mcp' will drive your browser now.\n"
-                "  'orvima run' additionally needs ORVIMA_LLM_BASE and ORVIMA_LLM_KEY."
+                "  'orvima run' additionally needs an AI: a free key (orvima keys add gemini), Ollama,\n"
+                "  or ORVIMA_LLM_BASE and ORVIMA_LLM_KEY."
             )
             return 0
         print(f"All checks passed — Orvima is ready ({active} mode).")
@@ -1234,6 +1272,9 @@ def main(argv: list[str] | None = None) -> int:
                 token=args.token,
             )
         return 2
+    except FileNotFoundError as exc:
+        print(f"orvima: there is no file {exc.filename}" if exc.filename else f"orvima: {exc}", file=sys.stderr)
+        return 1
     except Exception as exc:  # noqa: BLE001 - friendly CLI errors
         print(f"orvima: {exc}", file=sys.stderr)
         return 1

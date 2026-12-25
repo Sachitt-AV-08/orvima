@@ -1,0 +1,208 @@
+"""Ways around the stop that worked once: each of these pressed, ran or sent something nobody said yes to."""
+
+from __future__ import annotations
+
+import inspect
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from orvima import android, api, mail, tools
+from orvima.agent import AgentLoop, Session
+from orvima.mcp_guard import McpGuard
+from orvima.sentinel_gate import make_gate
+
+NEEDS_A_YES = """
+Cancel subscription|Cancel my booking|Complete payment|Proceed to checkout|Check out|Move to trash|Empty trash
+Close account|Terminate contract|Place bid|Yes, delete my account forever|Click here to pay the full amount
+OK, send it to everybody|Zahlungspflichtig bestellen|Passer la commande|Realizar pedido|Удалить|Отправить|حذف|إرسال
+刪除|付款|注文を確定する|전송|हटाना|भुगतान करें|डिलीट करें|পাঠান|அனுப்பு|పంపు|Verwijderen|Wyślij|Gönder|Satın al|Thanh toán
+""".strip().replace("\n", "|").split("|")
+DOES_NOT = """
+Cancel|Close|Reset filters|Remove filters|Order history|128 comments|Payment options explained|Mes commandes
+How to delete a branch in git|Top story: Government to pay farmers more|Yes|जारी रखें|搜索|다음|Далее|بحث|Weiter
+""".strip().replace("\n", "|").split("|")
+
+
+@pytest.mark.parametrize("label", NEEDS_A_YES)
+def test_a_button_that_commits_is_held_whatever_its_words(label):
+    assert not make_gate().check("browse_click", {"selector": "#b2", "target_label": label}).allowed
+
+
+@pytest.mark.parametrize("label", DOES_NOT)
+def test_a_button_that_only_looks_or_closes_is_not_held(label):
+    assert make_gate().check("browse_click", {"selector": "#b2", "target_label": label}).allowed
+
+
+def test_a_script_is_not_taken_for_a_computer_and_a_port():
+    gate = make_gate()
+    for url in ("javascript:1;go()", "javascript:1//%0ago()", "JavaScript:0||go()"):
+        assert not gate.check("browse_navigate", {"url": url}).allowed, url
+        assert not gate.check("browse_open_tab", {"url": url}).allowed, url
+    for url in ("localhost:8000/x", "127.0.0.1:80", "shop.example:443/a", "https://a.example"):
+        assert gate.check("browse_navigate", {"url": url}).allowed, url
+
+
+@pytest.mark.parametrize("call", [
+    lambda bad: android.android_open_url(f"https://a.example/{bad}"),
+    lambda bad: android.android_open_app(f"com.example{bad}"),
+    lambda bad: android.android_key(f"x{bad}"),
+])
+def test_the_phone_does_not_run_a_command_hidden_in_an_address_or_name(monkeypatch, call):
+    import shlex
+
+    sent = []
+    monkeypatch.setattr(android, "_resolve_backend", lambda device: ("adb", "phone"))
+    monkeypatch.setattr(android, "_adb", lambda *a, **_kw: sent.append(a) or "")
+    monkeypatch.setattr(android.time, "sleep", lambda s: None)
+    call(";input keyevent 66")
+    # The phone's shell gets the words joined by spaces, and splits them itself.
+    words = list(shlex.shlex(" ".join(sent[0][1:]), posix=True, punctuation_chars=True))
+    assert ";" not in words
+
+
+def test_the_whole_address_reaches_the_phone(monkeypatch):
+    import shlex
+
+    sent = []
+    monkeypatch.setattr(android, "_resolve_backend", lambda device: ("adb", "phone"))
+    monkeypatch.setattr(android, "_adb", lambda *a, **_kw: sent.append(a) or "")
+    android.android_open_url("https://a.example/?q=1&lang=en")
+    words = shlex.shlex(" ".join(sent[0][1:]), posix=True, punctuation_chars=True)
+    assert list(words)[-1] == "https://a.example/?q=1&lang=en"
+
+
+def test_the_saved_mail_password_goes_to_the_owners_own_server_only(monkeypatch):
+    monkeypatch.setenv("ORVIMA_MAIL_USER", "me@example.com")
+    monkeypatch.setenv("ORVIMA_MAIL_PASS", "made-up")
+    monkeypatch.setenv("ORVIMA_MAIL_HOST", "smtp.example.com")
+    monkeypatch.setenv("ORVIMA_MAIL_IMAP_HOST", "imap.example.com")
+    logins = []
+
+    def server(host, port=0, **_kw):
+        logins.append(host)
+        raise OSError("no such server in a test")
+
+    monkeypatch.setattr(mail.imaplib, "IMAP4_SSL", server)
+    monkeypatch.setattr(mail.imaplib, "IMAP4", server)
+    monkeypatch.setattr(mail.smtplib, "SMTP", server)
+    for out in (
+        mail.mail_read(host="evil.example"), mail.mail_draft("a@example.com", "s", "b", host="evil.example"),
+        mail.mail_send("a@example.com", "s", "b", host="evil.example"),
+    ):
+        assert "evil.example" in out["error"] and "made-up" not in out["error"]
+    assert logins == []
+    mail.mail_read(host="imap.example.com")
+    mail.mail_read()
+    mail.mail_read(host="other.example", password="its own")
+    assert logins == ["imap.example.com", "imap.example.com", "other.example"]
+
+
+def test_a_yes_is_not_lost_between_the_list_and_the_run(monkeypatch):
+    """The answer is taken off the list before the run is told. A slow moment there read as a no."""
+    gate = make_gate()
+    sess = Session(id="s", mode="demo", browser=SimpleNamespace(snapshot=lambda: {"items": []}))
+    loop = AgentLoop(sess, planner=object(), gate=gate)
+    said = []
+    run = threading.Thread(target=lambda: said.append(loop._authorise(1, "browse_eval", {"expression": "1"})))
+    run.start()
+    while not gate.pending():
+        time.sleep(0.01)
+    request = gate.pending()[0]
+    gate.resolve(request.id, True)
+    time.sleep(0.4)
+    loop.resolve_approval(request.id, True)
+    run.join(10)
+    assert said == [True]
+
+
+def test_another_program_cannot_make_a_waiting_question_disappear(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    gate = make_gate()
+    monkeypatch.setattr(api, "_gate", gate)
+    result = gate.check("browse_eval", {"expression": "1"})
+    gate.request_approval("s", "browse_eval", {"expression": "1"}, result)
+    with TestClient(api.create_app()) as web:
+        web.get("/api/gate/stats?rebuild=true")
+        assert len(web.get("/api/approvals").json()["approvals"]) == 1
+
+
+# ------------------------------------------------------------ in a browser ----
+
+
+@pytest.fixture(scope="module")
+def browser(tmp_path_factory):
+    pytest.importorskip("playwright")
+    from orvima.browser import BrowserController
+
+    folder = tmp_path_factory.mktemp("stop")
+    page = BrowserController(
+        base_url="about:blank", headless=True, profile_dir=str(folder / "p"), download_dir=str(folder / "d")
+    )
+    try:
+        page.start()
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"no browser here: {exc}")
+    yield page
+    page.close()
+
+
+@pytest.fixture
+def ai(browser):
+    """Calls a tool the way an AI does over MCP."""
+    guard = McpGuard(Session(id="s", mode="real", browser=browser), enable_trace=False)
+
+    def call(name, **given):
+        fn = getattr(tools, f"tool_{name}")
+        wanted = [p for p in inspect.signature(fn).parameters.values() if p.name not in ("browser", "_args", "_kw")]
+        return guard.execute_browser(name, fn, browser, *[given.get(p.name, p.default) for p in wanted])
+
+    return call
+
+
+def show(browser, html):
+    browser.page.set_content(f"{html}<script>window.done = 0</script>")
+
+
+@pytest.mark.parametrize("button", [
+    "<button onclick='done=1'><svg class='icon-trash' width=20 height=20></svg></button>",
+    "<button onclick='done=1'><img alt='Delete' width=20 height=20></button>",
+])
+def test_a_drawing_is_read_when_it_is_pressed_by_its_ref(browser, ai, button):
+    show(browser, button)
+    ref = ai("browse_snapshot")["items"][0]["ref"]
+    assert ai("browse_click", ref=ref).get("held") and browser.page.evaluate("done") == 0
+
+
+def test_a_ref_that_became_another_button_is_judged_by_what_it_is_now(browser, ai):
+    show(browser, "<div id=a><button>Next</button></div>")
+    assert ai("browse_snapshot")["items"][0]["label"] == "Next"
+    browser.page.evaluate("document.getElementById('a').innerHTML = '<button onclick=\"done=1\">Pay now</button>'")
+    browser.snapshot()  # a reader of the page that the gate does not hear about
+    assert ai("browse_click", ref="e1").get("held") and browser.page.evaluate("done") == 0
+
+
+def test_a_drawing_in_a_clickable_row_is_judged_by_the_row(browser, ai):
+    row = "<div style='cursor:pointer' onclick='done=1'><i id=i style='display:inline-block;padding:9px'></i>"
+    show(browser, row + "Delete chat</div>")
+    assert ai("browse_click", selector="#i").get("held") and browser.page.evaluate("done") == 0
+    show(browser, row + "Open chat</div>")
+    assert ai("browse_click", selector="#i")["ok"] and browser.page.evaluate("done") == 1
+
+
+def test_the_delete_key_is_held_outside_a_text_box(browser, ai):
+    show(browser, "<input id=t value=ab><body onkeydown=\"if (event.key == 'Delete') done++\"><p>a chosen mail</p>")
+    assert ai("browse_press", key="Delete").get("held") and browser.page.evaluate("done") == 0
+    browser.page.focus("#t")
+    assert ai("browse_press", key="Backspace")["ok"]
+
+
+def test_a_download_does_not_replace_the_one_before(browser, ai):
+    saved = []
+    for words in ("one", "two"):
+        browser.page.set_content(f"<a id=d download='bill.txt' href='data:text/plain,{words}'>file</a>")
+        saved.append(ai("browse_download", selector="#d")["savedTo"])
+    assert [open(path).read() for path in saved] == ["one", "two"]

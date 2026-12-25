@@ -272,14 +272,41 @@ _COMMITTING_VERBS = frozenset(
     supprimer envoyer acheter payer confirmer accepter publier
     l\u00f6schen senden kaufen bezahlen best\u00e4tigen akzeptieren
     excluir apagar aceitar elimina invia acquista paga conferma accetta
+    trash terminate unfriend bid upgrade checkout uninstall
+    pedir commander valider bestellen abonnieren kündigen stornieren ordina
+    удалить отправить купить оплатить подтвердить заказать
+    حذف إرسال شراء دفع تأكيد بھیجیں خریدیں מחק שלח קנה שלם
+    verwijderen verzenden kopen betalen bevestigen usuń wyślij kup zapłać potwierdź
+    sil gönder öde onayla xóa gửi mua hapus kirim beli bayar poista lähetä osta maksa
+    skicka köp betala bort slet διαγραφή αποστολή αγορά πληρωμή
     """.split()
 )
+#: Orders that take more than one word: "cancel" alone only closes a box.
+_COMMITTING_PHRASE = re.compile(
+    r"\bcancel (\w+ )?(subscription|order|booking|plan|membership|account|reservation|appointment|contract|renewal)|"
+    r"\b(complete|make|proceed to|continue to|go to) (\w+ )?(payment|purchase|checkout)\b|\bclose (\w+ )?account\b|"
+    r"^(proceed to |continue to )?check out( now| securely)?$|\breset (\w+ )?(account|device|phone|data)\b|"
+    r"\bcancelar (\w+ )?(suscripci|pedido|reserva|assinatura|cuenta)|\b(realizar|finalizar) (\w+ )?(pedido|compra)|"
+    r"\bannuler (\w+\W)?(abonnement|commande)|\bpasser (\w+ )?commande\b|\bsatın al\b|\bthanh toán\b",
+    re.I,
+)
+#: How a long button starts when it is an answer or an order, and not a headline.
+_ANSWERS = frozenset("yes ok okay sure i click tap press please proceed continue".split())
 #: The same for scripts that do not put spaces between words, and for Hindi.
 _COMMITTING_FRAGMENTS = (
     "\u5220\u9664", "\u524a\u9664", "\u53d1\u9001", "\u9001\u4fe1", "\u8d2d\u4e70", "\u8cfc\u5165",
     "\u652f\u4ed8", "\u652f\u6255", "\u786e\u8ba4", "\u78ba\u8a8d", "\u63d0\u4ea4", "\uc0ad\uc81c",
     "\uad6c\ub9e4", "\uacb0\uc81c", "\ubcf4\ub0b4\uae30",
     "\u0939\u091f\u093e\u090f\u0902", "\u092d\u0947\u091c\u0947\u0902", "\u0916\u0930\u0940\u0926\u0947\u0902",
+)
+#: More of them, common enough inside longer text that only a short label counts.
+_SHORT_FRAGMENTS = tuple(
+    (
+        "刪除|發送|傳送|購買|付款|下单|下單|结账|結帳|转账|轉帳|发布|發佈|注文|投稿する|전송|"
+        "주문하기|확인|हटा|भेजो|भेजना|भुगतान कर|डिलीट|"
+        "पुष्टि कर|ऑर्डर कर|पाठवा|हटवा|મોકલો|পাঠান|মুছুন|কিনুন|அனுப்பு|நீக்கு|வாங்கு|పంపు|తొలగించు|"
+        "ಕಳುಹಿಸಿ|ಅಳಿಸಿ|അയയ്ക്കുക|ഇല്ലാതാക്കുക|ਭੇਜੋ|ਮਿਟਾਓ|ลบ|ส่ง|ซื้อ|ชำระเงิน"
+    ).split("|")
 )
 #: Labels that use one of those verbs and only change the view.
 _HARMLESS_LABEL = re.compile(
@@ -303,11 +330,16 @@ def _label_commits(label: str, *, is_selector: bool = False) -> bool:
         return False
     if any(fragment in text for fragment in _COMMITTING_FRAGMENTS):
         return True
+    if len(text) <= 24 and any(fragment in text for fragment in _SHORT_FRAGMENTS):
+        return True
     words = re.findall(r"[^\W\d_]+", text.lower())
     if words[:1] == ["apply"] and words[1:2] in ([], ["now"]):
         return True
     # A long label is a headline or a link, where only a leading verb is an order.
-    return any(w in _COMMITTING_VERBS for w in (words if is_selector or len(words) <= 4 else words[:1]))
+    all_count = is_selector or len(words) <= 4 or words[0] in _ANSWERS
+    if (all_count or len(words) <= 8) and _COMMITTING_PHRASE.search(text):
+        return True
+    return any(w in _COMMITTING_VERBS for w in (words if all_count else words[:1]))
 
 
 def _browser_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] | None:
@@ -316,8 +348,10 @@ def _browser_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] 
     if tool in ("browse_navigate", "browse_open_tab"):
         # Browsers ignore whitespace and control characters inside a scheme.
         url = re.sub(r"[\x00-\x20]+", "", str(a.get("url") or "")).lower()
-        scheme = re.match(r"([a-z][a-z0-9+.-]*):(?!\d)", url)
-        if scheme and scheme.group(1) not in ("http", "https", "about", "data"):
+        scheme = re.match(r"([a-z][a-z0-9+.-]*):(\d)?", url)
+        # "localhost:8000" is a computer and a port. "javascript:1;..." is not, and it runs.
+        port = scheme and scheme.group(2) and (scheme.group(1) == "localhost" or "." in scheme.group(1))
+        if scheme and not port and scheme.group(1) not in ("http", "https", "about", "data"):
             return "outward", f"a {scheme.group(1)}: address can run code or open files on this computer"
     if tool == "browse_type" and re.search(r"[\r\n]", str(a.get("text") or "")) and not (
         a.get("target_label") == NOTHING_SENT and _presses_enter(tool, a)
@@ -1001,8 +1035,21 @@ def with_label(browser: Any, tool: str, args: Mapping[str, Any]) -> dict[str, An
     known = dict(args or {})
     if tool.startswith("browse_"):
         known.pop("target_label", None)  # the page says what a button is called, not the AI
-    clicks = tool in ("browse_click", "browse_download") and bool(known.get("selector"))
-    if not clicks and not _presses_enter(tool, known):
+    target = ""
+    if tool in ("browse_click", "browse_download"):
+        # A ref too: the list it came from may be old by now, and it leaves out what a drawing means.
+        ref = str(known.get("ref") or "")
+        target = str(known.get("selector") or (f'[data-orvima-ref="{ref}"]' if _REF.match(ref) else ""))
+    clicks, deletes = bool(target), _presses_delete(tool, known)
+    if not clicks and not deletes and not _presses_enter(tool, known):
+        return known
+    if deletes:
+        try:
+            in_box = getattr(browser, "in_text_box", None)
+            if callable(in_box) and not in_box():
+                known["target_label"] = "Delete key, outside a text box"
+        except Exception:  # noqa: BLE001 - no browser could be opened, so there is nothing to press
+            pass
         return known
     try:
         read = getattr(browser, "words_on_target", None)
@@ -1011,7 +1058,7 @@ def with_label(browser: Any, tool: str, args: Mapping[str, Any]) -> dict[str, An
     if not callable(read):
         return known
     try:
-        words = read(str(known["selector"])) if clicks else read()
+        words = read(target) if clicks else read()
     except Exception:  # noqa: BLE001 - the browser itself refuses a click on what it could not read
         words = None
     said = [w for w in words if isinstance(w, str) and w.strip()] if isinstance(words, (list, tuple)) else []
@@ -1023,6 +1070,14 @@ def with_label(browser: Any, tool: str, args: Mapping[str, Any]) -> dict[str, An
     if label:
         known["target_label"] = label[:200]
     return known
+
+
+_REF = re.compile(r"(?:f\d+:)?e\d+$")
+
+
+def _presses_delete(tool: str, args: Mapping[str, Any]) -> bool:
+    """Many mail, file and photo pages delete what is chosen when this key is pressed."""
+    return tool == "browse_press" and str(args.get("key") or "").split("+")[-1].lower() in ("delete", "backspace")
 
 
 def _presses_enter(tool: str, args: Mapping[str, Any]) -> bool:

@@ -23,6 +23,7 @@ from .api_schemas import (
     _refuse_custom_target,
     _require_token,
 )
+from .errors import ai_trouble
 
 #: Stands for the worker inside this server; nothing listens there.
 OWN_WORKER = "http://orvima.internal"
@@ -333,8 +334,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                     },
                 ) as resp:
                     if resp.status_code >= 400:
-                        err = await resp.aread()
-                        yield json.dumps({"type": "error", "detail": err.decode("utf-8", errors="ignore")}) + "\n"
+                        await resp.aread()
+                        yield json.dumps({"type": "error", "detail": _why(resp)}) + "\n"
                         return
                     async for line in resp.aiter_lines():
                         if not line.strip():
@@ -349,7 +350,17 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                         except Exception:
                             yield line + "\n"
 
-        return StreamingResponse(_stream_ndjson(), media_type="application/x-ndjson")
+        async def _told():
+            """The answer has already begun, so a failure has to be said inside it."""
+            try:
+                async for row in _stream_ndjson():
+                    yield row
+            except HTTPException as exc:
+                yield json.dumps({"type": "error", "detail": str(exc.detail)}) + "\n"
+            except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                yield json.dumps({"type": "error", "detail": f"voice worker unavailable at {worker}: {exc}"}) + "\n"
+
+        return StreamingResponse(_told(), media_type="application/x-ndjson")
 
     @app.post("/api/voice/converse", dependencies=[Depends(_require_token)])
     async def voice_converse_proxy(
@@ -430,14 +441,13 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
 
                     t_dev = time.perf_counter()
                     provider_key = api_key or request.headers.get("X-Provider-Key", "").strip()
-                    eff_provider = provider if provider != "auto" else ("ollama" if not provider_key else "auto")
                     try:
                         dev_res = await asyncio.to_thread(
                             run_remote_brain_goal,
                             peer_id or "local:desktop",
                             transcript,
                             api_key=provider_key,
-                            provider=eff_provider,
+                            provider=provider,
                             max_steps=6,
                             gate=app.state.get_gate(),
                         )
@@ -668,7 +678,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
             except HTTPException:
                 raise
             except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"no free model answered: {exc}") from exc
+                said = str(exc)
+                raise HTTPException(status_code=502, detail=f"{said[:1].upper()}{said[1:]}.") from exc
             return {
                 "ok": True, "provider": "pool", "model": "your free keys", "backend": "saved keys",
                 "latency_ms": round((time.monotonic() - t0) * 1000), "reply": reply,
@@ -703,11 +714,12 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 ]))
                 reply = ""
                 for gm in gem_cands:
-                    url = f"{base}/models/{gm}:generateContent?key={key}"
+                    url = f"{base}/models/{gm}:generateContent"
                     req = urllib.request.Request(
                         url,
                         data=json.dumps(payload_dict).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
+                        # Not in the address, which error texts repeat.
+                        headers={"Content-Type": "application/json", "x-goog-api-key": key},
                     )
                     try:
                         with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
@@ -763,7 +775,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 raw_reply = msg_obj.get("content") or msg_obj.get("reasoning") or msg_obj.get("reasoning_content") or ""
                 reply = re.sub(r"<think>[\s\S]*?</think>", "", str(raw_reply)).strip() or str(raw_reply).strip()
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"backend chat failed: {exc}") from exc
+            raise HTTPException(status_code=502, detail=ai_trouble(exc, base)) from exc
 
         return {
             "ok": True,
@@ -795,7 +807,12 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         def _sse():
             t0 = time.monotonic()
             if proto != "openai":
-                res = _execute_chat(request, body)
+                try:
+                    res = _execute_chat(request, body)
+                except HTTPException as exc:
+                    # The answer has already begun, so a refusal has to be said inside it.
+                    yield f"data: {json.dumps({'error': str(exc.detail), 'done': True})}\n\n"
+                    return
                 done_payload = {
                     "done": True,
                     "model": model_name,
@@ -862,7 +879,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 }
                 yield f"data: {json.dumps(done_payload)}\n\n"
             except Exception as exc:
-                yield f"data: {json.dumps({'error': str(exc), 'done': True})}\n\n"
+                said = str(exc.detail) if isinstance(exc, HTTPException) else ai_trouble(exc, base)
+                yield f"data: {json.dumps({'error': said, 'done': True})}\n\n"
 
         return StreamingResponse(
             _sse(),

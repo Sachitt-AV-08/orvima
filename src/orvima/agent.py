@@ -50,6 +50,9 @@ class EventBus:
         event = {**event, "ts": time.time()}
         with self._lock:
             for q in self._queues:
+                if event.get("type") == "frame":
+                    # A watcher that cannot keep up needs only the newest picture.
+                    q[:] = [e for e in q if e.get("type") != "frame"]
                 q.append(event)
 
 
@@ -580,6 +583,7 @@ class AgentLoop:
         # thread spinning at 20 Hz for the life of the process. A run that is
         # nobody's business any more should stop being anybody's business.
         deadline = time.monotonic() + self.approval_timeout
+        gone_since = None
         while True:
             with self._lock:
                 if request_id in self._approvals:
@@ -597,9 +601,10 @@ class AgentLoop:
                     sess.log("approval_expired", step=step, request_id=request_id)
                     return None
                 if not any(r.id == request_id for r in self.gate.pending(sess.id)):
-                    with self._lock:
-                        answered = request_id in self._approvals
-                    if not answered:
+                    # Whoever answers takes it off the list first and tells this run second.
+                    # Dropping it in between turned a yes into "was not approved".
+                    gone_since = gone_since or time.monotonic()
+                    if time.monotonic() - gone_since > 2.0:
                         sess.log("approval_dropped", step=step, request_id=request_id)
                         return None
             if time.monotonic() > deadline:
@@ -857,7 +862,7 @@ class ThreadedBrowser:
     _LOOKS = frozenset({"snapshot", "navigate", "extract", "open_tab", "switch_tab"})
     #: Calls that still work on Orvima's own approval page: the ones that get away from it.
     _LEAVES = frozenset({"navigate", "open_tab", "switch_tab", "list_tabs", "close_tab"})
-    _PASSIVE = frozenset({"words_on_target", "screenshot", "list_tabs", "eval_audit_trail"})
+    _PASSIVE = frozenset({"words_on_target", "in_text_box", "screenshot", "list_tabs", "eval_audit_trail"})
 
     def _target(self, call: str = "") -> Any:
         if call and callable(getattr(type(self._real), "check_page", None)):

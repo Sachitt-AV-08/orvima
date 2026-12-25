@@ -9,6 +9,7 @@ import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from sse_starlette.sse import EventSourceResponse
@@ -271,13 +272,16 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
         async def gen():
             try:
-                sess.maybe_frame(force=True)
-                for row in sess.transcript:
+                # On another thread: a page that is still loading would hold up every other request.
+                await run_in_threadpool(sess.maybe_frame, force=True)
+                for row in list(sess.transcript):
                     yield _sse({"type": "log", "row": row})
                 yield _sse({"type": "status", "status": sess.status})
                 while True:
                     while q:
                         yield _sse(q.pop(0))
+                    if sess not in store.list():  # deleted: nothing more will come
+                        return
                     await _yield_()
             finally:
                 sess.bus.unsubscribe(q)
@@ -471,7 +475,9 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         That state is safe but not useful - every action will be gated - so it is
         reported plainly here rather than showing up as unexplained prompts.
         """
-        active = get_gate(rebuild=rebuild)
+        # A new gate does not know the questions the old one is waiting on, so nobody could answer them.
+        waiting = _gate is not None and bool(_gate.pending())
+        active = get_gate(rebuild=rebuild and not waiting)
         if active is None:
             return {"ok": True, "gate": gate_status(), "available": False}
         # Spread from the shared builder so this endpoint cannot report a
