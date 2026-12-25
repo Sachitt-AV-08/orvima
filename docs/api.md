@@ -2,7 +2,7 @@
 
 > **Meta description:** Orvima API reference for MCP tools: browser automation, mail, WhatsApp, voice, media, compute, Sentinel approval gate, router, and local-first OCR/vision. All tools run on 127.0.0.1.
 
-Orvima exposes **87 MCP tools**, or 105 with the voice extra. All tools follow the MCP
+Orvima exposes **88 MCP tools**, or 106 with the voice extra. All tools follow the MCP
 protocol: input is `{ name, arguments }`, output is a structured JSON object.
 Every tool returns an envelope of the form `{"ok": true, ...}` on success and
 `{"ok": false, "error": "..."}` on failure; browser tools additionally carry a
