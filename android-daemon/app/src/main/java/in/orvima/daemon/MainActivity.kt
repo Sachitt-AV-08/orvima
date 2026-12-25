@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private var voiceListening = false
     private var wasTtsSpeaking = false
     private var callSeconds = 0
+    private var visible = false
 
     // Shared View Refs
     private var topStatusDotRef: View? = null
@@ -139,7 +140,8 @@ class MainActivity : Activity() {
             } else if (tts.speaking) {
                 wasTtsSpeaking = true
             }
-            refreshUiState()
+            // Reading the phone's state every second is only worth it while somebody is looking.
+            if (visible) refreshUiState()
             uiHandler.postDelayed(this, 1000L)
         }
     }
@@ -269,7 +271,7 @@ class MainActivity : Activity() {
         }
         // Android asks only twice. After that the switch is in its settings.
         if (requestCode == 402 && grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) openNotificationSettings()
-        refreshUiState()
+        showAllowed(callNoticesRef, mayNotify())
     }
 
     private fun mayNotify() = NotificationManagerCompat.from(this).areNotificationsEnabled()
@@ -300,7 +302,8 @@ class MainActivity : Activity() {
         box.addView(sectionLabel("Calls From Orvima"))
         box.addView(TextView(this).apply {
             text = "Orvima can ring this phone when a task on your computer ends or needs you, and tell you what " +
-                "happened. It comes over the link to your computer, not a phone number, and costs nothing."
+                "happened. It is not a phone number and costs nothing. It needs the Desktop Link and the " +
+                "Accessibility Service below."
             textSize = 12.5f
             setTextColor(OrvimaColors.TEXT_3)
             setPadding(dp(4f), 0, dp(4f), dp(8f))
@@ -351,6 +354,18 @@ class MainActivity : Activity() {
             box.addView(row)
         }
         return box
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        showAllowed(callNoticesRef, mayNotify())
+        showAllowed(callScreenRef, OrvimaCalls.canFillScreen(this))
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
     }
 
     private fun showAllowed(label: TextView?, allowed: Boolean) {
@@ -576,9 +591,6 @@ class MainActivity : Activity() {
         } else {
             "Enable Accessibility in Settings for Phone control"
         }
-
-        showAllowed(callNoticesRef, mayNotify())
-        showAllowed(callScreenRef, OrvimaCalls.canFillScreen(this))
 
         val gate = OrvimaAccessibilityService.pendingGate
         if (gate != null) {

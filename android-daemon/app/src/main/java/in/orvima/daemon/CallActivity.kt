@@ -13,6 +13,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.text.SpannableStringBuilder
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -31,7 +34,7 @@ class CallActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var orb: VoiceOrbView
     private lateinit var status: TextView
-    private lateinit var card: ScrollView
+    private lateinit var cardSpace: FrameLayout
     private lateinit var report: TextView
     private lateinit var buttons: LinearLayout
     private var speaker: CallButton? = null
@@ -147,13 +150,17 @@ class CallActivity : Activity() {
             setLineSpacing(0f, 1.3f)
             setTextIsSelectable(true)
         }
-        card = ScrollView(this).apply {
+        val card = ScrollView(this).apply {
             background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 20f)
             setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
             clipToPadding = false
             addView(report)
         }
-        root.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+        // As tall as the report, up to the space there is; then it scrolls.
+        cardSpace = FrameLayout(this).apply {
+            addView(card, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        root.addView(cardSpace, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
             setMargins(dp(20f), dp(4f), dp(20f), dp(20f))
         })
         buttons = LinearLayout(this).apply { gravity = Gravity.CENTER }
@@ -193,7 +200,7 @@ class CallActivity : Activity() {
 
     private fun orbSize(size: Float, ringing: Boolean) {
         orb.layoutParams = LinearLayout.LayoutParams(dp(size), if (ringing) 0 else dp(size), if (ringing) 1f else 0f)
-        card.visibility = if (ringing) View.GONE else View.VISIBLE
+        cardSpace.visibility = if (ringing) View.GONE else View.VISIBLE
         buttons.removeAllViews()
         speaker = null
         repeat = null
@@ -204,7 +211,11 @@ class CallActivity : Activity() {
         drawn = "ringing"
         orbSize(260f, ringing = true)
         orb.orbState = VoiceOrbState.LISTENING
-        status.text = "Calling you\n${call.report.headline}"
+        val headline = call.report.headline
+        status.text = SpannableStringBuilder("Incoming call\n").append(headline).apply {
+            setSpan(ForegroundColorSpan(OrvimaColors.TEXT), length - headline.length, length, 0)
+            setSpan(RelativeSizeSpan(1.2f), length - headline.length, length, 0)
+        }
         addButton("Decline", R.drawable.ic_call_end, OrvimaColors.DANGER) { OrvimaCalls.decline(this) }
         addButton("Answer", R.drawable.ic_call, ANSWER_GREEN) { OrvimaCalls.answer(this) }
     }
@@ -223,6 +234,7 @@ class CallActivity : Activity() {
         val time = callClock((System.currentTimeMillis() - call.answeredAt) / 1000)
         drawVoice(call.player?.state, "$time · ${call.report.headline}")
         speaker?.on(call.onSpeaker)
+        speaker?.visibility = if (call.canSwitch) View.VISIBLE else View.GONE
         holdNearEar(!call.onSpeaker)
     }
 

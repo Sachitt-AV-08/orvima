@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -43,13 +44,20 @@ object OrvimaCalls {
         var player: ReportPlayer? = null
         var answeredAt = 0L
         var shown = false
+        var ringMillis = 0L
         var onSpeaker = false
+
+        /** False on something with only one place to play, such as a tablet. */
+        var canSwitch = true
     }
 
     private const val RINGING_ID = 4811
     const val ACTIVE_ID = 4812
+    private const val REPORTS_ID = 4813
     private const val REPORT_TAG = "orvima_report"
     private const val RINGING_CHANNEL = "orvima_calls"
+    /** The same, naming the ringtone itself, for a phone where "the default ringtone" cannot be opened. */
+    private const val RINGING_DIRECT_CHANNEL = "orvima_calls_direct"
     private const val HUSHED_CHANNEL = "orvima_calls_hushed"
     private const val ACTIVE_CHANNEL = "orvima_calls_active"
     private const val REPORT_CHANNEL = "orvima_reports"
@@ -109,7 +117,7 @@ object OrvimaCalls {
             current = call
         }
         main.post { start(app, call, millis) }
-        val outcome = call.state.await(millis + 10_000L)
+        val outcome = call.state.await(millis + 15_000L)
         val reply = JSONObject().put("ok", true).put("outcome", (outcome ?: CallOutcome.MISSED).wire)
         val left = outcome == CallOutcome.DECLINED || outcome == CallOutcome.MISSED
         if (left && !NotificationManagerCompat.from(app).areNotificationsEnabled()) {
@@ -144,12 +152,13 @@ object OrvimaCalls {
     // ---------------------------------------------------------------- the call --
 
     private fun start(app: Context, call: Call, millis: Long) {
-        main.postDelayed({ if (call.state.miss()) end(app, call) }, millis)
+        call.ringMillis = millis
         if (!tellTelecom(app)) {
             showRinging(app)
             return
         }
-        main.postDelayed({ if (call.connection == null) showRinging(app) }, TELECOM_MILLIS)
+        // showRinging does nothing if the call is already shown, answered or over.
+        main.postDelayed({ showRinging(app) }, TELECOM_MILLIS)
     }
 
     private fun account(app: Context) =
@@ -181,7 +190,11 @@ object OrvimaCalls {
         val call = current ?: return
         if (call.shown || call.state.phase != CallPhase.RINGING) return
         call.shown = true
-        notify(context.applicationContext, RINGING_ID, ringing(context.applicationContext, call, RINGING_CHANNEL))
+        // Counted from here: a slow phone would otherwise have hardly rung when the time was up.
+        val app = context.applicationContext
+        main.postDelayed({ if (call.state.miss()) end(app, call) }, call.ringMillis)
+        makeChannels(app)
+        notify(app, RINGING_ID, ringing(app, call, ringingChannel))
     }
 
     /** A volume key was pressed: keep showing the call, stop the noise. */
@@ -242,8 +255,9 @@ object OrvimaCalls {
     }
 
     /** Telecom says where the sound goes now, for example after a headset is plugged in. */
-    fun soundMoved(toSpeaker: Boolean) {
+    fun soundMoved(toSpeaker: Boolean, canSwitch: Boolean) {
         current?.onSpeaker = toSpeaker
+        current?.canSwitch = canSwitch
         changed()
     }
 
@@ -280,6 +294,14 @@ object OrvimaCalls {
 
     fun makeChannels(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val direct = !opens(context, Settings.System.DEFAULT_RINGTONE_URI)
+        ringingChannel = if (direct) RINGING_DIRECT_CHANNEL else RINGING_CHANNEL
+        manager.deleteNotificationChannel(if (direct) RINGING_CHANNEL else RINGING_DIRECT_CHANNEL)
+        val sound = if (direct) {
+            RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
+        } else {
+            Settings.System.DEFAULT_RINGTONE_URI
+        }
         val ringtone = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -287,9 +309,9 @@ object OrvimaCalls {
         // Android plays the sound, so silent mode, vibrate and Do Not Disturb are obeyed like for any call.
         manager.createNotificationChannels(
             listOf(
-                NotificationChannel(RINGING_CHANNEL, "Calls from Orvima", NotificationManager.IMPORTANCE_HIGH).apply {
+                NotificationChannel(ringingChannel, "Calls from Orvima", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Rings when a task on your computer ends or needs you"
-                    setSound(Settings.System.DEFAULT_RINGTONE_URI, ringtone)
+                    setSound(sound, ringtone)
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0, 1000, 1000, 1000, 1000)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -306,6 +328,14 @@ object OrvimaCalls {
                 },
             ),
         )
+    }
+
+    private var ringingChannel = RINGING_CHANNEL
+
+    private fun opens(context: Context, sound: Uri) = try {
+        context.contentResolver.openAssetFileDescriptor(sound, "r")?.use { it.length != 0L } ?: false
+    } catch (_: Exception) {
+        false
     }
 
     // For Android 13 and later: a call notification needs no permission in an app that has told Telecom about
@@ -360,7 +390,7 @@ object OrvimaCalls {
             .setOngoing(true)
             .build()
             // Keeps ringing until the call is over, not just once.
-            .apply { if (channel == RINGING_CHANNEL) flags = flags or Notification.FLAG_INSISTENT }
+            .apply { if (channel != HUSHED_CHANNEL) flags = flags or Notification.FLAG_INSISTENT }
     }
 
     fun active(app: Context): Notification {
@@ -399,12 +429,30 @@ object OrvimaCalls {
             .setContentIntent(screen(app, 5, CallActivity.READ, report))
             .addAction(R.drawable.ic_replay, "Play it", screen(app, 6, CallActivity.PLAY, report))
             .setAutoCancel(true)
+            .setGroup(REPORT_TAG)
             .build()
         notify(app, 0, notification, "$REPORT_TAG:${report.callId}")
+        // Two or more are shown as one. Left to Android, a tap on that opens the app and drops every report;
+        // this one opens the newest and leaves the rest.
+        val together = NotificationCompat.Builder(app, REPORT_CHANNEL)
+            .setSmallIcon(R.drawable.ic_call)
+            .setContentTitle("Reports from Orvima")
+            .setContentIntent(screen(app, 5, CallActivity.READ, report))
+            .setGroup(REPORT_TAG)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .build()
+        notify(app, REPORTS_ID, together)
     }
 
-    fun reportRead(context: Context, callId: String) =
-        NotificationManagerCompat.from(context).cancel("$REPORT_TAG:$callId", 0)
+    fun reportRead(context: Context, callId: String) {
+        val mine = "$REPORT_TAG:$callId"
+        val shown = NotificationManagerCompat.from(context)
+        shown.cancel(mine, 0)
+        // Taking one away is not instant, so the one just read may still be listed.
+        val left = shown.activeNotifications.any { it.tag?.startsWith("$REPORT_TAG:") == true && it.tag != mine }
+        if (!left) shown.cancel(REPORTS_ID)
+    }
 
     /** Whether Android will put a call over the lock screen. If not, it is a banner. */
     fun canFillScreen(context: Context): Boolean =

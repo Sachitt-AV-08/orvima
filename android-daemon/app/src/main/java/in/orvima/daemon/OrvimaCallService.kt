@@ -48,7 +48,8 @@ class OrvimaConnection(private val context: Context) : Connection() {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onCallAudioStateChanged(state: CallAudioState) {
         @Suppress("DEPRECATION")
-        OrvimaCalls.soundMoved(state.route == CallAudioState.ROUTE_SPEAKER)
+        val elsewhere = state.supportedRouteMask and CallAudioState.ROUTE_SPEAKER.inv()
+        OrvimaCalls.soundMoved(state.route == CallAudioState.ROUTE_SPEAKER, canSwitch = elsewhere != 0)
     }
 
     @Suppress("DEPRECATION")
