@@ -30,6 +30,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.app.NotificationManagerCompat
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -109,6 +110,10 @@ class MainActivity : Activity() {
     private var activityFeedRef: LinearLayout? = null
     private var volValRef: TextView? = null
     private var briValRef: TextView? = null
+
+    // Settings: whether Orvima may ring
+    private var callNoticesRef: TextView? = null
+    private var callScreenRef: TextView? = null
 
     // Setup inputs
     private lateinit var chatApiInput: EditText
@@ -262,6 +267,95 @@ class MainActivity : Activity() {
         if (requestCode == 401 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && activeTab == "voice") {
             startVoiceListening()
         }
+        // Android asks only twice. After that the switch is in its settings.
+        if (requestCode == 402 && grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) openNotificationSettings()
+        refreshUiState()
+    }
+
+    private fun mayNotify() = NotificationManagerCompat.from(this).areNotificationsEnabled()
+
+    private fun openNotificationSettings() {
+        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+    }
+
+    private fun allowNotices() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !mayNotify()) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 402)
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    private fun allowCallScreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")),
+            )
+        }
+    }
+
+    /** Calls from Orvima: what they need, why, and a way to try one. */
+    private fun callSettings(): LinearLayout {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(sectionLabel("Calls From Orvima"))
+        box.addView(TextView(this).apply {
+            text = "Orvima can ring this phone when a task on your computer ends or needs you, and tell you what " +
+                "happened. It comes over the link to your computer, not a phone number, and costs nothing."
+            textSize = 12.5f
+            setTextColor(OrvimaColors.TEXT_3)
+            setPadding(dp(4f), 0, dp(4f), dp(8f))
+        })
+        val rows = listOf(
+            Triple("Leave missed reports", "Notifications, so a call you miss is not lost") { allowNotices() },
+            Triple("Show over the lock screen", "Without it a call is only a banner") { allowCallScreen() },
+            Triple("Ring me now", "A test call, so you know how it looks") { OrvimaCalls.tryIt(this) },
+        )
+        rows.forEachIndexed { index, (title, why, press) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = groupedRowBox(index, rows.size)
+                setPadding(dp(15f), dp(12f), dp(15f), dp(12f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = if (index < rows.size - 1) dp(3f) else dp(6f) }
+                setOnClickListener { press() }
+            }
+            val words = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            words.addView(TextView(this).apply {
+                text = title
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(OrvimaColors.TEXT)
+            })
+            words.addView(TextView(this).apply {
+                text = why
+                textSize = 12f
+                setTextColor(OrvimaColors.TEXT_3)
+            })
+            val state = TextView(this).apply {
+                text = "Try"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(OrvimaColors.ACCENT_2)
+                setPadding(dp(10f), 0, 0, 0)
+            }
+            if (index == 0) callNoticesRef = state
+            if (index == 1) callScreenRef = state
+            row.addView(words)
+            row.addView(state)
+            box.addView(row)
+        }
+        return box
+    }
+
+    private fun showAllowed(label: TextView?, allowed: Boolean) {
+        label?.text = if (allowed) "Allowed" else "Allow"
+        label?.setTextColor(if (allowed) OrvimaColors.OK else OrvimaColors.ACCENT_2)
     }
 
     private fun renderChatMessages() {
@@ -482,6 +576,9 @@ class MainActivity : Activity() {
         } else {
             "Enable Accessibility in Settings for Phone control"
         }
+
+        showAllowed(callNoticesRef, mayNotify())
+        showAllowed(callScreenRef, OrvimaCalls.canFillScreen(this))
 
         val gate = OrvimaAccessibilityService.pendingGate
         if (gate != null) {
@@ -1315,6 +1412,8 @@ class MainActivity : Activity() {
             if (!on) tts.stop()
         })
 
+        settingsWrap.addView(callSettings())
+
         settingsWrap.addView(sectionLabel("Permissions"))
         val permItems = listOf(
             "Enable Accessibility Service" to { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
@@ -1391,6 +1490,9 @@ class MainActivity : Activity() {
         val defaultWs = if (isEmu) "ws://10.0.2.2:8301" else "wss://api.orvima.in"
         val serverInput = cleanInput("Desktop Relay WS ($defaultWs)", prefs.getString("server_url", defaultWs) ?: defaultWs)
         val deviceInput = cleanInput("Device Name", prefs.getString("device_id", Build.MODEL.replace(" ", "_")) ?: "android-phone")
+        // A phone on the network links with the owner's token (ORVIMA_API_TOKEN on the computer). There was
+        // nowhere to type it, so only a phone the computer already trusted could link.
+        val linkKeyInput = cleanInput("Link key (ORVIMA_API_TOKEN on your PC)", prefs.getString("api_key", "") ?: "", password = true)
         settingsWrap.addView(sectionLabel("Desktop Link"))
         val relayCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1399,6 +1501,7 @@ class MainActivity : Activity() {
         }
         relayCard.addView(serverInput)
         relayCard.addView(deviceInput)
+        relayCard.addView(linkKeyInput)
         relayCard.addView(Button(this).apply {
             text = "Reconnect Link"
             isAllCaps = false
@@ -1410,6 +1513,7 @@ class MainActivity : Activity() {
                 prefs.edit()
                     .putString("server_url", serverInput.text.toString().trim())
                     .putString("device_id", deviceInput.text.toString().trim())
+                    .putString("api_key", linkKeyInput.text.toString().trim())
                     .apply()
                 OrvimaAccessibilityService.instance?.reconnect()
                 refreshUiState()
