@@ -3,20 +3,37 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, StreamingResponse
 
+from . import task_call
 from .api_access import _has_user_key, configured_token, is_owner
 from .api_schemas import (
     AndroidActionRequest,
     AndroidConnectRequest,
     AndroidRunRequest,
     Approval,
+    PhoneCallRequest,
     RemoteBrainRequest,
     RemoteInputRequest,
     _require_owner,
 )
+
+
+def _then_call(goal: str, run: Callable[[], dict], wanted: bool = True) -> dict:
+    """Run a phone or PC goal for the owner, then ring them about it if they asked for that."""
+    caller = task_call.for_owner(goal) if wanted else None
+    try:
+        result = run()
+    except Exception as exc:
+        if caller is not None:
+            caller.finished({"ok": False, "error": str(exc)})
+        raise
+    if caller is not None:
+        caller.finished(result)
+    return result
 
 
 def register_device_routes(app: FastAPI) -> None:
@@ -72,7 +89,7 @@ def register_device_routes(app: FastAPI) -> None:
 
         provider_key = body.api_key or request.headers.get("X-Provider-Key", "").strip()
         try:
-            return run_android_goal(
+            return _then_call(body.goal, lambda: run_android_goal(
                 body.goal,
                 device=body.device,
                 api_key=provider_key,
@@ -82,7 +99,7 @@ def register_device_routes(app: FastAPI) -> None:
                 include_vision=body.include_vision,
                 max_steps=body.max_steps,
                 gate=app.state.get_gate(),
-            )
+            ))
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -92,6 +109,16 @@ def register_device_routes(app: FastAPI) -> None:
 
         devices = HUB.list_devices()
         return {"ok": True, "count": len(devices), "daemons": devices}
+
+    @app.post("/api/phone/call", dependencies=[Depends(_require_owner)])
+    def post_phone_call(body: PhoneCallRequest) -> dict:
+        """Ring the owner's linked phone with a report. Replies once it is answered, declined or missed."""
+        return task_call.ring_linked(task_call.Report(body.headline, body.text), call_id=body.call_id)
+
+    @app.delete("/api/phone/call/{call_id}", dependencies=[Depends(_require_owner)])
+    def delete_phone_call(call_id: str) -> dict:
+        """Stop ringing."""
+        return task_call.cancel_linked(call_id)
 
     @app.websocket("/ws/android/{device_id}")
     async def android_daemon_ws(websocket: WebSocket, device_id: str) -> None:
@@ -106,7 +133,7 @@ def register_device_routes(app: FastAPI) -> None:
 
         await websocket.accept()
         loop = asyncio.get_running_loop()
-        HUB.register(device_id, ws=websocket, loop=loop)
+        HUB.register(device_id, ws=websocket, loop=loop, owner=is_owner(websocket))
         try:
             await websocket.send_json({"type": "welcome", "device_id": device_id, "daemon": "orvima-aod"})
             while True:
@@ -123,7 +150,7 @@ def register_device_routes(app: FastAPI) -> None:
         except WebSocketDisconnect:
             pass
         finally:
-            HUB.unregister(device_id)
+            HUB.unregister(device_id, websocket)
 
     # ---------------------------------------- Remote Desk (AnyDesk + Brain) --
     @app.get("/api/remote/peers")
@@ -186,7 +213,7 @@ def register_device_routes(app: FastAPI) -> None:
 
         provider_key = body.api_key or request.headers.get("X-Provider-Key", "").strip()
         try:
-            return run_remote_brain_goal(
+            return _then_call(body.goal, lambda: run_remote_brain_goal(
                 body.peer_id,
                 body.goal,
                 api_key=provider_key,
@@ -196,7 +223,7 @@ def register_device_routes(app: FastAPI) -> None:
                 max_steps=body.max_steps,
                 gate=app.state.get_gate(),
                 dry_run=body.dry_run,
-            )
+            ), wanted=not body.dry_run)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -211,9 +238,12 @@ def register_device_routes(app: FastAPI) -> None:
         """Approve or deny a held PC/phone action; approving continues the run."""
         from . import device_approvals  # noqa: PLC0415
 
+        caller = task_call.answered_held(approval_id, body.approved)
         outcome = device_approvals.answer(approval_id, body.approved)
         if outcome is None:
             raise HTTPException(status_code=404, detail="this approval has expired or was already answered")
+        if caller is not None:
+            caller.finished(outcome)
         return outcome
 
     @app.websocket("/ws/remote/{peer_id}")

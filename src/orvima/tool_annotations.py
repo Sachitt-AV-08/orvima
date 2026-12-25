@@ -244,6 +244,12 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "android_clipboard": ToolBehaviour(False, False, True, False, "reads or writes Android clipboard"),
     "android_open_settings": ToolBehaviour(False, False, True, False, "opens an Android system Settings panel"),
     "android_open_url": ToolBehaviour(False, True, False, True, "opens a URL or deep link intent on Android"),
+    # Ringing the owner's linked phone
+    "call_owner": ToolBehaviour(
+        False, False, False, False,
+        "rings only the owner's own linked phone with a report; nothing is deleted, spent or sent to anyone else, "
+        "but calling again rings again",
+    ),
     # Remote Desktop (AnyDesk-style) tools
     "desktop_snapshot": ToolBehaviour(True, False, True, False, "captures desktop screenshot and OCR text; read-only"),
     "desktop_click": ToolBehaviour(False, True, False, False, "clicks desktop coordinates; changes OS state"),

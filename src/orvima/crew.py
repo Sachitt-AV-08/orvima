@@ -148,6 +148,7 @@ class Crew:
         judge: Callable[[str], None] = lambda _sid: None,
         tasks: list[Task] | None = None,
         max_steps: int = 25,
+        caller: Any = None,
     ) -> None:
         if gate is None:
             # Nobody is watching several runs at once closely enough for that.
@@ -161,6 +162,8 @@ class Crew:
         self.ended = 0.0
         self.max_steps = max_steps
         self._pool, self._store, self._gate, self._judge = pool, store, gate, judge
+        #: Rings the owner's phone about this request. See task_call.py.
+        self._caller = caller
         self._changed = threading.Condition()
         self._cancelled = threading.Event()
 
@@ -186,6 +189,7 @@ class Crew:
             "id": self.id, "goal": self.goal, "status": self.status, "error": self.error,
             "tasks": [t.public() for t in self.tasks],
             "seconds": round((self.ended or time.time()) - self.created, 1),
+            **({"phone_call": self._caller.outcome} if self._caller is not None else {}),
         }
 
     # ---------------------------------------------------------------- run --
@@ -204,6 +208,8 @@ class Crew:
             self.status = "cancelled" if self._cancelled.is_set() else "failed"
             self.error = str(exc)
         finally:
+            if self._caller is not None:
+                self._caller.finished(self.public())
             self.ended = time.time()
         return self.public()
 
@@ -298,10 +304,14 @@ class Crew:
 
     def _in_session(self, task: Task, goal: str, sess: Any, **options: Any) -> dict[str, Any]:
         from .agent import AgentLoop  # noqa: PLC0415
+        from .task_call import CallerForPart  # noqa: PLC0415
 
         task.session_id = sess.id
         self._judge(sess.id)
-        loop = AgentLoop(sess, planner=self._planner(task, **options), max_steps=self.max_steps, gate=self._gate)
+        loop = AgentLoop(
+            sess, planner=self._planner(task, **options), max_steps=self.max_steps, gate=self._gate,
+            caller=CallerForPart(self._caller) if self._caller is not None else None,
+        )
         # Recipes match on words, and the goal now carries text from web pages.
         loop._try_errand = lambda _goal: None  # type: ignore[method-assign]
         sess._loop = loop
@@ -334,7 +344,10 @@ class Crew:
     def _until_answered(self, task: Task, outcome: dict[str, Any]) -> dict[str, Any]:
         while outcome.get("blocked_by_sentinel") and outcome.get("approval_id"):
             task.status = "needs_ok"
-            outcome = device_approvals.wait(outcome["approval_id"], self._cancelled.is_set)
+            answered = None
+            if self._caller is not None:
+                answered = self._caller.waiting(str(outcome.get("tool") or ""), reason=str(outcome.get("reason") or ""))
+            outcome = device_approvals.wait(outcome["approval_id"], self._cancelled.is_set, answered)
             task.status = "running"
         return outcome
 
