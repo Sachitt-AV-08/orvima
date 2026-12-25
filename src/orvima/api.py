@@ -645,7 +645,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         from .media import media_capabilities  # noqa: PLC0415
         from .planner import _bhaasm_available, _ollama_available, _ollama_models  # noqa: PLC0415
 
-        llm_ok = bool(os.environ.get("ORVIMA_LLM_BASE") and os.environ.get("ORVIMA_LLM_KEY"))
+        llm_ok = bool(os.environ.get("ORVIMA_LLM_BASE") or os.environ.get("ORVIMA_LLM_KEY"))
         ollama_url, ollama_model = _ollama_available()
         ollama_models = _ollama_models()
         bhaasm_url, bhaasm_model = _bhaasm_available()

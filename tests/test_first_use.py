@@ -166,3 +166,22 @@ def test_a_spoken_command_uses_the_saved_key(monkeypatch):
     client = TestClient(api.create_app())
     got = client.post("/api/voice/converse", files={"file": ("a.webm", b"x", "audio/webm")}, data={"mode": "agent"})
     assert got.json()["reply"] == "done" and asked["provider"] == "auto"
+
+
+def test_a_model_on_this_computer_needs_no_key_and_keeps_the_talk_here(web, service, monkeypatch, tmp_path):
+    # As in the README. Without a key it was passed over, and the talk went to an online service instead.
+    monkeypatch.setenv("ORVIMA_KEYS_DIR", str(tmp_path))
+    monkeypatch.setattr(pool, "_shared", None)
+    pool.save_key(pool.SERVICES[0].name, "made-up-key")
+    monkeypatch.setattr(pool.ModelPool, "ask", lambda *_a, **_kw: pytest.fail("asked an online service"))
+    monkeypatch.delenv("ORVIMA_LLM_KEY", raising=False)
+    monkeypatch.setenv("ORVIMA_LLM_BASE", service.url)
+    monkeypatch.setenv("ORVIMA_LLM_MODEL", "llama3.1")
+    service.code, service.body = 200, {"choices": [{"message": {"content": "from here"}}]}
+    asks = planner.make_planner("real")
+    assert (asks._base, asks._model) == (service.url, "llama3.1")
+    assert web.post("/api/chat", json={"prompt": "hi"}).json()["reply"] == "from here"
+    from orvima import meeting, voice_call
+
+    assert voice_call._answer([{"role": "user", "text": "hi"}]) == "from here"
+    assert meeting._ask("s", "u", str, lambda: False) == "from here"

@@ -281,10 +281,10 @@ def _answer(turns: list[dict], *, provider: str = "auto", api_key: str = "", sav
     said = "\n".join(f"{'Them' if t['role'] == 'user' else 'You'}: {t['text']}" for t in turns[-12:])
     ask = f"The conversation so far:\n{said}\n\nSay your next turn, and only that."
     from .planner import LLMPlanner, resolve_chat_backend  # noqa: PLC0415
-    from .pool import shared_pool  # noqa: PLC0415
+    from .pool import pool_for_talk  # noqa: PLC0415
 
     try:
-        pool = shared_pool() if saved_keys and not api_key else None
+        pool = pool_for_talk() if saved_keys and not api_key else None
         if pool:
             reply = pool.ask(system, ask)
         else:

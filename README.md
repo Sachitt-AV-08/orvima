@@ -8,7 +8,7 @@ It is free, open source and runs on your own machine.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
-[![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-blue.svg)](pyproject.toml)
+[![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-blue.svg)](pyproject.toml)
 [![CI](https://github.com/Sachitt-AV-08/orvima/actions/workflows/ci.yml/badge.svg)](https://github.com/Sachitt-AV-08/orvima/actions/workflows/ci.yml)
 
 ## Two ways to use it
@@ -180,7 +180,7 @@ How you start Orvima decides whether anything waits for you:
 |------|---------|-------------|-----------|
 | CLI unattended | `orvima run "goal"` | **none** (no gate constructed) | Every action runs without approval. No pauses, no gate. |
 | AI app over MCP | `orvima mcp` | **on** | Only flagged actions wait for approval. Add `--watch` to get the approval page: see below. |
-| API serve (Sentinel failed to load) | `orvima serve` | **degraded** (fail-closed) | Every action is refused until a human approves via the dashboard or `/api/gate/approve`. |
+| API serve (Sentinel failed to load) | `orvima serve` | **degraded** (fail-closed) | Every action is refused until a human approves via the dashboard or `POST /api/approvals/{id}`. |
 | API serve (normal) | `orvima serve` | **on** | Only flagged actions wait for approval; reads and safe actions proceed. Set `ORVIMA_API_TOKEN` to get the Approve buttons. |
 | Explicit off | `ORVIMA_SENTINEL=off orvima serve` | **off** | Every action runs without approval. Deliberate escape hatch. |
 
@@ -208,8 +208,10 @@ If a session appears stuck, check `/api/gate/stats` first. A `degraded` gate mea
 ## CLI reference
 
 ```text
-orvima [--browser {chrome,msedge,brave,chromium}] [--attach CDP_URL] [--headless] {demo,serve,mcp,run,crew,keys,bench,doctor}
+orvima [--browser {chrome,msedge,brave,chromium}] [--attach CDP_URL] [--headless] <command>
 ```
+
+Run `orvima --help` to see every command. The main ones:
 
 - `orvima demo` - offline tour.
 - `orvima serve` - Orvima Chat in your browser at `http://127.0.0.1:8301`, with the control page at `/control` and the API.
@@ -218,6 +220,8 @@ orvima [--browser {chrome,msedge,brave,chromium}] [--attach CDP_URL] [--headless
 - `orvima run "goal"` - headless agent loop (`--mode`, `--max-steps`).
 - `orvima keys add gemini` - save a free AI key (`gemini`, `nvidia`, `openrouter` or `kilo`), typed hidden. `orvima keys test` checks every model.
 - `orvima crew "request"` - split a request into tasks and run them side by side (`--plan` only shows the split).
+- `orvima every "weekdays 08:00" "request"` - a standing job. `orvima jobs` lists them and `orvima inbox` shows what they found.
+- `orvima proxy --watch -- npx @playwright/mcp@latest` - put Orvima's stop in front of another MCP server. Tools it does not know wait for your yes.
 - `orvima bench` - measure agent-loop task pass rate (no browser).
 - `orvima doctor` - health check for browser, profile, port, LLM, MCP.
 

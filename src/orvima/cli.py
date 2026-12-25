@@ -941,11 +941,11 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
     # 4. LLM endpoint reachable (if real mode configured)
     llm_base = os.environ.get("ORVIMA_LLM_BASE")
     llm_key = os.environ.get("ORVIMA_LLM_KEY")
-    if llm_base and llm_key:
+    if llm_base:
         try:
             req = urllib.request.Request(
                 f"{llm_base.rstrip('/')}/models",
-                headers={"Authorization": f"Bearer {llm_key}"},
+                headers={"Authorization": f"Bearer {llm_key}"} if llm_key else {},
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
                 llm_ok = resp.status == 200

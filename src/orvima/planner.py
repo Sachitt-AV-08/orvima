@@ -279,9 +279,9 @@ def resolve_chat_backend(
         if o_url and m in _ollama_models():
             return "openai", o_url, "", m
 
-    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
+    env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
+    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip() or ("none" if env_base else "")
     if env_key:
-        env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
         env_model = os.environ.get("ORVIMA_LLM_MODEL", "").strip()
         env_prov = os.environ.get("ORVIMA_LLM_PROVIDER", "auto").strip()
         proto, d_base, d_model = _detect_provider(env_key, provider=env_prov, base_url=env_base)
@@ -348,7 +348,8 @@ def make_planner(
             )
 
     env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
-    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
+    # A model on this computer needs no key, and what was meant for it must not go to an online one instead.
+    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip() or ("none" if env_base else "")
     env_model = os.environ.get("ORVIMA_LLM_MODEL", "").strip()
     env_prov = os.environ.get("ORVIMA_LLM_PROVIDER", "auto").strip()
     if env_key:

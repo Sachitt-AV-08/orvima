@@ -425,3 +425,8 @@ def shared_pool() -> ModelPool:
         if _shared is None or keys != _shared_keys:
             _shared, _shared_keys = ModelPool.from_keys(), keys
         return _shared
+
+
+def pool_for_talk() -> ModelPool | None:
+    """The pool for chat, calls and meetings. None when the owner named a model of their own: that one is asked."""
+    return None if os.environ.get("ORVIMA_LLM_BASE", "").strip() else shared_pool() or None
