@@ -11,6 +11,7 @@ fetches them once, about 4.5 GB; after that nothing leaves this computer.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import importlib.util
 import json
@@ -19,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -190,13 +192,34 @@ def frames_to_video(images: list, out: Path, fps: int) -> None:
         raise RuntimeError(done.stderr.strip()[:300] or f"ffmpeg stopped with code {done.returncode}")
 
 
+@contextlib.contextmanager
+def _own_libraries() -> Iterator[None]:
+    """Let a borrowed Python load its own libraries.
+
+    The packed app points Windows at its own folder of DLLs, and every program it starts inherits that.
+    """
+    packed = getattr(sys, "_MEIPASS", None) if os.name == "nt" else None
+    if packed is None:
+        yield
+        return
+    import ctypes  # noqa: PLC0415
+
+    ctypes.windll.kernel32.SetDllDirectoryW(None)
+    try:
+        yield
+    finally:
+        ctypes.windll.kernel32.SetDllDirectoryW(str(packed))
+
+
 def run(request: dict[str, Any], timeout: int = 600) -> dict[str, Any]:
     """Make one picture or clip in a process of its own."""
+    command = _command()
     try:
-        done = subprocess.run(
-            _command(), input=json.dumps(request), capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout, check=False, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        )
+        with _own_libraries() if command[0] != sys.executable else contextlib.nullcontext():
+            done = subprocess.run(
+                command, input=json.dumps(request), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=timeout, check=False, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            )
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": f"it was not done after {timeout // 60} minutes, so it was stopped"}
     try:

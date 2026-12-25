@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -198,3 +200,24 @@ def test_the_picture_engine_can_live_in_another_python(monkeypatch):
     command = picture_engine._command()
     assert command[0] == "C:/other/python.exe" and command[-1].endswith("picture_engine.py")
     assert Path(command[-1]).is_file()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_a_borrowed_python_does_not_get_the_packed_apps_libraries(monkeypatch, tmp_path):
+    """A packed app sends the programs it starts to its own DLLs, which are the wrong ones for another Python."""
+    import ctypes
+
+    def given() -> str:
+        room = ctypes.create_unicode_buffer(500)
+        ctypes.windll.kernel32.GetDllDirectoryW(500, room)
+        return room.value
+
+    before = given()
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    ctypes.windll.kernel32.SetDllDirectoryW(str(tmp_path))
+    try:
+        with picture_engine._own_libraries():
+            assert given() == ""
+        assert given() == str(tmp_path)
+    finally:
+        ctypes.windll.kernel32.SetDllDirectoryW(before or None)

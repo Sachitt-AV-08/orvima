@@ -22,10 +22,14 @@ export const viewport: Viewport = {
   ],
 };
 
+/** Puts the day or evening look on before anything is painted, so the page never shows the wrong one first. */
+const LOOK = `try{var l=localStorage.getItem("orvima-look");if(l==="eve"||(l!=="day"&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("eve")}catch(e){}`;
+
 export default function GlassLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: LOOK }} />
         <link rel="preload" href="/glass/fonts/geologica-300-700-latin.woff2" as="font" type="font/woff2" crossOrigin="" />
         {/* eslint-disable-next-line @next/next/no-css-tags */}
         <link rel="stylesheet" href="/glass/fonts.css" />

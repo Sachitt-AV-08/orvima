@@ -85,6 +85,7 @@ const STORAGE_THREADS = "orvima_chat_threads_v2";
 
 const LOCAL_BACKEND = "http://127.0.0.1:8301";
 const STORAGE_LOOK = "orvima-look";
+const STORAGE_SLIM = "orvima-slim";
 
 const STORAGE_OWN = "orvima_own_run";
 
@@ -292,6 +293,9 @@ export default function OrvimaChatPage() {
   const [artifact, setArtifact] = useState<GeneratedArtifact | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
+  /** On a wide screen, the chats folded down to a strip of icons. */
+  const [slim, setSlim] = useState(false);
+  const findRef = useRef<HTMLInputElement>(null);
   const [streaming, setStreaming] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
 
@@ -357,6 +361,7 @@ export default function OrvimaChatPage() {
       if (savedKey) setProviderKey(savedKey);
       if (own) setOrvimaApiKey(own);
       else if (savedOrv) setOrvimaApiKey(savedOrv);
+      setSlim(localStorage.getItem(STORAGE_SLIM) === "1");
       const savedLook = localStorage.getItem(STORAGE_LOOK);
       if (savedLook === "day" || savedLook === "eve") setLook(savedLook);
 
@@ -531,7 +536,12 @@ export default function OrvimaChatPage() {
     };
     if (!calm) window.addEventListener("pointermove", onPointer, { passive: true });
     const go = () => {
-      const eve = look === "eve" || (look === "auto" && dark.matches);
+      // On the first pass the saved choice hasn't reached "look" yet.
+      let kept: string | null = look;
+      try {
+        if (look === "auto") kept = localStorage.getItem(STORAGE_LOOK);
+      } catch {}
+      const eve = kept === "eve" || (kept !== "day" && dark.matches);
       const want = eve ? 1 : 0;
       document.documentElement.classList.toggle("eve", eve);
       const step = () => {
@@ -794,7 +804,11 @@ export default function OrvimaChatPage() {
         });
         const data = await res.json().catch(() => ({}));
         if (data.reason === "needs_forma_code")
-          throw new Trouble("This Orvima is too old to make 3D models from a chat. Update it, and try again.");
+          throw new Trouble(
+            onPublicServer
+              ? "The public Orvima can’t make 3D models. Install Orvima, and it makes them on your own computer."
+              : "This Orvima is too old to make 3D models from a chat. Update it, and try again."
+          );
         if (!res.ok || data.ok === false) throw trouble(res, data);
         const own = (u: unknown) => (typeof u === "string" && u.startsWith("/api/media/files/") ? u : undefined);
         const shown = own(targetMedia === "3d" ? data.preview_url : data.url);
@@ -1202,25 +1216,56 @@ export default function OrvimaChatPage() {
             : "I’m listening"
           : "Connecting";
 
+  function fold(on: boolean) {
+    setSlim(on);
+    save(STORAGE_SLIM, on ? "1" : "");
+  }
+
   return (
     <>
       <canvas id="wp" ref={canvasRef} aria-hidden="true" />
-      <div className={`app${drawerOpen ? " open" : ""}${railOpen ? " nav" : ""}`}>
+      <div className={`app${drawerOpen ? " open" : ""}${railOpen ? " nav" : ""}${slim ? " slim" : ""}`}>
         <button type="button" className="scrim" aria-label="Close your chats" onClick={() => setRailOpen(false)} />
 
         <nav className="pane rail" aria-label="Your chats">
           <i className="glint" aria-hidden="true" />
-          <a className="brand" href={home ? "https://orvima.in/" : "/"} target={home ? "_blank" : undefined} rel="noreferrer">
-            <Ring />
-            Orvima
-          </a>
-          <button type="button" className="btn k" onClick={newThread}>
+          <div className="brand">
+            <a href={home ? "https://orvima.in/" : "/"} target={home ? "_blank" : undefined} rel="noreferrer" title={slim ? "Orvima" : undefined}>
+              <Ring />
+              <span>Orvima</span>
+            </a>
+            <button
+              type="button"
+              className="ib fold"
+              aria-expanded={!slim}
+              aria-label={slim ? "Show your chats" : "Fold your chats away"}
+              title={slim ? "Show your chats" : "Fold your chats away"}
+              onClick={() => fold(!slim)}
+            >
+              <Icon n="rail" />
+            </button>
+          </div>
+          <button type="button" className="btn k" onClick={newThread} title={slim ? "New chat" : undefined}>
             <Icon n="plus" />
-            New chat
+            <span>New chat</span>
           </button>
+          {slim && (
+            <button
+              type="button"
+              className="ib seek"
+              aria-label="Find a chat"
+              title="Find a chat"
+              onClick={() => {
+                fold(false);
+                window.setTimeout(() => findRef.current?.focus({ preventScroll: true }), 60);
+              }}
+            >
+              <Icon n="find" />
+            </button>
+          )}
           <label className="find">
             <Icon n="find" />
-            <input type="search" placeholder="Find a chat" aria-label="Find a chat" value={find} onChange={(e) => setFind(e.target.value)} />
+            <input ref={findRef} type="search" placeholder="Find a chat" aria-label="Find a chat" value={find} onChange={(e) => setFind(e.target.value)} />
           </label>
           <div className="list">
             {shown.length === 0 && <h2>No chat has that name</h2>}
@@ -1255,6 +1300,7 @@ export default function OrvimaChatPage() {
           <div className="dev">
             <button
               type="button"
+              title={slim ? `${whereName}: ${whereState}` : undefined}
               onClick={() => {
                 setRailOpen(false);
                 setSettingsOpen(true);
@@ -1271,6 +1317,7 @@ export default function OrvimaChatPage() {
             </button>
             <button
               type="button"
+              title={slim ? "Settings" : undefined}
               onClick={() => {
                 setRailOpen(false);
                 setSettingsOpen(true);
