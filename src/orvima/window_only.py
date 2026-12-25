@@ -48,7 +48,8 @@ def _windows_layers(front: int) -> list[Layer]:
     u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
-    ROOT_OWNER, EXSTYLE, CLICK_THROUGH, BOUNDS, CLOAKED = 3, -20, 0x20, 9, 14
+    u32.GetWindowDisplayAffinity.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    ROOT_OWNER, EXSTYLE, CLICK_THROUGH, BOUNDS, CLOAKED, LEFT_OUT = 3, -20, 0x20, 9, 14, 0x11
 
     def owner(handle: int) -> int:
         pid = wintypes.DWORD()
@@ -74,6 +75,9 @@ def _windows_layers(front: int) -> list[Layer]:
             owner(handle) == process and not kind.value.startswith("Shell_")
             and (kind.value == "#32768" or not u32.GetWindowTextLengthW(handle))
         )
+        affinity = wintypes.DWORD()
+        if not ours and u32.GetWindowDisplayAffinity(handle, ctypes.byref(affinity)) and affinity.value == LEFT_OUT:
+            return True  # Windows leaves it out of pictures, as it does Orvima's sun, so it hides nothing in this one
         if not ours and u32.GetWindowLongW(handle, EXSTYLE) & CLICK_THROUGH:
             return True  # an overlay you see through; counted, it would hide the whole screen
         r = wintypes.RECT()

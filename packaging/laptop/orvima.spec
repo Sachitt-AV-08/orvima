@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "src"))
 BUILD = Path(SPECPATH) / "build"
 
 datas, binaries, hidden = [], [], collect_submodules("orvima")
-for part in ("chat_page", "models", "templates"):
+for part in ("chat_page", "models", "templates", "overlay_fonts"):
     datas.append((str(ROOT / "src" / "orvima" / part), f"orvima/{part}"))
 for name in ("call_room.html", "meeting.html", "picture_engine.py"):  # the last runs in another Python, which needs the file
     datas.append((str(ROOT / "src" / "orvima" / name), "orvima"))

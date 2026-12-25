@@ -148,6 +148,10 @@ _FIRST_PARTY_POLICY_MAP: dict[str, str] = {
     "desktop_click": "browse_click",
     "desktop_type": "browse_type",
     "desktop_hotkey": "browse_press",
+    # They show something to the person at the screen and change nothing.
+    "screen_point": "browse_snapshot",
+    "screen_draw": "browse_snapshot",
+    "screen_clear": "browse_snapshot",
 }
 
 
@@ -157,6 +161,9 @@ def _map_tool_for_policy(tool: str, args: Mapping[str, Any] | None) -> tuple[str
     mapped = _FIRST_PARTY_POLICY_MAP.get(tool)
     if not mapped:
         return tool, raw_args
+    if tool.startswith("screen_"):
+        # Its words are a note for the person to read, not a button that gets pressed: pointing at "Pay" pays nothing.
+        return mapped, {}
 
     normalized = dict(raw_args)
     if tool in ("android_tap", "android_long_press", "desktop_click") and not normalized.get("selector"):

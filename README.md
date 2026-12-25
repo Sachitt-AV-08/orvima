@@ -50,13 +50,14 @@ python -m pip install -e ".[mcp]"
 
 ## What you can ask for
 
-89 tools are there by default, and 107 with the voice extra. An AI picks the ones a job needs.
+94 tools are there by default, and 112 with the voice extra. An AI picks the ones a job needs.
 
 | Ask it to | Tools | What you need |
 |---|---|---|
 | **Use any website**: open, read, search, fill in, download, upload | 22 `browse_*` | Chrome, Edge or Brave |
 | **Use your Android phone**: open apps, tap, type, read notifications | 19 `android_*` | A connected phone. Early preview |
 | **Use apps on your PC**: open, read the window, click, type | 6 `desktop_*` | New. Tried on Windows 11 so far |
+| **Show you things on your screen**: circle, underline, point, label, draw | 3 `screen_*` | Windows only. It never clicks |
 | **Read pictures, scans and video** | 11 `vision_*` | [Tesseract](https://github.com/tesseract-ocr/tesseract). Runs offline |
 | **Send and read messages**, or save a mail as a draft | 5 `whatsapp_*`, 3 `mail_*` | WhatsApp Desktop with [parley](https://github.com/Sachitt-AV-08/parley); your mail server settings |
 | **Talk, listen and make calls** | 18 more `voice_*`, plus 2 for phone calls | The voice extra: `pip install -e ".[voice]"`. Group calls run in the browser, for up to 8 people, free. Calls to phone numbers need your own Twilio account, which charges you |

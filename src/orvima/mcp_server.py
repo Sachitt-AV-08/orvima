@@ -33,6 +33,7 @@ from . import (
     prompts,
     remote_desktop,
     router,
+    screen_draw,
     task_call,
     tool_annotations,
     tools,
@@ -65,6 +66,7 @@ ALL_PACKS = frozenset(
         "vision",
         "android",
         "remote",
+        "screen",
         "task_call",
     }
 )
@@ -87,7 +89,7 @@ _GUARDED_TOOLS = frozenset({"mail_send", "whatsapp_send", "whatsapp_react", "voi
 
 
 def _needs_guard(tool_name: str) -> bool:
-    return tool_name in _GUARDED_TOOLS or tool_name.startswith(("desktop_", "android_"))
+    return tool_name in _GUARDED_TOOLS or tool_name.startswith(("desktop_", "android_", "screen_"))
 
 
 def _annotations_for(tool_name: str):
@@ -397,6 +399,7 @@ def run(
         ("vision", vision.VISION_TOOLS_SIMPLE, True),
         ("android", android.ANDROID_TOOLS, True),
         ("remote", remote_desktop.REMOTE_TOOLS, True),
+        ("screen", screen_draw.SCREEN_TOOLS, True),
         # Not guarded: it rings the owner's own phone and nobody else's.
         ("task_call", task_call.TASK_CALL_TOOLS, True),
     ]

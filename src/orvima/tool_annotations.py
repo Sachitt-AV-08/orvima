@@ -259,6 +259,19 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     ),
     "desktop_hotkey": ToolBehaviour(False, True, False, False, "sends desktop hotkey combo; changes state"),
     "desktop_scroll": ToolBehaviour(False, False, False, False, "scrolls active desktop window; changes viewport"),
+    # Showing things on the person's own screen
+    "screen_point": ToolBehaviour(
+        False, False, False, False,
+        "draws round a thing on the owner's screen with a short label and may speak one line; clicks and changes "
+        "nothing and fades by itself, but doing it again shows and says it again",
+    ),
+    "screen_draw": ToolBehaviour(
+        False, False, False, False,
+        "draws lines on the owner's screen that fade by themselves and may speak one line; clicks and changes nothing",
+    ),
+    "screen_clear": ToolBehaviour(
+        False, False, True, False, "takes Orvima's own drawings off the screen; a repeat finds nothing to clear"
+    ),
 }
 
 

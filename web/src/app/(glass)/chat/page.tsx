@@ -5,6 +5,7 @@ import { glassAt, hourNow, skyAt, type Sky } from "./clock";
 import { Icon, IconName, Ring } from "./icons";
 import Made, { type MadeThing } from "./Made";
 import Keys, { type KeyState } from "./Keys";
+import Sun from "./Sun";
 import Stage, { GeneratedArtifact, LiveApproval } from "./Stage";
 import { useVoice } from "./useVoice";
 import "./chat.css";
@@ -1767,6 +1768,7 @@ export default function OrvimaChatPage() {
               ))}
             </div>
           </div>
+          {home && <Sun home={home} password={orvimaApiKey.trim()} />}
           {home && keys && (
             <div className="col">
               <span>
