@@ -213,11 +213,13 @@ def cmd_mcp(
     return run(demo=(mode == "demo"), name="orvima", packs=packs, watch=watch, watch_port=watch_port)
 
 
-def cmd_proxy(command: list[str], *, trace_dir: str | None = None) -> int:
+def cmd_proxy(
+    command: list[str], *, trace_dir: str | None = None, watch: bool = False, watch_port: int = 8301
+) -> int:
     from .proxy import run_stdio_proxy  # noqa: PLC0415
 
     cmd = command[1:] if command and command[0] == "--" else command
-    return run_stdio_proxy(cmd, trace_dir=trace_dir)
+    return run_stdio_proxy(cmd, trace_dir=trace_dir, watch=watch, watch_port=watch_port)
 
 
 def cmd_trace(action: str, trace_file: str, out: str | None = None) -> int:
@@ -1065,6 +1067,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_proxy = sub.add_parser("proxy", help="wrap any stdio MCP server behind Orvima SentinelGate + trace")
     p_proxy.add_argument("--trace-dir", default=None, help="directory for hash-chained proxy traces")
+    p_proxy.add_argument("--watch", action="store_true", help="start the /phone page where you approve held calls")
+    p_proxy.add_argument("--port", type=int, default=8301, help="port for --watch (default 8301)")
     p_proxy.add_argument("proxy_cmd", nargs=argparse.REMAINDER, help="downstream MCP command (after --)")
 
     p_trace = sub.add_parser("trace", help="audit or render an orvima.trace/1 JSONL log")
@@ -1192,7 +1196,7 @@ def main(argv: list[str] | None = None) -> int:
                 watch_port=getattr(args, "port", 8301),
             )
         if args.command == "proxy":
-            return cmd_proxy(args.proxy_cmd, trace_dir=args.trace_dir)
+            return cmd_proxy(args.proxy_cmd, trace_dir=args.trace_dir, watch=args.watch, watch_port=args.port)
         if args.command == "trace":
             return cmd_trace(args.trace_action, args.trace_file, out=args.out)
         if args.command == "learn":

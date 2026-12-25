@@ -416,9 +416,17 @@ def voice_list_emotions() -> dict:
     return {"ok": True, "emotions": list(_EMOTIONS), "current": _CURRENT_EMOTION}
 
 
+def new_sound_file(path: str) -> str:
+    """Why sound may not be saved there, or "". An AI picks the name, and nobody was asked about replacing a file."""
+    where = os.path.abspath(path)
+    return f"{where} is already there, so nothing was saved. Choose another name." if os.path.exists(where) else ""
+
+
 def voice_sample(text: str, out_path: str, style: str = "vision",
                 emotion: str | None = None, play: bool = False) -> dict:
     """Save `text` spoken in a style and emotion as a WAV file at `out_path`."""
+    if refused := new_sound_file(out_path):
+        return {"ok": False, "error": refused}
     result = voice_say(text, style=style, play=play, emotion=emotion)
     if not result.get("ok"):
         return result

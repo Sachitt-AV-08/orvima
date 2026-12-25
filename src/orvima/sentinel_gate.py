@@ -86,7 +86,8 @@ class ApprovalRequest:
             "id": self.id,
             "session_id": self.session_id,
             "tool": self.tool,
-            "args": self.args,
+            # Shown on the phone and the control page, where whoever looks on can read it.
+            "args": {k: "***" if v and k == "password" else v for k, v in self.args.items()},
             "risk": self.risk,
             "reason": self.reason,
             "detail": self.detail,

@@ -569,6 +569,10 @@ def voice_call_record(duration: float = 5.0, output_path: str = "") -> dict:
     Saves to `output_path` or a temp file in ~/.orvima/calls/.
     Returns the file path and duration.
     """
+    from .voice import new_sound_file  # noqa: PLC0415
+
+    if output_path and (refused := new_sound_file(output_path)):
+        return {"ok": False, "error": refused}
     try:
         audio = _record_audio(duration=duration)
         if output_path:
