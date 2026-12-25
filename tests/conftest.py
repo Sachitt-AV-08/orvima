@@ -81,3 +81,29 @@ def desktop_events(monkeypatch):
     monkeypatch.setattr(remote_desktop, "_win32_box_text", lambda: None)
     monkeypatch.setattr("os.startfile", lambda target: events.append(("open", target)), raising=False)
     return events
+
+
+# --- nor the microphone, the speakers, a browser window or a phone -------------
+#
+# The voice tests used to record the room, talk out loud and open a page on the
+# developer's screen, and `adb` finds whatever phone is plugged in. Each of these
+# is now a stand-in that fails, so a test has to bring its own.
+@pytest.fixture(autouse=True)
+def no_real_devices(monkeypatch):
+    import webbrowser
+
+    from orvima import android, voice, voice_call
+
+    class _Refuses:
+        def __getattr__(self, name):
+            raise AssertionError(f"a test reached the real sound hardware ({name})")
+
+    def _no_phone():
+        raise android.AdbError("adb is blocked in tests")
+
+    opened: list[str] = []
+    for module in (voice, voice_call):
+        monkeypatch.setattr(module, "sd", _Refuses(), raising=False)
+    monkeypatch.setattr(webbrowser, "open", lambda url, *_a, **_k: opened.append(url) or True)
+    monkeypatch.setattr(android, "find_adb", _no_phone)
+    return opened
