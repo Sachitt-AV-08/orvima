@@ -522,6 +522,7 @@ class RemotePeer:
     last_seen: float = field(default_factory=time.time)
     ws: Any = None
     loop: Any = None
+    owner: bool = False
 
     def to_public(self) -> dict[str, Any]:
         return {
@@ -546,7 +547,9 @@ class RemotePeerHub:
         self._peers: dict[str, RemotePeer] = {}
         self._pending: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
 
-    def register(self, peer_id: str, *, ws: Any, loop: Any, meta: dict[str, Any] | None = None) -> RemotePeer:
+    def register(
+        self, peer_id: str, *, ws: Any, loop: Any, meta: dict[str, Any] | None = None, owner: bool = False
+    ) -> RemotePeer:
         info = meta or {}
         peer = RemotePeer(
             peer_id=peer_id,
@@ -557,6 +560,7 @@ class RemotePeerHub:
             height=int(info.get("height") or 1080),
             ws=ws,
             loop=loop,
+            owner=owner,
         )
         with self._lock:
             self._peers[peer_id] = peer
@@ -576,9 +580,17 @@ class RemotePeerHub:
             if meta.get("height"):
                 peer.height = int(meta["height"])
 
-    def unregister(self, peer_id: str) -> None:
+    def unregister(self, peer_id: str, ws: Any = None) -> None:
+        """Forget a PC. With `ws`, only if that is still its link: it may have linked again since."""
         with self._lock:
-            self._peers.pop(peer_id, None)
+            peer = self._peers.get(peer_id)
+            if peer is not None and (ws is None or peer.ws is ws):
+                del self._peers[peer_id]
+
+    def is_owners(self, peer_id: str) -> bool:
+        with self._lock:
+            peer = self._peers.get(peer_id)
+            return peer is not None and peer.owner
 
     def resolve_response(self, msg: dict[str, Any]) -> bool:
         req_id = str(msg.get("id") or "")
