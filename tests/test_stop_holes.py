@@ -256,3 +256,11 @@ def test_a_picture_worker_address_cannot_point_at_another_path():
         assert media._resolve_media_worker("http://127.0.0.1:8301/api/sessions#") == ""
         assert media._resolve_media_worker("http://127.0.0.1:8301/api/sessions?a=") == ""
     assert not asked
+
+
+def test_a_mail_password_is_not_shown_with_the_question():
+    gate = make_gate()
+    args = {"to": "a@example.com", "password": "made-up-secret"}
+    gate.request_approval("s", "mail_send", args, gate.check("mail_send", args))
+    asked = gate.pending("s")[0].public()
+    assert asked["args"] == {"to": "a@example.com", "password": "***"}
