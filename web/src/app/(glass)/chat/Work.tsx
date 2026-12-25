@@ -105,12 +105,15 @@ export default function Work({
   open,
   onClose,
   onNews,
+  onAgain,
 }: {
   home: string;
   password: string;
   open: boolean;
   onClose: () => void;
   onNews: (count: number) => void;
+  /** Put these words back in the message box. Nothing is sent. */
+  onAgain: (goal: string) => void;
 }) {
   const box = useRef<HTMLDialogElement | null>(null);
   const [tab, setTab] = useState<Tab>("regular");
@@ -410,6 +413,32 @@ export default function Work({
                   {ENDED[j.status] || j.status}, {moment(j.at)}. {j.where}
                   {j.seconds > 0 && `, ${took(j.seconds)}`}
                 </small>
+                {j.status !== "working" && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        box.current?.close();
+                        onAgain(j.goal);
+                      }}
+                    >
+                      Ask again
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setGoal(j.goal);
+                        setSure("");
+                        setSaid("Choose how often, then press Save it.");
+                        setTab("regular");
+                      }}
+                    >
+                      Make it regular
+                    </button>
+                  </>
+                )}
                 {twice(j.id, "Delete", "Delete this one", () => change(`work/${j.id}`, "DELETE", undefined, "Deleted."))}
               </footer>
             </article>

@@ -1782,7 +1782,10 @@ export default function OrvimaChatPage() {
       )}
 
       {home && ready && (
-        <Work home={home} password={orvimaApiKey.trim()} open={workOpen} onClose={() => setWorkOpen(false)} onNews={setNews} />
+        <Work home={home} password={orvimaApiKey.trim()} open={workOpen} onClose={() => setWorkOpen(false)} onNews={setNews} onAgain={(goal) => {
+          setInput(goal);
+          setTimeout(() => composerRef.current?.focus(), 20);
+        }} />
       )}
 
       <dialog
