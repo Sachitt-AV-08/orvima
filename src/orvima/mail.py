@@ -98,32 +98,31 @@ def _imap(cfg: dict) -> imaplib.IMAP4:
     return box
 
 
-def _extract_body(msg) -> str:
+def _part_text(part) -> str:
+    payload = part.get_payload(decode=True)
+    if payload is None:
+        raw = part.get_payload()
+        return raw if isinstance(raw, str) else ""
     try:
-        if msg.is_multipart():
-            for part in msg.walk():
-                if part.get_content_type() == "text/plain":
-                    payload = part.get_payload(decode=True)
-                    if payload is None:
-                        return (part.get_payload() or "")
-                    charset = part.get_content_charset() or "utf-8"
-                    try:
-                        return payload.decode(charset, errors="replace")
-                    except (LookupError, UnicodeError):
-                        return payload.decode("utf-8", errors="replace")
-            for part in msg.walk():
-                if part.get_content_type() == "text/html":
-                    return _extract_body(part)
-            return ""
-        payload = msg.get_payload(decode=True)
-        if payload is None:
-            return msg.get_payload() or "" if isinstance(msg.get_payload(), str) else ""
-        charset = msg.get_content_charset() or "utf-8"
-        try:
-            text = payload.decode(charset, errors="replace")
-        except (LookupError, UnicodeError):
-            text = payload.decode("utf-8", errors="replace")
-        return _plain(text) if msg.get_content_type() == "text/html" else text
+        text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+    except (LookupError, UnicodeError):
+        text = payload.decode("utf-8", errors="replace")
+    return _plain(text) if part.get_content_type() == "text/html" else text
+
+
+def _extract_body(msg) -> str:
+    """The words of a mail: its plain text, or its HTML when the plain part is missing or blank. Not attachments."""
+    try:
+        if not msg.is_multipart():
+            return _part_text(msg)
+        parts = [p for p in msg.walk() if not p.is_multipart() and not p.get_filename()
+                 and p.get_content_disposition() != "attachment"]
+        for kind in ("text/plain", "text/html"):
+            for part in parts:
+                text = _part_text(part) if part.get_content_type() == kind else ""
+                if text.strip():
+                    return text
+        return ""
     except Exception:
         return ""
 

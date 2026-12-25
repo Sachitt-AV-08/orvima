@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from pathlib import Path
 
 # Optional heavy imports - degrade gracefully so a missing OpenCV never
@@ -288,6 +289,15 @@ def vision_ocr_region(image_path: str, x: int, y: int, width: int, height: int, 
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _same_words(wanted: list[str], seen: list[str]) -> bool:
+    """One word may be part of a longer one. In a phrase, "log in" must not match "Blogger inside"."""
+    if len(wanted) == 1:
+        return wanted[0] in seen[0]
+    # Without the punctuation around them, which is often misread.
+    bare = [[re.sub(r"^\W+|\W+$", "", word) or word for word in words] for words in (wanted, seen)]
+    return bare[0] == bare[1]
+
+
 def vision_find_text(image_path: str, query: str, lang: str = "eng", case_sensitive: bool = False) -> dict:
     """Find a word or phrase in the image; returns where it is. Every word must be there, in order."""
     try:
@@ -304,7 +314,7 @@ def vision_find_text(image_path: str, query: str, lang: str = "eng", case_sensit
         matches = []
         for i in range(len(boxes) - len(parts) + 1):
             run = boxes[i:i + len(parts)]
-            if all(part in fold(box["text"]) for part, box in zip(parts, run, strict=True)):
+            if _same_words(parts, [fold(box["text"]) for box in run]):
                 left, top = min(b["x"] for b in run), min(b["y"] for b in run)
                 matches.append({
                     "text": " ".join(b["text"] for b in run), "x": left, "y": top,
@@ -312,9 +322,10 @@ def vision_find_text(image_path: str, query: str, lang: str = "eng", case_sensit
                     "h": max(b["y"] + b["h"] for b in run) - top,
                     "conf": min(b["conf"] for b in run),
                 })
-        if not matches and needle in source:
-            idx = source.find(needle)
-            matches = [{"text": query, "substring_index": idx, "note": "no per-word boundary; spans lines"}]
+        edges = (r"(?<!\w)", r"(?!\w)") if len(parts) > 1 else ("", "")
+        across = None if matches else re.search(re.escape(needle).join(edges), source)
+        if across:
+            matches = [{"text": query, "substring_index": across.start(), "note": "no per-word boundary; spans lines"}]
         return {
             "ok": True,
             "query": query,
@@ -428,7 +439,9 @@ def vision_detect_faces(image_path: str) -> dict:
             return {"ok": False, "error": "OpenCV not available."}
         img = _decode_image(_img_path(image_path))
         height, width = img.shape[:2]
-        finder = cv2.FaceDetectorYN.create(str(_FACE_MODEL), "", (width, height), 0.7)
+        # Read here: on Windows, OpenCV cannot open a path with other letters in it.
+        model = np.frombuffer(_FACE_MODEL.read_bytes(), np.uint8)
+        finder = cv2.FaceDetectorYN.create("onnx", model, np.empty(0, np.uint8), (width, height), 0.7)
         _, faces = finder.detect(img)
         boxes = [
             {"x": max(0, int(f[0])), "y": max(0, int(f[1])), "w": int(f[2]), "h": int(f[3]),
