@@ -518,7 +518,12 @@ def android_type(text: str, target: str = "", submit: bool = False, device: str 
             return out
         # `input text` succeeds even with no text box in focus, so look.
         after = android_snapshot(target_id)
-        boxes = [e for e in after.get("elements") or [] if e.get("editable")]
+        if not after.get("ok"):
+            # Typing again would double words that are there.
+            out.update(verified=False, note="sent, but the screen could not be read to check; look before typing again")
+            return out
+        # An empty box has only its id for a label, which can contain the words.
+        boxes = [e for e in after.get("elements") or [] if e.get("editable") and e.get("named", True)]
         landed = any(text.strip().lower() in e["label"].lower() for e in boxes)
         hidden = any(set(e["label"].strip()) <= {"\u2022", "*"} for e in boxes)
         out["verified"] = landed or hidden
@@ -688,8 +693,11 @@ def parse_notifications(dump: str) -> list[dict[str, str]]:
     found: list[dict[str, str]] = []
     for part in re.split(r"(?m)^\s*NotificationRecord\(", dump)[1:]:
         app = re.search(r"pkg=(\S+)", part)
-        title = re.search(r"android\.title=\w+ \((.*)\)\s*$", part, re.M)
-        text = re.search(r"android\.(?:bigText|text)=\w+ \((.*)\)\s*$", part, re.M)
+        # The words can run over several lines: they end where the next entry begins.
+        title, text = (
+            re.search(rf"(?ms)^\s*android\.{key}=\w+ \((.*?)\)\s*$(?=\s*(?:[\w.]+=|}}|\Z))", part)
+            for key in ("title", "(?:bigText|text)")
+        )
         if title or text:
             item = {"app": app.group(1) if app else "", "title": title.group(1) if title else "",
                     "text": text.group(1) if text else ""}

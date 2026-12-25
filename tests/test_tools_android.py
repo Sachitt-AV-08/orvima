@@ -247,6 +247,7 @@ def test_a_screen_that_cannot_be_read_is_not_reported_as_lost_words(phone):
     answer = android.android_type("hello world")
     assert phone.sent("text"), "the words were sent"
     assert "did not land" not in answer.get("error", ""), answer
+    assert answer["ok"] is True and answer["verified"] is False and "before typing again" in answer["note"]
 
 
 # ------------------------------------------------------------ screenshot ----
