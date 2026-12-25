@@ -386,7 +386,7 @@ paths. Returns `pageSaw` — what the page's own FileList ended up holding.
 
 ---
 
-## Mail Tools (2)
+## Mail Tools (3)
 
 Credentials fall back to `ORVIMA_MAIL_*` env vars; per-call args override.
 
@@ -434,6 +434,22 @@ Credentials fall back to `ORVIMA_MAIL_*` env vars; per-call args override.
 **Example:**
 ```json
 {"name": "mail_read", "arguments": {"count": 5}}
+```
+
+Reading never marks a message as read.
+
+### `mail_draft`
+
+**Description:** Save an email in your own Drafts folder, unsent, so you can read it and send it yourself.
+
+**Parameters:** `to`, `subject`, `body` (strings, required), then `host`, `port`, `user`, `password`,
+`use_ssl` as in `mail_read`.
+
+**Returns:** `{ ok: true, to, subject }` or `{ ok: false, error }`.
+
+**Example:**
+```json
+{"name": "mail_draft", "arguments": {"to": "a@b.com", "subject": "hi", "body": "hello"}}
 ```
 
 ---
@@ -517,14 +533,15 @@ name, number, or chat id. Requires `PARLEY_ALLOW_TO` allowlist for sends.
 
 ---
 
-## Voice Tools (4)
+## Voice Tools
 
-Edge TTS + Ultron modulation; STT uses local Whisper.
+Microsoft's free online voices speak, shaped into Orvima's own. OpenAI's Whisper listens, on this computer.
+Set `ORVIMA_WHISPER_MODEL` to `base` for speed or `medium` for accuracy; `small` is the default.
 
 ### `voice_say`
 
-**Description:** Speak text using Orvima's voice (Edge TTS + Ultron modulation).
-Styles: `ultron` (default), `neutral`, `calm`. `play`: if true, plays audio
+**Description:** Speak text in Orvima's voice.
+Styles: `vision` (default), `ultron`, `neutral`, `crisp`, `calm`. `play`: if true, plays audio
 through speakers.
 
 **Parameters:** `text` (string, required), `style` (string, null),
@@ -534,7 +551,7 @@ through speakers.
 
 **Example:**
 ```json
-{"name": "voice_say", "arguments": {"text": "Systems online.", "style": "ultron"}}
+{"name": "voice_say", "arguments": {"text": "Your booking is ready.", "style": "vision"}}
 ```
 
 ### `voice_listen`
@@ -553,7 +570,7 @@ through speakers.
 
 ### `voice_set_style`
 
-**Description:** Set the current voice style: `ultron`, `neutral`, or `calm`.
+**Description:** Set the voice style for later calls: `vision`, `ultron`, `neutral`, `crisp` or `calm`.
 
 **Parameters:** `style` (string, required).
 
@@ -1176,10 +1193,17 @@ These follow the same envelope. The lines below come from each tool's own descri
 
 | Tool | What it does |
 |---|---|
-| `media_capabilities` | Inspect local host and remote GPU worker capabilities for image/video/3D/voice. |
-| `media_generate_image` | Generate an image (CUDA diffusion or 3D CAD render) based on host/worker capabilities. |
-| `media_generate_video` | Generate a video (CUDA diffusion MP4 or Forma turntable MP4) based on capabilities. |
-| `media_generate_3d` | Generate and strictly verify a watertight 3D CAD mesh (.glb + .png) via Forma. |
+| `media_capabilities` | Say what this computer, or a connected worker, can make: pictures, video, 3D, voice. |
+| `media_generate_image` | Make a picture from a description, on this computer's graphics card. With `forma_code`, draw that 3D model instead. |
+| `media_generate_video` | Make a two-second silent clip from a description. With `forma_code`, turn that 3D model through a full circle. |
+| `media_generate_3d` | Build a 3D model (`.glb`, with a preview `.png`) from Forma code and check it is solid. |
+
+### Conversations and group calls (voice extra)
+
+| Tool | What it does |
+|---|---|
+| `voice_call_local` | Talk with your own AI model through this computer's microphone and speakers. |
+| `voice_call_webrtc` | Open a free group call in the browser for up to 8 people, and give back the link to share. |
 
 ### Phone calls
 

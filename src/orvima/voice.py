@@ -100,7 +100,7 @@ _EDGE_VOICES = {
 }
 
 # Default when a style name is not supplied.
-_EDGE_VOICE = _EDGE_VOICES["ultron"]
+_EDGE_VOICE = _EDGE_VOICES["vision"]
 
 
 _EMOTION_TWEAKS = {
@@ -117,7 +117,7 @@ _EMOTION_TWEAKS = {
 
 def _voice_params(style: str, emotion: str | None) -> dict:
     """The style's settings with the emotion laid over them."""
-    params = dict(_STYLES.get(style, _STYLES["ultron"]))
+    params = dict(_STYLES.get(style, _STYLES["vision"]))
     # emotion overlays scale the base params
     tweak = _EMOTION_TWEAKS.get(emotion or "", {})
     if tweak:
@@ -297,7 +297,7 @@ def voice_say(text: str, style: str | None = None, play: bool = True,
               emotion: str | None = None) -> dict:
     """Speak text using Orvima's voice.
 
-    style: one of ultron / vision / crisp / calm / neutral
+    style: one of vision (the default) / ultron / crisp / calm / neutral
     play: if True, plays audio through speakers
     emotion: cheerful, sad, excited, friendly, angry, hopeful, calm,
              whispering, or neutral. Default: the one set by voice_set_emotion.
@@ -323,7 +323,7 @@ def voice_say(text: str, style: str | None = None, play: bool = True,
     _cleanup_orphan_wavs()
 
     try:
-        voice_engine = _EDGE_VOICES.get(style, _EDGE_VOICES["ultron"])
+        voice_engine = _EDGE_VOICES.get(style, _EDGE_VOICES["vision"])
         audio_bytes = _generate_audio_bytes(text, voice_engine, rate, emotion=emotion)
         # Save to temp file and read back as numpy
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
@@ -402,7 +402,7 @@ def voice_list_emotions() -> dict:
     return {"ok": True, "emotions": list(_EMOTIONS), "current": _CURRENT_EMOTION}
 
 
-def voice_sample(text: str, out_path: str, style: str = "ultron",
+def voice_sample(text: str, out_path: str, style: str = "vision",
                 emotion: str | None = None, play: bool = False) -> dict:
     """Save `text` spoken in a style and emotion as a WAV file at `out_path`."""
     result = voice_say(text, style=style, play=play, emotion=emotion)

@@ -290,6 +290,11 @@ class BrowserController(NavigationBackend):
             return selector
         return f'[data-orvima-ref="{_bare_ref(m.group(1))}"]'
 
+    #: How long a click waits for its target to appear.
+    CLICK_WAIT_MS = 10000
+    #: A selector the approval gate found nothing behind. The next click on it is refused.
+    _unread = ""
+
     def words_on_target(self, selector: str = "") -> list[str]:
         """Every name on what a click on `selector` would press, for the approval gate.
 
@@ -300,7 +305,13 @@ class BrowserController(NavigationBackend):
         if selector:
             place = self._target(selector).locator(self._locate(selector)).first
             script = "el => {" + _WORDS_JS + "const w = window.__orvimaWords; return w.names(w.press(el)); }"
-            return place.evaluate(script, timeout=1500)
+            self._unread = ""
+            try:
+                return place.evaluate(script, timeout=self.CLICK_WAIT_MS)
+            except Exception:
+                # A click waits for its target. Were this one to turn up now, nobody would have judged it.
+                self._unread = selector
+                raise
         frame = self.page.main_frame
         for _ in range(4):
             focused = frame.evaluate_handle("document.activeElement").as_element()
@@ -537,6 +548,9 @@ class BrowserController(NavigationBackend):
 
     def _perform_click(self, selector: str) -> dict:
         self._require_open()
+        if self._unread and selector == self._unread:
+            self._unread = ""
+            raise BrowserError(f"click '{selector}' refused: nothing on the page matched it. Look again, then retry.")
         selector = self._guard_ref(selector)
         target = self._target(selector)
         selector = self._locate(selector)
