@@ -17,6 +17,12 @@ from pathlib import Path
 from typing import Any
 
 
+def _yt_trouble(done: subprocess.CompletedProcess) -> str:
+    """What went wrong, without the advice about versions that yt-dlp prints first."""
+    lines = done.stderr.strip().splitlines()
+    return "\n".join([line for line in lines if line.startswith("ERROR")] or lines)[:500]
+
+
 def _yt_dlp(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
     """Run yt-dlp, from the PATH or from this Python."""
     exe = shutil.which("yt-dlp")
@@ -34,9 +40,9 @@ def youtube_transcript(url: str, language: str = "en") -> dict:
     Returns {"ok": True, "transcript": "...", "title": ..., "duration": ...}.
     """
     try:
-        result = _yt_dlp("--dump-json", "--skip-download", "--no-playlist", url)
+        result = _yt_dlp("--dump-json", "--skip-download", "--no-playlist", "--", url)  # "--": never an option
         if result.returncode != 0:
-            return {"ok": False, "error": result.stderr.strip()[:500]}
+            return {"ok": False, "error": _yt_trouble(result)}
 
         info = json.loads(result.stdout)
         title = info.get("title", "")
@@ -55,7 +61,7 @@ def youtube_transcript(url: str, language: str = "en") -> dict:
                 fetched = _yt_dlp(
                     "--write-sub" if source is written else "--write-auto-sub", "--sub-lang", chosen,
                     "--sub-format", "vtt/srt/best", "--skip-download", "--no-playlist",
-                    "-o", f"{tmpdir}/%(id)s.%(ext)s", url,
+                    "-o", f"{tmpdir}/%(id)s.%(ext)s", "--", url,
                 )
                 # Find the subtitle file. Prefer VTT when both are present so
                 # the SRT parse cannot overwrite a higher-quality VTT transcript.
@@ -66,7 +72,7 @@ def youtube_transcript(url: str, language: str = "en") -> dict:
                 elif srt_files:
                     transcript = _parse_srt(srt_files[0].read_text(encoding="utf-8"))
                 elif fetched.returncode != 0:
-                    why = fetched.stderr.strip()[:400] or f"yt-dlp stopped with code {fetched.returncode}"
+                    why = _yt_trouble(fetched) or f"yt-dlp stopped with code {fetched.returncode}"
                     return {"ok": False, "error": f"the {chosen} subtitles could not be fetched: {why}"}
 
         out = {"ok": True, "title": title, "duration": duration, "language": chosen, "transcript": transcript[:20000],
@@ -125,7 +131,7 @@ def youtube_search(query: str, limit: int = 5) -> dict:
             f"ytsearch{max(1, min(int(limit), 50))}:{query}", "--dump-json", "--flat-playlist", "--no-warnings"
         )
         if result.returncode != 0:
-            return {"ok": False, "error": result.stderr.strip()[:500]}
+            return {"ok": False, "error": _yt_trouble(result)}
 
         results = []
         for line in result.stdout.strip().splitlines():
@@ -165,10 +171,10 @@ def music_play(url: str) -> dict:
         # One file per song: a shared name kept playing whichever came first.
         result = _yt_dlp(
             "-x", "--audio-format", "mp3", "--no-playlist", "--no-simulate", "--print", "after_move:filepath",
-            "-o", str(media_dir / "%(id)s.%(ext)s"), url, timeout=180,
+            "-o", str(media_dir / "%(id)s.%(ext)s"), "--", url, timeout=180,
         )
         if result.returncode != 0:
-            return {"ok": False, "error": result.stderr.strip()[:500]}
+            return {"ok": False, "error": _yt_trouble(result)}
         lines = result.stdout.strip().splitlines()
         song = Path(lines[-1]) if lines else media_dir / "missing"
         if not song.is_file():
@@ -218,6 +224,8 @@ def _resolve_media_worker(worker_url: str = "") -> str:
         or os.environ.get("BHAASM_MEDIA_WORKER_URL")
         or ""
     ).strip().rstrip("/")
+    if "#" in explicit or "?" in explicit:
+        return ""  # would send the request to another path than /health and /generate
     candidates = [explicit] if explicit else ["http://127.0.0.1:8766"]
     for url in candidates:
         try:

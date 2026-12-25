@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import inspect
+import subprocess
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -206,3 +208,51 @@ def test_a_download_does_not_replace_the_one_before(browser, ai):
         browser.page.set_content(f"<a id=d download='bill.txt' href='data:text/plain,{words}'>file</a>")
         saved.append(ai("browse_download", selector="#d")["savedTo"])
     assert [open(path).read() for path in saved] == ["one", "two"]
+
+
+# -------------------------------------------- tools that never ask -------
+
+def test_a_video_address_is_never_read_as_an_option(monkeypatch, tmp_path):
+    # "--config-locations=<a downloaded file>" made yt-dlp run the command written in that file.
+    from orvima import media
+
+    asked = []
+
+    def run(args, **_kw):
+        asked.append(args)
+        return subprocess.CompletedProcess(args, 1, "", "WARNING: old\nERROR: no such video")
+
+    monkeypatch.setattr(media.shutil, "which", lambda name: name)
+    monkeypatch.setattr(media.subprocess, "run", run)
+    monkeypatch.setattr(media.Path, "home", lambda: tmp_path)
+    for tool in (media.youtube_transcript, media.music_play):
+        assert tool("--config-locations=evil.conf")["error"] == "ERROR: no such video"
+        assert asked[-1][-2:] == ["--", "--config-locations=evil.conf"]
+
+
+def test_a_sound_file_never_replaces_another_file(monkeypatch, tmp_path):
+    from orvima import voice, voice_call
+
+    said = tmp_path / "said.wav"
+    said.write_bytes(b"sound")
+    monkeypatch.setattr(voice, "voice_say", lambda *_a, **_kw: {"ok": True, "audio_path": str(said)})
+    monkeypatch.setattr(voice_call, "_record_audio", lambda duration: b"")
+    monkeypatch.setattr(voice_call, "sf", SimpleNamespace(write=lambda path, *_a: Path(path).write_bytes(b"x")))
+    mine, song = tmp_path / "thesis.docx", tmp_path / "song.wav"
+    for file in (mine, song):
+        file.write_text("years of work")
+        assert not voice.voice_sample("hello", str(file))["ok"]
+        assert not voice_call.voice_call_record(0.1, str(file))["ok"]
+        assert file.read_text() == "years of work"
+    assert voice.voice_sample("hello", str(tmp_path / "new.wav"))["ok"]
+
+
+def test_a_picture_worker_address_cannot_point_at_another_path():
+    from orvima import media
+
+    asked = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("urllib.request.urlopen", lambda url, **_kw: asked.append(url) or pytest.fail("asked"))
+        assert media._resolve_media_worker("http://127.0.0.1:8301/api/sessions#") == ""
+        assert media._resolve_media_worker("http://127.0.0.1:8301/api/sessions?a=") == ""
+    assert not asked
