@@ -39,6 +39,7 @@ LEFT = Monitor("B", (-2880, -200, 0, 1600), (-2880, -200, 0, 1528), 1.5, False)
 def fresh(monkeypatch, tmp_path):
     monkeypatch.setattr(sun, "_file", lambda: tmp_path / "sun.json")
     monkeypatch.setattr(sun, "_told", [])
+    monkeypatch.setattr(sun, "windows_moves", lambda: True)
     monkeypatch.setattr(doing, "_JOBS", {})
     monkeypatch.setattr(api_sun, "host", None)
     monkeypatch.setattr(device_approvals, "_HELD", {})
@@ -333,6 +334,18 @@ def test_choices_are_remembered_and_a_broken_file_is_no_trouble(tmp_path):
     assert sun.settings()["place"] == sun.PLACE
     with pytest.raises(ValueError, match="no such setting"):
         sun.change(sunny=True)
+
+
+def test_it_moves_as_windows_is_set_until_the_person_chooses(monkeypatch):
+    monkeypatch.setattr(sun, "windows_moves", lambda: False)
+    assert sun.settings()["motion"] is False
+    assert sun.change(voice=False)["motion"] is False
+    monkeypatch.setattr(sun, "windows_moves", lambda: True)
+    assert sun.settings()["motion"] is True  # changing something else did not fix it
+    sun.change(motion=False)
+    assert sun.settings()["motion"] is False
+    monkeypatch.setattr(sun, "windows_moves", lambda: False)
+    assert sun.change(motion=True)["motion"] is True and sun.settings()["motion"] is True
 
 
 class _App:

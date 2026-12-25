@@ -191,7 +191,6 @@ def _load() -> None:
         (u32, "SetThreadDpiAwarenessContext", w.HANDLE, [w.HANDLE]),
         (u32, "SetThreadDesktop", w.BOOL, [w.HANDLE]),
         (u32, "FindWindowExW", w.HWND, [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR]),
-        (u32, "SystemParametersInfoW", w.BOOL, [UINT, UINT, PTR, UINT]),
         (gdi, "CreateCompatibleDC", w.HDC, [w.HDC]),
         (gdi, "CreateDIBSection", w.HANDLE, [w.HDC, PTR, UINT, ctypes.POINTER(PTR), w.HANDLE, w.DWORD]),
         (gdi, "SelectObject", w.HANDLE, [w.HDC, w.HANDLE]),
@@ -477,7 +476,7 @@ class Stage:
     def settings(self, chosen: dict[str, Any]) -> None:
         """Follow the person's choices."""
         def act() -> None:
-            self.motion = bool(chosen.get("motion", True)) and self._windows_moves()
+            self.motion = bool(chosen.get("motion", True))
             if self.in_shares != bool(chosen.get("in_shares")):
                 self.in_shares = bool(chosen.get("in_shares"))
                 for layer in self.layers.values():
@@ -770,13 +769,6 @@ class Stage:
 
     def key_down(self, key: int) -> bool:
         return not self.quiet and bool(_u32.GetAsyncKeyState(key) & 0x8000)
-
-    @staticmethod
-    def _windows_moves() -> bool:
-        """Whether the person left animations on in Windows."""
-        on = ctypes.c_int(1)
-        _u32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)
-        return bool(on.value)
 
     def take_escape(self, yes: bool) -> None:
         """Esc comes here while the person draws, because the sheet never has the keyboard."""
