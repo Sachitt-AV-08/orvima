@@ -87,28 +87,34 @@ def _play_audio(audio_path: str):
         raise RuntimeError(f"Audio playback failed: {exc}") from None
 
 
-def _record_turn(max_seconds: float = 20.0, patience: float = 8.0, sample_rate: int = 16000) -> np.ndarray:
+def _record_turn(
+    max_seconds: float = 20.0, patience: float = 8.0, sample_rate: int = 16000, going=lambda: True
+) -> np.ndarray:
     """Record one turn of a conversation: until the speaker has been quiet for a moment."""
     if not _AUDIO_AVAILABLE:
         raise RuntimeError("sounddevice/soundfile are not installed: pip install sounddevice soundfile")
     block = sample_rate // 10
     try:
         with sd.InputStream(samplerate=sample_rate, channels=1, dtype="float32", blocksize=block) as mic:
-            return _until_quiet(lambda: mic.read(block)[0].flatten(), max_seconds, patience)
+            return _until_quiet(lambda: mic.read(block)[0].flatten(), max_seconds, patience, going=going)
     except Exception as exc:
         raise RuntimeError(f"Microphone recording failed: {exc}") from None
 
 
-def _until_quiet(read, max_seconds: float, patience: float, pause: float = 0.9, block_s: float = 0.1) -> np.ndarray:
+def _until_quiet(
+    read, max_seconds: float, patience: float, pause: float = 0.9, block_s: float = 0.1, going=lambda: True
+) -> np.ndarray:
     """Collect tenths of a second until `pause` seconds of quiet follow speech.
 
     What counts as speech is judged against the room's own noise. Gives up after
-    `patience` seconds if nobody says anything.
+    `patience` seconds if nobody says anything, and at once when `going()` is false.
     """
     blocks: list[np.ndarray] = []
     room = None
     spoken = quiet = 0
     for _ in range(int(max_seconds / block_s)):
+        if not going():
+            break
         part = read()
         blocks.append(part)
         level = float(np.sqrt(np.mean(np.square(part)))) if len(part) else 0.0
@@ -201,7 +207,12 @@ def voice_call_local(
 def _converse(call: dict, max_turns: int, greeting: str, language: str) -> dict:
     transcript = call["turns"]
 
+    def going() -> bool:
+        return call["status"] == "active"
+
     def say(text: str) -> None:
+        if not going():
+            return
         transcript.append({"role": "assistant", "text": text})
         spoken = voice_call_speak(text, voice="vision")
         if not spoken.get("ok"):
@@ -211,8 +222,9 @@ def _converse(call: dict, max_turns: int, greeting: str, language: str) -> dict:
         say(greeting)
         silent = 0
         for _turn in range(max_turns):
-            heard = _heard(_record_turn(), language)
-            if call["status"] != "active":  # hung up while listening
+            sound = _record_turn(going=going) if going() else None
+            heard = _heard(sound, language) if going() else None
+            if heard is None or not going():  # hung up
                 break
             user_text = heard["transcript"]
             if not user_text:
@@ -227,7 +239,7 @@ def _converse(call: dict, max_turns: int, greeting: str, language: str) -> dict:
                 say("Goodbye! Have a great day.")
                 break
             say(_answer(transcript))
-        if call["status"] == "active":
+        if going():
             call["status"] = "completed"
             _save_transcript("local", transcript)
         return {"ok": True, "mode": "local", "turns": len(transcript), "transcript": transcript}
@@ -236,12 +248,23 @@ def _converse(call: dict, max_turns: int, greeting: str, language: str) -> dict:
         return {"ok": False, "error": str(exc), "transcript": transcript}
 
 
+_ENDINGS = frozenset("bye goodbye stop exit quit".split())
+#: Words that may stand around an ending without changing what it means.
+_AROUND_ENDINGS = frozenset(
+    "all alright and call can conversation for go good have hey i is let m much must need nice now ok okay orvima "
+    "please right s see so thank thanks that the then this to us very want well you".split()
+)
+_ABOUT_WORDS = frozenset("a for mean means my or say saying said spell the to word".split())
+
+
 def _is_goodbye(text: str) -> bool:
-    """`stop` ends the call; `stop by the shop on the way` does not."""
+    """`stop` ends the call; `stop the music`, `don't stop` and `how do you say goodbye` do not."""
     words = re.findall(r"[^\W\d_]+", text.lower())
-    if "goodbye" in words or words[-2:] == ["bye", "bye"]:
+    if _ENDINGS & set(words) and set(words) <= _ENDINGS | _AROUND_ENDINGS:
         return True
-    return len(words) <= 4 and bool({"bye", "exit", "quit", "stop"} & set(words))
+    # A longer farewell: "it was lovely, goodbye".
+    before = words[:-1] if words[-1:] == ["goodbye"] else words[:-2] if words[-2:] == ["bye", "bye"] else []
+    return bool(before) and before[-1] not in _ABOUT_WORDS and before[0] not in ("how", "what", "why", "who")
 
 
 _CALL_MANNERS = (
@@ -287,6 +310,9 @@ def voice_call_hangup() -> dict:
         _active_call["ended"] = time.time()
         _save_transcript(_active_call.get("type", "unknown"), _active_call.get("turns", []))
         _active_call = None
+    from .voice import hush  # noqa: PLC0415 - it imports this module too
+
+    hush()
     return {"ok": True, "message": "call ended"}
 
 
@@ -316,7 +342,7 @@ def voice_call_status() -> dict:
         return {
             "ok": True,
             "status": _active_call.get("status", "unknown"),
-            "active": True,
+            "active": _active_call.get("status") == "active",
             "type": _active_call.get("type"),
             "turns": len(_active_call.get("turns", [])),
             "elapsed_seconds": round(elapsed, 1),

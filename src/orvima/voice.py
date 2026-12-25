@@ -279,6 +279,34 @@ def _generate_audio_bytes(text: str, voice: str, rate: str, emotion: str | None 
     return result["value"]
 
 
+#: Counts the calls to `hush`. Words prepared before the last one are not spoken.
+_hushed = 0
+_playing = False
+_speaker = threading.Lock()
+
+
+def _play(sound, rate: int, hushed: int) -> None:
+    global _playing
+    with _speaker:
+        if hushed != _hushed:
+            return
+        sd.play(sound, rate)
+        _playing = True
+    try:
+        sd.wait()
+    finally:
+        _playing = False
+
+
+def hush() -> None:
+    """Stop speaking now, and do not speak what is still being prepared."""
+    global _hushed
+    with _speaker:
+        _hushed += 1
+        if _playing:
+            sd.stop()
+
+
 def voice_say(text: str, style: str | None = None, play: bool = True,
               emotion: str | None = None) -> dict:
     """Speak text using Orvima's voice.
@@ -307,6 +335,7 @@ def voice_say(text: str, style: str | None = None, play: bool = True,
     rate = _speaking_rate(_voice_params(style, emotion))
 
     _cleanup_orphan_wavs()
+    hushed = _hushed
 
     try:
         voice_engine = _EDGE_VOICES.get(style, _EDGE_VOICES["vision"])
@@ -330,8 +359,7 @@ def voice_say(text: str, style: str | None = None, play: bool = True,
 
         # Play
         if play:
-            sd.play(modulated, sr)
-            sd.wait()
+            _play(modulated, sr, hushed)
 
         # Cleanup the intermediate MP3 regardless of whether we played.
         try:

@@ -297,7 +297,8 @@ def test_missing_audio_parts_are_named(monkeypatch):
 
 @pytest.mark.parametrize(
     "text",
-    ["goodbye", "Goodbye!", "Bye.", "OK, bye bye", "Stop.", "please stop", "quit", "exit",
+    ["goodbye", "Goodbye!", "Bye.", "OK, bye bye", "Stop.", "please stop", "quit", "exit", "stop now please",
+     "OK thank you, bye", "I have to go now, bye",
      "Thanks for all of that, it was lovely, goodbye", "well that is everything I needed today bye bye"],
 )
 def test_words_that_end_a_call(text):
@@ -313,7 +314,8 @@ def test_words_that_do_not(text):
     assert voice_call._is_goodbye(text) is False
 
 
-@pytest.mark.parametrize("text", ["don't stop", "stop the music"])
+@pytest.mark.parametrize("text", ["don't stop", "stop the music", "how do you say goodbye", "say goodbye",
+                                  "stop it raining", "did the bus stop", "bye bye birdie is a film"])
 def test_a_short_sentence_with_stop_in_it_is_not_goodbye(text):
     assert voice_call._is_goodbye(text) is False
 
@@ -467,6 +469,53 @@ def test_nothing_is_said_after_hanging_up(talk):
     talk.on_answer = voice_call.voice_call_hangup
     voice_call.voice_call_local(greeting="Hi")
     assert talk.said == ["Hi"]
+
+
+def test_hanging_up_while_the_person_is_speaking_ends_the_recording(monkeypatch):
+    blocks = []
+
+    def microphone():
+        blocks.append(1)
+        if len(blocks) == 5:
+            voice_call.voice_call_hangup()
+        return np.full(1600, 0.3, np.float32)
+
+    class _Stream:
+        def __init__(self, **_k):
+            pass
+
+        def __enter__(self):
+            return SimpleNamespace(read=lambda _n: (microphone(), False))
+
+        def __exit__(self, *_a):
+            pass
+
+    monkeypatch.setattr(voice_call, "_AUDIO_AVAILABLE", True)
+    monkeypatch.setattr(voice_call, "sd", SimpleNamespace(InputStream=_Stream))
+    monkeypatch.setattr(voice_call, "voice_call_speak", lambda *_a, **_k: {"ok": True})
+    monkeypatch.setattr(voice_call, "_save_transcript", lambda *_a: None)
+    monkeypatch.setattr(voice_call, "_heard", lambda *_a: pytest.fail("nothing more is written down"))
+    voice_call.voice_call_local(greeting="Hi")
+    assert len(blocks) == 5
+
+
+def test_hanging_up_cuts_off_the_voice(monkeypatch):
+    """At once while it speaks, and before it starts when the words are still being prepared."""
+    heard, silence = [], threading.Event()
+    monkeypatch.setattr(voice, "sd", SimpleNamespace(
+        play=lambda sound, _rate: heard.append(sound), wait=lambda: silence.wait(5), stop=silence.set))
+    speaking = threading.Thread(target=voice._play, args=("one", 1, voice._hushed))
+    speaking.start()
+    while not voice._playing:
+        threading.Event().wait(0.01)
+    prepared = voice._hushed
+    voice.hush()
+    speaking.join(2)
+    assert not speaking.is_alive()
+    voice._play("two", 1, prepared)
+    assert heard == ["one"]
+    voice._play("three", 1, voice._hushed)
+    assert heard == ["one", "three"], "the next call can speak"
 
 
 def test_a_finished_conversation_is_not_active(talk):
