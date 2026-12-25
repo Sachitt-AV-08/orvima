@@ -31,7 +31,7 @@ orvima mcp --mode real --browser chromium
 Or start the SaaS API for CDP session deployment:
 
 ```bash
-python -m uvicorn orvima.saas_api:app --host 0.0.0.0 --port 8000
+python -m uvicorn orvima.saas_api:app --port 8000
 ```
 
 ## 4. Deploy a Session
