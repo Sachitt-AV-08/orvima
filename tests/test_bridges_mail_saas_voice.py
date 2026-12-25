@@ -245,6 +245,7 @@ def test_media_and_whatsapp_fallbacks(monkeypatch, tmp_path: Path) -> None:
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(media.shutil, "which", lambda name: name)  # yt-dlp need not be installed
     monkeypatch.setattr("os.startfile", lambda _p: None, raising=False)
     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: None)
 

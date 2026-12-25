@@ -144,7 +144,8 @@ def test_a_newcomer_can_approve_and_other_programs_cannot(watched):
         page.wait_for_function("document.querySelectorAll('#queue .card').length < 2")
         assert page.url == f"{origin}/phone", "the address bar and the history must not keep the token"
         page.goto(f"{origin}/phone")
-        assert page.locator("#queue button", has_text="Approve").first.is_visible(), "opening it again still works"
+        # Opening it again still works. The queue is fetched after the page is there, so wait for it.
+        page.locator("#queue button", has_text="Approve").first.wait_for(timeout=15_000)
         browser.close()
 
     # The yes was for this step: it now runs, and fails only because the demo page has no such button.
