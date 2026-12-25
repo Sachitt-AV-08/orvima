@@ -5,6 +5,7 @@ const P = {
   menu: `<path d="M4 7h16M4 12h16M4 17h10"/>`,
   call: `<path d="M6.500 4h3l1.500 4-2 1.500a12 12 0 0 0 5.500 5.500l1.500-2 4 1.500v3a2 2 0 0 1-2.200 2A16.500 16.500 0 0 1 4.500 6.200 2 2 0 0 1 6.500 4z"/>`,
   side: `<rect x="3.500" y="4.500" width="17" height="15" rx="3"/><path d="M14.500 5v14"/>`,
+  rail: `<rect x="3.500" y="4.500" width="17" height="15" rx="3"/><path d="M9.500 5v14"/>`,
   x: `<path d="m6 6 12 12M18 6 6 18"/>`,
   down: `<path d="m7 10 5 5 5-5"/>`,
   tick: `<path d="m5 12.500 4.500 4.500L19 7.500"/>`,
@@ -37,8 +38,8 @@ export function Icon({ n, className }: { n: IconName; className?: string }) {
 export function Ring() {
   return (
     <svg viewBox="0 0 64 64" aria-hidden="true">
-      <circle cx="32" cy="32" r="25" stroke="currentColor" strokeWidth="10" fill="none" />
-      <circle cx="32" cy="32" r="9.5" fill="currentColor" />
+      <path d="M56.9 29.82A25 25 0 1 1 34.18 7.1" stroke="currentColor" strokeWidth="10.3" strokeLinecap="round" fill="none" />
+      <circle cx="49.68" cy="14.32" r="7.7" fill="#ff7440" />
     </svg>
   );
 }

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, IconName, Ring } from "./icons";
+import Made, { type MadeThing } from "./Made";
+import Keys, { type KeyState } from "./Keys";
 import Stage, { GeneratedArtifact, LiveApproval } from "./Stage";
 import { useVoice } from "./useVoice";
 import "./chat.css";
@@ -38,7 +40,32 @@ interface ChatMessage {
   meta?: string;
   artifactUrl?: string;
   artifactHtmlUrl?: string;
+  made?: MadeThing;
+  /** What it is busy with, while there is no answer yet. */
+  wait?: string;
+  /** For a failure: what to send to try again, and whether Settings can help. */
+  again?: { text: string; mode: ChatMode; media: MediaKind };
+  settings?: boolean;
 }
+
+/** Something that went wrong, with the server's status if it gave one. */
+class Trouble extends Error {
+  constructor(message: string, readonly status = 0) {
+    super(message);
+  }
+}
+
+/** The server's own words for what went wrong. */
+function trouble(res: Response, data: { detail?: unknown; error?: unknown }): Trouble {
+  const said = [data.detail, data.error].find((w) => typeof w === "string" && w.trim());
+  return new Trouble(said ? String(said).trim() : "", res.status);
+}
+
+const WAITS: Record<string, string> = {
+  "3d": "Building it, then looking it over from every side. About 20 seconds.",
+  image: "Making the picture. This can take a minute or two.",
+  video: "Making the clip. This can take a few minutes.",
+};
 
 interface ChatThread {
   id: string;
@@ -58,6 +85,26 @@ const STORAGE_THREADS = "orvima_chat_threads_v2";
 
 const LOCAL_BACKEND = "http://127.0.0.1:8301";
 const STORAGE_LOOK = "orvima-look";
+const STORAGE_SLIM = "orvima-slim";
+
+const STORAGE_OWN = "orvima_own_run";
+
+/** This run's password when Orvima opened the page itself ("" when it has none), or null on any other page. */
+function ownPassword(): string | null {
+  if (!/^(127\.0\.0\.1|localhost)$/.test(window.location.hostname)) return null;
+  const given = new URLSearchParams(window.location.hash.slice(1)).get("token");
+  try {
+    if (given !== null) {
+      // Kept for this window only, so a reload still works, and taken out of the address at once.
+      sessionStorage.setItem(STORAGE_OWN, given);
+      window.history.replaceState(null, "", window.location.pathname);
+      return given;
+    }
+    return sessionStorage.getItem(STORAGE_OWN);
+  } catch {
+    return given;
+  }
+}
 
 const PRESETS: Preset[] = [
   { id: "chat", label: "Chat", desc: "Answers, writing, sums and code", icon: "chat", ask: "Ask anything", mode: "chat" },
@@ -233,6 +280,9 @@ export default function OrvimaChatPage() {
   // Nothing is fetched until the saved address is known, so a visitor's own
   // computer is never contacted unless they chose it.
   const [ready, setReady] = useState(false);
+  // Set when Orvima itself opened this page: in the laptop app, or `orvima serve`.
+  const [home, setHome] = useState("");
+  const [keys, setKeys] = useState<KeyState[] | null>(null);
   const [online, setOnline] = useState<boolean | null>(null);
   const [remotePeers, setRemotePeers] = useState<{ id: string; kind: string; hostname: string; screen: string }[]>([]);
   const [activePeer, setActivePeer] = useState("local:desktop");
@@ -243,6 +293,9 @@ export default function OrvimaChatPage() {
   const [artifact, setArtifact] = useState<GeneratedArtifact | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
+  /** On a wide screen, the chats folded down to a strip of icons. */
+  const [slim, setSlim] = useState(false);
+  const findRef = useRef<HTMLInputElement>(null);
   const [streaming, setStreaming] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
 
@@ -279,6 +332,8 @@ export default function OrvimaChatPage() {
 
   // Hydrate persisted threads & settings
   useEffect(() => {
+    // Orvima puts this run's password after the #, where no server ever sees it.
+    const own = ownPassword();
     try {
       const savedBackend = localStorage.getItem("orvima_ide_backend");
       const savedKey = localStorage.getItem("orvima_ide_provider_key");
@@ -293,7 +348,10 @@ export default function OrvimaChatPage() {
         (savedBackend.includes(".lhr.life") || savedBackend.includes(".serveousercontent.com")) &&
         savedBackend !== PI_TUNNEL_BACKEND;
       const choseLocal = localStorage.getItem("orvima_where") === "local";
-      if (savedBackend && !isStaleTunnel && !(isRemoteHost && isStaleLocal && !choseLocal)) {
+      if (own !== null) {
+        setHome(window.location.origin);
+        setBackendUrl(window.location.origin);
+      } else if (savedBackend && !isStaleTunnel && !(isRemoteHost && isStaleLocal && !choseLocal)) {
         setBackendUrl(savedBackend);
       } else if (isRemoteHost) {
         setBackendUrl(PI_TUNNEL_BACKEND);
@@ -301,7 +359,9 @@ export default function OrvimaChatPage() {
         setBackendUrl(LOCAL_BACKEND);
       }
       if (savedKey) setProviderKey(savedKey);
-      if (savedOrv) setOrvimaApiKey(savedOrv);
+      if (own) setOrvimaApiKey(own);
+      else if (savedOrv) setOrvimaApiKey(savedOrv);
+      setSlim(localStorage.getItem(STORAGE_SLIM) === "1");
       const savedLook = localStorage.getItem(STORAGE_LOOK);
       if (savedLook === "day" || savedLook === "eve") setLook(savedLook);
 
@@ -392,6 +452,22 @@ export default function OrvimaChatPage() {
     }
   }, [normalizedBackend, activePeer, orvimaApiKey, onPublicServer]);
 
+  const loadKeys = useCallback(async () => {
+    if (!home) return;
+    const res = await fetch(`${home}/api/keys`, { headers: { "X-API-Key": orvimaApiKey.trim() } }).catch(() => null);
+    const data = res && res.ok ? await res.json().catch(() => null) : null;
+    if (Array.isArray(data?.services)) setKeys(data.services);
+  }, [home, orvimaApiKey]);
+
+  useEffect(() => {
+    // An app opens ready to type.
+    if (home) composerRef.current?.focus({ preventScroll: true });
+  }, [home]);
+
+  useEffect(() => {
+    if (ready) loadKeys();
+  }, [ready, loadKeys]);
+
   useEffect(() => {
     // Wait for a pause in typing before trying a new address.
     if (!ready) return;
@@ -438,8 +514,34 @@ export default function OrvimaChatPage() {
     let night = document.documentElement.classList.contains("eve") ? 1 : 0;
     let draw = () => {};
     let frame = 0;
+    // The sun shifts a little behind the glass as the pointer moves, and each pane catches the light there.
+    const drift = { x: 0, y: 0, tx: 0, ty: 0, frame: 0 };
+    const follow = () => {
+      drift.x += (drift.tx - drift.x) * 0.09;
+      drift.y += (drift.ty - drift.y) * 0.09;
+      draw();
+      drift.frame =
+        Math.abs(drift.tx - drift.x) + Math.abs(drift.ty - drift.y) > 0.0006 ? requestAnimationFrame(follow) : 0;
+    };
+    const onPointer = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      document.querySelectorAll<HTMLElement>(".glint").forEach((g) => {
+        const r = g.getBoundingClientRect();
+        g.style.setProperty("--gx", `${e.clientX - r.left}px`);
+        g.style.setProperty("--gy", `${e.clientY - r.top}px`);
+      });
+      drift.tx = (e.clientX / window.innerWidth - 0.5) * 0.05;
+      drift.ty = (e.clientY / window.innerHeight - 0.5) * 0.04;
+      if (!drift.frame) drift.frame = requestAnimationFrame(follow);
+    };
+    if (!calm) window.addEventListener("pointermove", onPointer, { passive: true });
     const go = () => {
-      const eve = look === "eve" || (look === "auto" && dark.matches);
+      // On the first pass the saved choice hasn't reached "look" yet.
+      let kept: string | null = look;
+      try {
+        if (look === "auto") kept = localStorage.getItem(STORAGE_LOOK);
+      } catch {}
+      const eve = kept === "eve" || (kept !== "day" && dark.matches);
       const want = eve ? 1 : 0;
       document.documentElement.classList.toggle("eve", eve);
       const step = () => {
@@ -453,9 +555,9 @@ export default function OrvimaChatPage() {
     const begin = () => {
       if (window.sky && canvasRef.current)
         draw = window.sky(canvasRef.current, () => ({
-          x: window.innerWidth < 821 ? 0.82 : 0.7,
-          y: 0.3 + 0.4 * night,
-          r: window.innerWidth < 821 ? 0.36 : 0.3,
+          x: (window.innerWidth < 821 ? 0.7 : 0.72) - drift.x,
+          y: (window.innerWidth < 821 ? 0.25 : 0.33) + 0.34 * night - drift.y,
+          r: window.innerWidth < 821 ? 0.34 : 0.33,
           night,
         }));
       go();
@@ -471,6 +573,8 @@ export default function OrvimaChatPage() {
     dark.addEventListener("change", go);
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(drift.frame);
+      window.removeEventListener("pointermove", onPointer);
       dark.removeEventListener("change", go);
     };
   }, [look]);
@@ -615,15 +719,21 @@ export default function OrvimaChatPage() {
     await syncApprovals();
   }
 
-  function troubleText(msg: string) {
+  function troubleText(msg: string, status = 0) {
     if (/failed to fetch|networkerror|load failed/i.test(msg))
       return onThisComputer
-        ? "I can’t reach Orvima on this computer. Start it with `orvima serve --mode real`, and if your browser asks to reach your local network, allow it."
+        ? home
+          ? "Orvima has stopped. Close this window and open Orvima again."
+          : "I can’t reach Orvima on this computer. Start it with `orvima serve --mode real`, and if your browser asks to reach your local network, allow it."
         : onPublicServer
           ? "Orvima’s public server isn’t answering right now. Try again in a minute, or run Orvima on your own computer."
           : `I can’t reach Orvima at ${normalizedBackend}. Check the address in Settings.`;
-    if (/token|401|403/i.test(msg)) return "Orvima wants its password. Add it in Settings, under Password.";
-    return `That didn’t work: ${msg}`;
+    if (status === 401 || status === 403)
+      return home
+        ? "Orvima was restarted since this window opened. Close it and open Orvima again."
+        : "Orvima wants its password. Add it in Settings, under Password.";
+    if (!msg) return "Something went wrong inside Orvima, and it didn’t say what. Try again.";
+    return `${msg[0].toUpperCase()}${msg.slice(1)}${/[.!?]$/.test(msg) ? "" : "."}`;
   }
 
   function stopStreaming() {
@@ -656,6 +766,7 @@ export default function OrvimaChatPage() {
       role: "assistant",
       content: "",
       ts: nowTs,
+      wait: targetMode === "media" ? WAITS[targetMedia] : undefined,
     };
 
     const historyMsgs = activeThread.messages
@@ -689,38 +800,35 @@ export default function OrvimaChatPage() {
           method: "POST",
           headers,
           signal: controller.signal,
-          body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto" }),
+          body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto", provider, model: selectedModel }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.ok === false) {
-          throw new Error(data.detail || data.error || `HTTP ${res.status}`);
-        }
-        const artUrl = data.url ? String(data.url) : undefined;
-        const summary = [
-          `Here’s your ${targetMedia === "3d" ? "3D model" : targetMedia === "video" ? "clip" : targetMedia}.`,
-          data.path ? `It’s saved at \`${data.path}\`` : "",
-          data.forma_code ? `\n\`\`\`python\n${data.forma_code}\n\`\`\`` : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
-
+        if (data.reason === "needs_forma_code")
+          throw new Trouble(
+            onPublicServer
+              ? "The public Orvima can’t make 3D models. Install Orvima, and it makes them on your own computer."
+              : "This Orvima is too old to make 3D models from a chat. Update it, and try again."
+          );
+        if (!res.ok || data.ok === false) throw trouble(res, data);
+        const own = (u: unknown) => (typeof u === "string" && u.startsWith("/api/media/files/") ? u : undefined);
+        const shown = own(targetMedia === "3d" ? data.preview_url : data.url);
+        if (!shown) throw new Trouble("Orvima made it, but sent it back in a way this page can’t show.");
+        const thing: MadeThing = {
+          kind: targetMedia === "image" || targetMedia === "video" ? targetMedia : "3d",
+          title: promptText.slice(0, 80),
+          url: shown,
+          modelUrl: own(targetMedia === "3d" ? data.url : data.model_url),
+        };
+        const called = thing.kind === "3d" ? "3D model" : thing.kind === "video" ? "clip" : "picture";
+        const summary = data.note
+          ? `Here’s your ${called}. I built it out of 3D shapes, because ${data.note}.`
+          : `Here’s your ${called}.`;
         updateThread(threadId, (t) => ({
           ...t,
-          messages: t.messages.map((m) =>
-            m.id === asstId
-              ? { ...m, content: summary, meta: "made" }
-              : m
-          ),
+          messages: t.messages.map((m) => (m.id === asstId ? { ...m, content: summary, meta: "made", made: thing } : m)),
         }));
-        setArtifact({
-          id: `media-${Date.now()}`,
-          title: promptText.slice(0, 44),
-          kind: targetMedia === "image" || targetMedia === "video" || targetMedia === "voice" ? targetMedia : "3d",
-          url: artUrl,
-          content: artUrl ? undefined : data.forma_code || JSON.stringify(data, null, 2),
-        });
+        setArtifact({ id: `media-${Date.now()}`, title: thing.title, kind: thing.kind, made: thing });
         setDrawerTab("artifact");
-        setDrawerOpen(true);
         return;
       }
 
@@ -741,9 +849,7 @@ export default function OrvimaChatPage() {
           body: bodyJson,
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.detail || data.error || `HTTP ${res.status}`);
-        }
+        if (!res.ok) throw trouble(res, data);
         const out = describeDeviceRun(data);
         updateThread(threadId, (t) => ({
           ...t,
@@ -772,10 +878,7 @@ export default function OrvimaChatPage() {
       });
 
       if (!res.ok || !res.body) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(
-errData.detail || `HTTP ${res.status}`
-        );
+        throw trouble(res, await res.json().catch(() => ({})));
       }
 
       const reader = res.body.getReader();
@@ -876,6 +979,7 @@ errData.detail || `HTTP ${res.status}`
         return;
       }
       const msg = err instanceof Error ? err.message : String(err);
+      const status = err instanceof Trouble ? err.status : 0;
       updateThread(threadId, (t) => ({
         ...t,
         messages: t.messages.map((m) =>
@@ -883,7 +987,9 @@ errData.detail || `HTTP ${res.status}`
             ? {
                 ...m,
                 role: "error",
-                content: troubleText(msg),
+                content: troubleText(msg, status),
+                again: { text: promptText, mode: targetMode, media: targetMedia },
+                settings: status === 503 || (!home && (status === 401 || status === 403 || /fetch|network/i.test(msg))),
               }
             : m
         ),
@@ -892,6 +998,16 @@ errData.detail || `HTTP ${res.status}`
       abortRef.current = null;
       setStreaming(false);
     }
+  }
+
+  /** Send the same thing once more, in place of the try that failed. */
+  function tryAgain(failed: ChatMessage) {
+    if (!failed.again || streaming) return;
+    updateThread(activeThread.id, (t) => {
+      const at = t.messages.findIndex((m) => m.id === failed.id);
+      return { ...t, messages: t.messages.filter((_, i) => i !== at && i !== at - 1) };
+    });
+    sendPrompt(failed.again.text, failed.again.mode, failed.again.media);
   }
 
   function cancelHold() {
@@ -1100,24 +1216,56 @@ errData.detail || `HTTP ${res.status}`
             : "I’m listening"
           : "Connecting";
 
+  function fold(on: boolean) {
+    setSlim(on);
+    save(STORAGE_SLIM, on ? "1" : "");
+  }
+
   return (
     <>
       <canvas id="wp" ref={canvasRef} aria-hidden="true" />
-      <div className={`app${drawerOpen ? " open" : ""}${railOpen ? " nav" : ""}`}>
+      <div className={`app${drawerOpen ? " open" : ""}${railOpen ? " nav" : ""}${slim ? " slim" : ""}`}>
         <button type="button" className="scrim" aria-label="Close your chats" onClick={() => setRailOpen(false)} />
 
         <nav className="pane rail" aria-label="Your chats">
-          <a className="brand" href="/">
-            <Ring />
-            Orvima
-          </a>
-          <button type="button" className="btn k" onClick={newThread}>
+          <i className="glint" aria-hidden="true" />
+          <div className="brand">
+            <a href={home ? "https://orvima.in/" : "/"} target={home ? "_blank" : undefined} rel="noreferrer" title={slim ? "Orvima" : undefined}>
+              <Ring />
+              <span>Orvima</span>
+            </a>
+            <button
+              type="button"
+              className="ib fold"
+              aria-expanded={!slim}
+              aria-label={slim ? "Show your chats" : "Fold your chats away"}
+              title={slim ? "Show your chats" : "Fold your chats away"}
+              onClick={() => fold(!slim)}
+            >
+              <Icon n="rail" />
+            </button>
+          </div>
+          <button type="button" className="btn k" onClick={newThread} title={slim ? "New chat" : undefined}>
             <Icon n="plus" />
-            New chat
+            <span>New chat</span>
           </button>
+          {slim && (
+            <button
+              type="button"
+              className="ib seek"
+              aria-label="Find a chat"
+              title="Find a chat"
+              onClick={() => {
+                fold(false);
+                window.setTimeout(() => findRef.current?.focus({ preventScroll: true }), 60);
+              }}
+            >
+              <Icon n="find" />
+            </button>
+          )}
           <label className="find">
             <Icon n="find" />
-            <input type="search" placeholder="Find a chat" aria-label="Find a chat" value={find} onChange={(e) => setFind(e.target.value)} />
+            <input ref={findRef} type="search" placeholder="Find a chat" aria-label="Find a chat" value={find} onChange={(e) => setFind(e.target.value)} />
           </label>
           <div className="list">
             {shown.length === 0 && <h2>No chat has that name</h2>}
@@ -1152,6 +1300,7 @@ errData.detail || `HTTP ${res.status}`
           <div className="dev">
             <button
               type="button"
+              title={slim ? `${whereName}: ${whereState}` : undefined}
               onClick={() => {
                 setRailOpen(false);
                 setSettingsOpen(true);
@@ -1168,6 +1317,7 @@ errData.detail || `HTTP ${res.status}`
             </button>
             <button
               type="button"
+              title={slim ? "Settings" : undefined}
               onClick={() => {
                 setRailOpen(false);
                 setSettingsOpen(true);
@@ -1180,6 +1330,7 @@ errData.detail || `HTTP ${res.status}`
         </nav>
 
         <main className="pane main">
+          <i className="glint" aria-hidden="true" />
           <div className="top">
             <button type="button" className="ib menu" aria-label="Your chats" onClick={() => setRailOpen(true)}>
               <Icon n="menu" />
@@ -1229,6 +1380,17 @@ errData.detail || `HTTP ${res.status}`
             {activeThread.messages.length === 0 ? (
               <div className="hello">
                 <h2>What shall we get done?</h2>
+                {home && keys && !keys.some((k) => k.saved) && ollamaModels.length === 0 && !providerKey.trim() && (
+                  <div className="first">
+                    <p>
+                      <b>One thing first: Orvima needs an AI</b>
+                      Google gives you a key for free. It takes about two minutes.
+                    </p>
+                    <button type="button" className="btn k" onClick={() => setSettingsOpen(true)}>
+                      Add a free key
+                    </button>
+                  </div>
+                )}
                 <div className="tiles">
                   {tiles.map((t) => (
                     <button key={t.text} type="button" className="tile" onClick={t.run}>
@@ -1250,12 +1412,16 @@ errData.detail || `HTTP ${res.status}`
                       {m.content ? (
                         <MessageBody content={m.content} onPreviewHtml={openHtmlArtifact} />
                       ) : (
-                        <div className="dots" role="status" aria-label="Orvima is thinking">
-                          <i />
-                          <i />
-                          <i />
+                        <div className="busy" role="status">
+                          <div className="dots" aria-label="Orvima is thinking">
+                            <i />
+                            <i />
+                            <i />
+                          </div>
+                          {m.wait && <small>{m.wait}</small>}
                         </div>
                       )}
+                      {m.made && <Made thing={m.made} base={normalizedBackend} password={orvimaApiKey.trim()} />}
                       {(m.artifactUrl || m.artifactHtmlUrl) && (
                         <div className="acts">
                           {m.artifactHtmlUrl && (
@@ -1272,9 +1438,16 @@ errData.detail || `HTTP ${res.status}`
                       )}
                       {m.role === "error" && (
                         <div className="acts">
-                          <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
-                            Open Settings
-                          </button>
+                          {m.again && (
+                            <button type="button" className="btn k" disabled={streaming} onClick={() => tryAgain(m)}>
+                              Try again
+                            </button>
+                          )}
+                          {(m.settings || !m.again) && (
+                            <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
+                              Open Settings
+                            </button>
+                          )}
                         </div>
                       )}
                       {m.role === "assistant" && m.content && !(streaming && m.content === lastText) && (
@@ -1549,6 +1722,16 @@ errData.detail || `HTTP ${res.status}`
               ))}
             </div>
           </div>
+          {home && keys && (
+            <div className="col">
+              <span>
+                <b>Free AI keys</b>
+                <small>One is enough. With more, Orvima moves on when one is busy. They’re saved on this computer only. Free services may keep what you send them, so leave out anything private.</small>
+              </span>
+              <Keys home={home} password={orvimaApiKey.trim()} keys={keys} onChange={loadKeys} />
+            </div>
+          )}
+          {!home && (
           <div className="col">
             <span>
               <b>Where Orvima runs</b>
@@ -1607,9 +1790,10 @@ errData.detail || `HTTP ${res.status}`
               </>
             )}
           </div>
+          )}
           <div className="col">
             <label className="field">
-              <b>Your AI key</b>
+              <b>{home ? "Another AI key" : "Your AI key"}</b>
               <small>
                 Only if you pick Gemini, Claude, OpenAI or Groq. It’s kept in this browser and sent to{" "}
                 {onPublicServer ? "Orvima’s public server" : whereName === "This computer" ? "Orvima on this computer" : "your Orvima server"} with each
@@ -1626,6 +1810,7 @@ errData.detail || `HTTP ${res.status}`
               />
             </label>
           </div>
+          {!home && (
           <div className="col">
             <label className="field">
               <b>Password</b>
@@ -1641,6 +1826,7 @@ errData.detail || `HTTP ${res.status}`
               />
             </label>
           </div>
+          )}
         </div>
       </dialog>
 
