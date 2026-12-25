@@ -359,13 +359,22 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        OrvimaAccessibilityService.appInFront = true
+        OrvimaAccessibilityService.instance?.sun?.appOpened()
         showAllowed(callNoticesRef, mayNotify())
         showAllowed(callScreenRef, OrvimaCalls.canFillScreen(this))
     }
 
     override fun onStop() {
         visible = false
+        OrvimaAccessibilityService.appInFront = false
+        if (!isChangingConfigurations) OrvimaAccessibilityService.instance?.sun?.appLeft()
         super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("tab")?.let { selectTab(it) }
     }
 
     private fun showAllowed(label: TextView?, allowed: Boolean) {
@@ -1191,6 +1200,12 @@ class MainActivity : Activity() {
         devBanner.addView(devBadge)
         phoneWrap.addView(devBanner)
 
+        phoneWrap.addView(sectionLabel("Orvima's sun"))
+        phoneWrap.addView(switchRow(0, 1, "Show the sun when I leave Orvima", "Tap it for the menu, hold it to talk, draw on any screen", prefs.getBoolean("sun_on", false)) { on ->
+            prefs.edit().putBoolean("sun_on", on).apply()
+            if (on && OrvimaAccessibilityService.instance == null) selectTab("settings")
+        })
+
         // Volume & Brightness Sliders
         phoneWrap.addView(sectionLabel("Quick Controls"))
         val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -1333,7 +1348,6 @@ class MainActivity : Activity() {
                 if (svc == null) {
                     selectTab("settings")
                 } else {
-                    if (ttsEnabled) tts.speak("Starting on your phone.", flush = true)
                     svc.runGoalOnDevice(
                         goal,
                         brainUrlInput.text.toString(),
@@ -1602,7 +1616,7 @@ class MainActivity : Activity() {
 
         setContentView(root)
         renderChatMessages()
-        selectTab("chat")
+        selectTab(intent?.getStringExtra("tab") ?: "chat")
         refreshUiState()
         uiHandler.postDelayed(statusTicker, 1000L)
     }

@@ -31,6 +31,23 @@ object OrvimaColors {
     val DANGER_TONAL = Color.parseColor("#29EF4444")
 }
 
+private val faces = HashMap<Int, android.graphics.Typeface>()
+
+/** Orvima's own type, by weight: 400, 500 or 600. */
+fun Context.face(weight: Int): android.graphics.Typeface = faces.getOrPut(weight) {
+    try {
+        resources.getFont(
+            when (weight) {
+                600 -> R.font.geologica_semibold
+                500 -> R.font.geologica_medium
+                else -> R.font.geologica_regular
+            },
+        )
+    } catch (_: Exception) {
+        if (weight >= 600) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+    }
+}
+
 fun Context.dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
 fun Context.dpF(value: Float): Float = value * resources.displayMetrics.density
 
@@ -176,6 +193,76 @@ class VectorIconView(
                 rect.set(x(6f), y(7f), x(18f), y(16.5f))
                 canvas.drawArc(rect, 0f, 180f, false, strokePaint)
                 canvas.drawLine(x(12f), y(16.5f), x(12f), y(21f), strokePaint)
+            }
+            "pen" -> {
+                path.reset()
+                path.moveTo(x(4f), y(20f))
+                path.lineTo(x(5.2f), y(15.2f))
+                path.lineTo(x(16.2f), y(4.2f))
+                path.lineTo(x(19.8f), y(7.8f))
+                path.lineTo(x(8.8f), y(18.8f))
+                path.close()
+                canvas.drawPath(path, strokePaint)
+            }
+            "board" -> {
+                rect.set(x(3f), y(4f), x(21f), y(16.5f))
+                canvas.drawRoundRect(rect, s * 0.10f, s * 0.10f, strokePaint)
+                canvas.drawLine(x(9f), y(16.5f), x(7f), y(21f), strokePaint)
+                canvas.drawLine(x(15f), y(16.5f), x(17f), y(21f), strokePaint)
+            }
+            "ask" -> {
+                canvas.drawCircle(x(12f), y(12f), s * 0.375f, strokePaint)
+                path.reset()
+                path.moveTo(x(9.4f), y(9.8f))
+                path.cubicTo(x(9.6f), y(6.4f), x(14.8f), y(6.6f), x(14.6f), y(9.8f))
+                path.cubicTo(x(14.5f), y(11.8f), x(12f), y(11.8f), x(12f), y(13.6f))
+                canvas.drawPath(path, strokePaint)
+                canvas.drawPoint(x(12f), y(16.9f), strokePaint)
+            }
+            "undo" -> {
+                path.reset()
+                path.moveTo(x(8f), y(5f))
+                path.lineTo(x(4f), y(9f))
+                path.lineTo(x(8f), y(13f))
+                path.moveTo(x(4f), y(9f))
+                path.lineTo(x(14f), y(9f))
+                path.cubicTo(x(21.5f), y(9f), x(21.5f), y(19f), x(14f), y(19f))
+                path.lineTo(x(10f), y(19f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "bin" -> {
+                canvas.drawLine(x(4f), y(7f), x(20f), y(7f), strokePaint)
+                path.reset()
+                path.moveTo(x(9f), y(7f))
+                path.lineTo(x(9f), y(4f))
+                path.lineTo(x(15f), y(4f))
+                path.lineTo(x(15f), y(7f))
+                path.moveTo(x(6f), y(7f))
+                path.lineTo(x(7f), y(20f))
+                path.lineTo(x(17f), y(20f))
+                path.lineTo(x(18f), y(7f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "close" -> {
+                canvas.drawLine(x(6f), y(6f), x(18f), y(18f), strokePaint)
+                canvas.drawLine(x(18f), y(6f), x(6f), y(18f), strokePaint)
+            }
+            "down" -> {
+                path.reset()
+                path.moveTo(x(5f), y(9f))
+                path.lineTo(x(12f), y(16f))
+                path.lineTo(x(19f), y(9f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "sun" -> {
+                canvas.drawCircle(x(12f), y(12f), s * 0.19f, strokePaint)
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    canvas.drawLine(
+                        x(12f + 8f * Math.cos(a).toFloat()), y(12f + 8f * Math.sin(a).toFloat()),
+                        x(12f + 10f * Math.cos(a).toFloat()), y(12f + 10f * Math.sin(a).toFloat()), strokePaint,
+                    )
+                }
             }
             "hangup" -> {
                 path.reset()

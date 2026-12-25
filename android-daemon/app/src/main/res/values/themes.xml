@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Orvima" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:fontFamily">@font/geologica_regular</item>
+        <item name="android:windowBackground">@color/orvima_ground</item>
+        <item name="android:colorAccent">@color/orvima_sun</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="orvima_ground">#BFE6E4</color>
+    <color name="orvima_ink">#06282C</color>
+    <color name="orvima_sun">#FF7440</color>
+</resources>

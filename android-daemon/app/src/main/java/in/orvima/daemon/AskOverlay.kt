@@ -81,7 +81,7 @@ class AskOverlay(private val service: AccessibilityService) {
             setPadding(service.dp(18f), service.dp(16f), service.dp(18f), service.dp(16f))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#FA0D3F47"), Color.parseColor("#FC062429")),
+                intArrayOf(Color.parseColor("#FF0D3F47"), Color.parseColor("#FF062429")),
             ).apply {
                 cornerRadius = service.dpF(26f)
                 setStroke(service.dp(1f), Color.parseColor("#59FFFFFF"))
