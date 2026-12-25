@@ -89,7 +89,7 @@ a.brand{text-decoration:none;min-height:46px}.btn{text-decoration:none}.stage[hi
 .stage>header .seg{margin-right:auto}.stage>header{padding-left:12px}.view h2{font-size:22px;font-weight:500;letter-spacing:-.03em}.view .win img,.view .win video{display:block;width:100%;height:auto}.view .page{flex:1;min-height:420px;display:flex}.view .page iframe,.view .page object{flex:1;width:100%;min-height:420px;border:0;background:#fff}
 select,.field input{width:100%;min-height:48px;border-radius:15px;background:var(--chip);color:var(--ink);border:0;padding:0 14px;font:inherit}select option{background:var(--card);color:var(--ink)}
 .set>.col{display:grid;gap:12px;justify-content:stretch}.set>.col>*{min-width:0}.set>.col .btn{justify-self:start}.field{display:grid;gap:8px}.state{display:flex;gap:9px;align-items:baseline;font-size:16px;color:var(--soft)}
-.set small{max-width:34em}dialog .seg button{text-align:center}dialog .seg{flex-wrap:wrap}
+.set small{max-width:34em}.set>.onoff{flex-wrap:nowrap;gap:18px}.set>.onoff>span{flex:1 1 0;min-width:0}.set>.onoff>.seg{display:flex;flex:none;flex-wrap:nowrap;width:auto}.set>.onoff>.seg button{padding:0 14px}dialog .seg button{text-align:center}dialog .seg{flex-wrap:wrap}
 .pop{max-height:calc(100dvh - 24px);overflow-y:auto}
 @media(max-width:820px){.call .words{font-size:20px}.foot-a small{display:none}}
 .th>button:first-child{min-height:46px}.note{display:grid;place-items:center;background:linear-gradient(150deg,#ffe08a,#ffb36b)!important;color:#3a1b06}.note svg{width:62px;height:62px;stroke-width:1.5}

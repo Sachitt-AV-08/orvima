@@ -49,7 +49,7 @@ export default function Sun({ home, password }: { home: string; password: string
   return (
     <>
       {CHOICES.map(([name, title, about]) => (
-        <div key={name}>
+        <div key={name} className="onoff">
           <span>
             <b>{title}</b>
             <small>{about}</small>
