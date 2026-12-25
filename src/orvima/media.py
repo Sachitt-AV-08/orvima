@@ -7,6 +7,7 @@ for music. All operations are local-first.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -356,7 +357,7 @@ def media_generate(
         png = out_dir / f"{stem}.png"
         script.write_text(forma_code.lstrip("\ufeff"), encoding="utf-8")
         proc = subprocess.run(
-            ["forma-3d", "eval", "--strict", "--out", str(glb), "--render", str(png), str(script)],
+            [shutil.which("forma-3d") or "forma-3d", "eval", "--strict", "--out", str(glb), "--render", str(png), str(script)],
             capture_output=True, text=True, timeout=60, check=False,
         )
         ok = proc.returncode == 0 and "WT=ok" in proc.stdout
