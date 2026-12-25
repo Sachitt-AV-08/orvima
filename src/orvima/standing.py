@@ -371,7 +371,7 @@ class Keeper:
     def _result(self, job: dict[str, Any], pool: Any) -> str:
         crew = Crew(
             job["goal"], pool=pool, store=self._store, gate=self._gate(), judge=self._judge,
-            kinds=(*LOOKS, *job["uses"]), facts=[f["text"] for f in facts()],
+            kinds=(*LOOKS, *job["uses"]), facts=[f["text"] for f in facts()], came_from="regular",
         ).start()
         asked: set[str] = set()
         end = time.monotonic() + RUN_LIMIT_SECONDS - 60

@@ -6,6 +6,7 @@ import { Icon, IconName, Ring } from "./icons";
 import Made, { type MadeThing } from "./Made";
 import Keys, { type KeyState } from "./Keys";
 import Guide from "./Guide";
+import Work from "./Work";
 import Stage, { GeneratedArtifact, LiveApproval } from "./Stage";
 import { useVoice } from "./useVoice";
 import "./chat.css";
@@ -301,6 +302,8 @@ export default function OrvimaChatPage() {
   const [drawerTab, setDrawerTab] = useState<"screen" | "artifact" | "gate">("artifact");
   const [artifact, setArtifact] = useState<GeneratedArtifact | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [workOpen, setWorkOpen] = useState(false);
+  const [news, setNews] = useState(0);
   /** The setup guide, for someone opening their own Orvima for the first time. */
   const [guide, setGuide] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
@@ -1369,6 +1372,24 @@ export default function OrvimaChatPage() {
             {home && (
               <button
                 type="button"
+                title={slim ? "Your work" : undefined}
+                onClick={() => {
+                  setRailOpen(false);
+                  setWorkOpen(true);
+                }}
+              >
+                <Icon n="tick" />
+                <span>Your work</span>
+                {news > 0 && (
+                  <i className="new-n" aria-label={`${news} new`}>
+                    {news > 99 ? "99+" : news}
+                  </i>
+                )}
+              </button>
+            )}
+            {home && (
+              <button
+                type="button"
                 title={slim ? "Meeting" : undefined}
                 onClick={() => {
                   // Only Orvima on this computer has it, and it needs the same password as this page.
@@ -1757,6 +1778,10 @@ export default function OrvimaChatPage() {
               setToast({ text: "This one needs your key", act: "Add it", run: () => setSettingsOpen(true) });
           }}
         />
+      )}
+
+      {home && ready && (
+        <Work home={home} password={orvimaApiKey.trim()} open={workOpen} onClose={() => setWorkOpen(false)} onNews={setNews} />
       )}
 
       <dialog

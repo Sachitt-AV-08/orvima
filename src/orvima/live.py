@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from . import crew, device_approvals
+from . import crew, device_approvals, work_record
 from . import remote_desktop as rd
 
 MAX_STEPS = 60
@@ -105,6 +105,7 @@ class LiveRun:
         self._before: list[str] = []  # finished jobs in this conversation
         self._stop = False
         self._busy = False
+        self._record = ""
         self._add("you", goal)
 
     # ---------------------------------------------------------- the user --
@@ -115,6 +116,7 @@ class LiveRun:
         return self
 
     def _begin(self) -> None:
+        self._record = work_record.begin(self.goal, "pc")
         self._busy, self._stop, self.status, self.note = True, False, "waiting", ""
         threading.Thread(target=self._work, daemon=True, name=f"live-{self.id}").start()
 
@@ -220,7 +222,7 @@ class LiveRun:
         """Wait for a yes or no to one step. New words, a pause or a stop drop it."""
         with self._changed:
             if self.interrupted():
-                device_approvals.answer(held["approval_id"], False)
+                device_approvals.answer(held["approval_id"], False, by_owner=False)
                 return {"ok": False, "cancelled": True}
             self.status, self.approval_id, self.note = "needs_ok", held["approval_id"], held["reason"]
             self._add("orvima", f"Needs your OK: {_told({**held, 'result': {'ok': True}})}. {held['reason']}")
@@ -236,6 +238,10 @@ class LiveRun:
         del self.log[:-200]
 
     def _work(self) -> None:
+        with work_record.working_on(self._record):
+            self._do_it()
+
+    def _do_it(self) -> None:
         rd.TALKING_FROM.set(self.home)  # for this thread, which is this run's own
         over = threading.Event()
         try:
@@ -267,6 +273,8 @@ class LiveRun:
             else:
                 self.status = "done" if outcome.get("ok") else "failed"
                 self.note = str(outcome.get("summary") or outcome.get("error") or "")
+            ended = "refused" if outcome.get("denied") and self.status == "failed" else self.status
+            work_record.finish(self._record, {"status": ended, "summary": self.note})
             self._add("orvima", self.note)
             self._before.append(f"{self.goal}: {self.status}. {self.note}"[:500])
             self._busy = False

@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__, webchat
+from . import __version__, webchat, work_record
 from .agent import AgentLoop, SessionStore  # noqa: F401
 from .api_access import RemoteAccessMiddleware
 from .api_crew import register_crew_routes
@@ -43,6 +43,7 @@ from .api_schemas import (  # noqa: F401
     token_ok,
 )
 from .api_voice_chat import register_voice_and_chat_routes
+from .api_work import register_work_routes
 from .errors import OrvimaError
 from .task_call import for_owner
 from .tools import TOOL_NAMES, call_tool
@@ -305,9 +306,12 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
         def _work() -> None:
             judge_session(sess.id)
+            record = work_record.begin(body.goal, "browser")
             try:
-                result.update(loop.run(body.goal))
+                with work_record.working_on(record):
+                    result.update(loop.run(body.goal))
             finally:
+                work_record.finish(record, result or {"ok": False, "error": "It broke off."})
                 done.set()
 
         thread = threading.Thread(target=_work, daemon=True, name=f"loop-{sess.id}")
@@ -667,6 +671,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     register_crew_routes(app, store, judge_session)
     register_live_routes(app)
     register_meeting_routes(app)
+    register_work_routes(app)
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

@@ -15,6 +15,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import work_record
+
 TTL_SECONDS = 300.0
 
 
@@ -65,6 +67,7 @@ def hold(tool: str, args: dict[str, Any], verdict: Any, resume: Callable[[], dic
     with _LOCK:
         _drop_expired_locked()
         _HELD[held.id] = held
+    work_record.asked(held.id, tool, held.args)
     return {"ok": False, "blocked_by_sentinel": True, **held.to_public()}
 
 
@@ -74,13 +77,18 @@ def pending() -> list[dict[str, Any]]:
         return [h.to_public() for h in _HELD.values()]
 
 
-def answer(approval_id: str, approved: bool) -> dict[str, Any] | None:
-    """Answer a held action. None if it is unknown, already answered or expired."""
+def answer(approval_id: str, approved: bool, *, by_owner: bool = True) -> dict[str, Any] | None:
+    """Answer a held action. None if it is unknown, already answered or expired.
+
+    `by_owner` is False when the run dropped the question itself.
+    """
     with _LOCK:
         _drop_expired_locked()
         held = _HELD.pop(approval_id, None)
     if held is None:
         return None
+    if by_owner:
+        work_record.answered(approval_id, approved)
     if held.answered is not None:
         held.approved = approved
         held.answered.set()

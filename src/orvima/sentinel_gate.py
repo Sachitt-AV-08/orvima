@@ -50,6 +50,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import work_record
+
 __all__ = [
     "ApprovalRequest",
     "GateResult",
@@ -754,6 +756,7 @@ class SentinelGate:
         )
         with self._lock:
             self._pending[request.id] = request
+        work_record.asked(request.id, tool, request.args)
         return request.id
 
     def pending(self, session_id: str | None = None) -> list[ApprovalRequest]:
@@ -788,6 +791,8 @@ class SentinelGate:
                     ttl = self.approval_ttl if self.approval_ttl > 0 else float("inf")
                     key = self._approval_signature(request.tool, request.args, request.session_id)
                     self._approval_memory[key] = (time.time() + ttl, request.where)
+        if request is not None:
+            work_record.answered(request_id, approved)
         return request
 
     def withdraw(self, request_id: str) -> None:

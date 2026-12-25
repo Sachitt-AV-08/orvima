@@ -8,7 +8,7 @@ from collections.abc import Callable
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, StreamingResponse
 
-from . import task_call
+from . import task_call, work_record
 from .api_access import _has_user_key, configured_token, is_owner
 from .api_schemas import (
     AndroidActionRequest,
@@ -22,8 +22,20 @@ from .api_schemas import (
 )
 
 
-def _then_call(goal: str, run: Callable[[str], dict], wanted: bool = True) -> dict:
-    """Run a phone or PC goal for the owner, then ring them about it if they asked for that."""
+def _then_call(goal: str, run: Callable[[str], dict], kind: str, wanted: bool = True) -> dict:
+    """Run a phone or PC goal for the owner, note it, then ring them about it if they asked for that."""
+    record = work_record.begin(goal, kind) if wanted else ""
+    try:
+        with work_record.working_on(record):
+            result = _run_and_ring(goal, run, wanted)
+    except Exception as exc:
+        work_record.finish(record, {"ok": False, "error": str(exc)})
+        raise
+    work_record.finish(record, result)
+    return result
+
+
+def _run_and_ring(goal: str, run: Callable[[str], dict], wanted: bool) -> dict:
     caller = task_call.for_owner(goal) if wanted else None
     try:
         result = run(goal if caller is None else caller.told(goal))
@@ -99,7 +111,7 @@ def register_device_routes(app: FastAPI) -> None:
                 include_vision=body.include_vision,
                 max_steps=body.max_steps,
                 gate=app.state.get_gate(),
-            ))
+            ), "phone")
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -223,7 +235,7 @@ def register_device_routes(app: FastAPI) -> None:
                 max_steps=body.max_steps,
                 gate=app.state.get_gate(),
                 dry_run=body.dry_run,
-            ), wanted=not body.dry_run)
+            ), "pc", wanted=not body.dry_run)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -239,9 +251,13 @@ def register_device_routes(app: FastAPI) -> None:
         from . import device_approvals  # noqa: PLC0415
 
         caller = task_call.answered_held(approval_id, body.approved)
-        outcome = device_approvals.answer(approval_id, body.approved)
+        record = work_record.job_of(approval_id)
+        with work_record.working_on(record):
+            outcome = device_approvals.answer(approval_id, body.approved)
         if outcome is None:
             raise HTTPException(status_code=404, detail="this approval has expired or was already answered")
+        if not outcome.get("continues"):  # else the run goes on elsewhere and notes its own end
+            work_record.finish(record, outcome)
         if caller is not None:
             caller.finished(outcome)
         return outcome

@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import device_approvals
+from . import device_approvals, work_record
 from .planner import PlannerReplyError
 from .pool import ModelPool, PoolPlanner
 
@@ -169,6 +169,7 @@ class Crew:
         caller: Any = None,
         kinds: tuple[str, ...] = USUAL_KINDS,
         facts: list[str] | None = None,
+        came_from: str = "parts",
     ) -> None:
         if gate is None:
             # Nobody is watching several runs at once closely enough for that.
@@ -184,6 +185,9 @@ class Crew:
         self.kinds = kinds
         #: What the user asked Orvima to remember.
         self.facts = facts or []
+        #: Which kind of work the owner's record says it is. See work_record.py.
+        self.came_from = came_from
+        self._record = ""
         self._pool, self._store, self._gate, self._judge = pool, store, gate, judge
         #: Rings the owner's phone about this request. See task_call.py.
         self._caller = caller
@@ -232,6 +236,7 @@ class Crew:
         return f"\n\nThe user asked you to remember this. Use only what the request needs:\n{told}"
 
     def run(self) -> dict[str, Any]:
+        self._record = work_record.begin(self.goal, self.came_from)
         try:
             if not self.tasks:
                 self.tasks = self.split()
@@ -244,8 +249,22 @@ class Crew:
         finally:
             if self._caller is not None:
                 self._caller.finished(self.public())
+            self._note_the_end()
             self.ended = time.time()
         return self.public()
+
+    def _note_the_end(self) -> None:
+        only = self.tasks[0].kind if len(self.tasks) == 1 and self.came_from == "parts" else ""
+        refused = self.status == "failed" and any(t.status == "denied" for t in self.tasks)
+        said = [t.result or t.error for t in self.tasks if t.result or t.error]
+        work_record.finish(
+            self._record,
+            {
+                "status": "stopped" if self.status == "cancelled" else "refused" if refused else self.status,
+                "summary": self.error or " ".join(said[-1:]),
+            },
+            {"desktop": "pc", "phone": "phone", "browser": "browser", "research": "browser"}.get(only),
+        )
 
     def _outcome(self) -> str:
         states = {t.status for t in self.tasks}
@@ -290,7 +309,8 @@ class Crew:
                 if self._cancelled.is_set():
                     outcome = {"ok": False, "cancelled": True, "error": "cancelled"}
                 else:
-                    outcome = getattr(self, f"_do_{task.kind}")(task, self._with_results(task))
+                    with work_record.working_on(self._record):
+                        outcome = getattr(self, f"_do_{task.kind}")(task, self._with_results(task))
         except Exception as exc:
             outcome = {"ok": False, "error": str(exc) or type(exc).__name__}
         with self._changed:
