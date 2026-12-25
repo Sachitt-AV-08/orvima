@@ -151,3 +151,9 @@ def test_the_installer_carries_every_page_the_program_opens():
     pages = [p.name for p in (root / "src" / "orvima").glob("*.html")]
     assert "meeting.html" in pages
     assert [name for name in pages if f'"{name}"' not in recipe] == []
+
+
+def test_the_setup_guide_has_the_hello_it_plays():
+    pages = Path(webchat.__file__).with_name("chat_page")
+    code = "".join(f.read_text(encoding="utf-8") for f in pages.rglob("*.js"))
+    assert "/glass/hello.mp3" in code and (pages / "glass" / "hello.mp3").stat().st_size > 5000

@@ -13,7 +13,7 @@ OUT, INTO = ROOT / "web" / "out", ROOT / "src" / "orvima" / "chat_page"
 
 def main() -> None:
     page = (OUT / "chat" / "index.html").read_text(encoding="utf-8")
-    wanted = set(re.findall(r"/((?:_next|glass)/[^\"\\\\ ]+)", page)) | {"glass/sky.js"}
+    wanted = set(re.findall(r"/((?:_next|glass)/[^\"\\\\ ]+)", page)) | {"glass/sky.js", "glass/hello.mp3"}
     wanted |= {f.relative_to(OUT).as_posix() for f in (OUT / "glass" / "fonts").glob("geologica-*")}
     wanted |= {f.relative_to(OUT).as_posix() for f in (OUT / "glass" / "fonts").glob("geist-*")}
     shutil.rmtree(INTO, ignore_errors=True)

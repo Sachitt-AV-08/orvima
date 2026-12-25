@@ -5,6 +5,7 @@ import { glassAt, hourNow, skyAt, type Sky } from "./clock";
 import { Icon, IconName, Ring } from "./icons";
 import Made, { type MadeThing } from "./Made";
 import Keys, { type KeyState } from "./Keys";
+import Guide from "./Guide";
 import Stage, { GeneratedArtifact, LiveApproval } from "./Stage";
 import { useVoice } from "./useVoice";
 import "./chat.css";
@@ -93,6 +94,7 @@ const STORAGE_THREADS = "orvima_chat_threads_v2";
 const LOCAL_BACKEND = "http://127.0.0.1:8301";
 const STORAGE_LOOK = "orvima-look";
 const STORAGE_SLIM = "orvima-slim";
+const STORAGE_SET_UP = "orvima-set-up";
 
 const STORAGE_OWN = "orvima_own_run";
 
@@ -299,6 +301,8 @@ export default function OrvimaChatPage() {
   const [drawerTab, setDrawerTab] = useState<"screen" | "artifact" | "gate">("artifact");
   const [artifact, setArtifact] = useState<GeneratedArtifact | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The setup guide, for someone opening their own Orvima for the first time. */
+  const [guide, setGuide] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   /** On a wide screen, the chats folded down to a strip of icons. */
   const [slim, setSlim] = useState(false);
@@ -376,6 +380,7 @@ export default function OrvimaChatPage() {
       setLook(picked || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "eve" : "day"));
 
       const raw = localStorage.getItem(STORAGE_THREADS);
+      setGuide(!localStorage.getItem(STORAGE_SET_UP) && !/"role":/.test(raw || ""));
       if (raw) {
         const parsed = JSON.parse(raw) as ChatThread[];
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -1254,6 +1259,14 @@ export default function OrvimaChatPage() {
             : "I’m listening"
           : "Connecting";
 
+  const hasAi = !!keys?.some((k) => k.saved) || ollamaModels.length > 0 || !!providerKey.trim();
+
+  function guideDone() {
+    setGuide(false);
+    save(STORAGE_SET_UP, "1");
+    composerRef.current?.focus({ preventScroll: true });
+  }
+
   function fold(on: boolean) {
     setSlim(on);
     save(STORAGE_SLIM, on ? "1" : "");
@@ -1430,8 +1443,24 @@ export default function OrvimaChatPage() {
           >
             {activeThread.messages.length === 0 ? (
               <div className="hello">
+                {guide && home && keys ? (
+                  <Guide
+                    home={home}
+                    password={orvimaApiKey.trim()}
+                    keys={keys}
+                    hasAi={hasAi}
+                    jobs={[
+                      { text: tiles[0].text, icon: "chat", run: tiles[0].run },
+                      { text: tiles[2].text, icon: "call", run: tiles[2].run },
+                      { text: tiles[3].text, icon: "device", run: tiles[3].run },
+                    ]}
+                    onKeys={loadKeys}
+                    onDone={guideDone}
+                  />
+                ) : (
+                <>
                 <h2>What shall we get done?</h2>
-                {home && keys && !keys.some((k) => k.saved) && ollamaModels.length === 0 && !providerKey.trim() && (
+                {home && keys && !hasAi && (
                   <div className="first">
                     <p>
                       <b>One thing first: Orvima needs an AI</b>
@@ -1450,6 +1479,8 @@ export default function OrvimaChatPage() {
                     </button>
                   ))}
                 </div>
+                </>
+                )}
               </div>
             ) : (
               <div className="in">
@@ -1774,6 +1805,17 @@ export default function OrvimaChatPage() {
                 <small>One is enough. With more, Orvima moves on when one is busy. They’re saved on this computer only. Free services may keep what you send them, so leave out anything private.</small>
               </span>
               <Keys home={home} password={orvimaApiKey.trim()} keys={keys} onChange={loadKeys} />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  settingsRef.current?.close();
+                  newThread();
+                  setGuide(true);
+                }}
+              >
+                Show the setup again
+              </button>
             </div>
           )}
           {!home && (
