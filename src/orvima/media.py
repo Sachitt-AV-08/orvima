@@ -166,6 +166,8 @@ def _probe_nvidia_smi() -> tuple[bool, str, int, int]:
     if not exe:
         return False, "", 0, 0
     try:
+        # npm installs forma-3d as a .cmd file on Windows, which only runs by its full path.
+        exe = shutil.which("forma-3d") or "forma-3d"
         proc = subprocess.run(
             [exe, "--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=3, check=False,
@@ -356,8 +358,10 @@ def media_generate(
         glb = out_dir / f"{stem}.glb"
         png = out_dir / f"{stem}.png"
         script.write_text(forma_code.lstrip("\ufeff"), encoding="utf-8")
+        # npm installs forma-3d as a .cmd file on Windows, which only runs by its full path.
+        exe = shutil.which("forma-3d") or "forma-3d"
         proc = subprocess.run(
-            [shutil.which("forma-3d") or "forma-3d", "eval", "--strict", "--out", str(glb), "--render", str(png), str(script)],
+            [exe, "eval", "--strict", "--out", str(glb), "--render", str(png), str(script)],
             capture_output=True, text=True, timeout=60, check=False,
         )
         ok = proc.returncode == 0 and "WT=ok" in proc.stdout
