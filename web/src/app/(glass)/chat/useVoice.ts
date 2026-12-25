@@ -1,12 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, Phone, PhoneOff, Square, Volume2, Sparkles } from "lucide-react";
 
-type PillState = "idle" | "listening" | "processing" | "speaking";
-type VoicePillMode = "call" | "converse" | "dictate";
+export type VoiceState = "idle" | "listening" | "processing" | "speaking";
+type VoiceMode = "call" | "dictate";
 
-interface WisprPillProps {
+interface VoiceProps {
   backendUrl: string;
   mode?: "chat" | "agent" | "media";
   activePeer?: string;
@@ -29,6 +28,8 @@ interface WisprPillProps {
     ttsMs?: number;
   }) => void;
   onError: (msg: string) => void;
+  /** Alt+V was pressed while nothing is running. */
+  onShortcut: () => void;
 }
 
 const BAR_COUNT = 14;
@@ -52,7 +53,8 @@ function pickSupportedMime(): { mimeType?: string; ext: string } {
   return { mimeType: undefined, ext: "webm" };
 }
 
-export function WisprPill({
+/** The microphone, the turn-taking and the spoken replies. Draws nothing. */
+export function useVoice({
   backendUrl,
   mode = "chat",
   activePeer = "local:desktop",
@@ -62,13 +64,23 @@ export function WisprPill({
   history = [],
   onDictation,
   onConversationTurn,
-  onError,
-}: WisprPillProps) {
-  const [state, setState] = useState<PillState>("idle");
-  const [pillMode, setPillMode] = useState<VoicePillMode>("call");
+  onError: report,
+  onShortcut,
+}: VoiceProps) {
+  const [state, setState] = useState<VoiceState>("idle");
+  const [calling, setCalling] = useState(false);
+  const voiceModeRef = useRef<VoiceMode>("call");
   const [elapsed, setElapsed] = useState(0);
   const [bars, setBars] = useState<number[]>(() => Array(BAR_COUNT).fill(0.18));
   const [speechDetected, setSpeechDetected] = useState(false);
+
+  const onError = useCallback(
+    (msg: string) => {
+      setCalling(false);
+      report(msg);
+    },
+    [report]
+  );
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -209,7 +221,7 @@ export function WisprPill({
         form.append("file", blob, `wispr_mic.${ext}`);
         form.append("language", "en");
 
-        if (pillMode === "dictate") {
+        if (voiceModeRef.current === "dictate") {
           const res = await fetch(`${base}/api/voice/transcribe`, {
             method: "POST",
             headers,
@@ -218,7 +230,7 @@ export function WisprPill({
           });
           if (!res.ok) {
             const errTxt = await res.text();
-            throw new Error(errTxt || `HTTP ${res.status}`);
+            throw new Error(`HTTP ${res.status} ${errTxt.slice(0, 200)}`);
           }
           const data = await res.json();
           const txt = (data?.text || "").trim();
@@ -243,7 +255,7 @@ export function WisprPill({
           u ? (u.startsWith("http") ? u : `${base}${u}`) : null;
 
         // Use NDJSON streaming endpoint in Call mode for sub-second first-sentence playback
-        if (pillMode === "call" && mode === "chat") {
+        if (voiceModeRef.current === "call" && mode === "chat") {
           const streamRes = await fetch(`${base}/api/voice/converse/stream`, {
             method: "POST",
             headers,
@@ -258,7 +270,7 @@ export function WisprPill({
 
             const playNextQueued = () => {
               if (!mountedRef.current) return;
-              if (pillMode === "call" && !callActiveRef.current) {
+              if (voiceModeRef.current === "call" && !callActiveRef.current) {
                 disposeReplyAudio();
                 setState("idle");
                 return;
@@ -368,11 +380,11 @@ export function WisprPill({
         });
         if (!res.ok) {
           const errTxt = await res.text();
-          throw new Error(errTxt || `HTTP ${res.status}`);
+          throw new Error(`HTTP ${res.status} ${errTxt.slice(0, 200)}`);
         }
         const data = await res.json();
         if (!mountedRef.current) return;
-        if (pillMode === "call" && !callActiveRef.current) {
+        if (voiceModeRef.current === "call" && !callActiveRef.current) {
           setState("idle");
           return;
         }
@@ -450,7 +462,6 @@ export function WisprPill({
       onDictation,
       onError,
       orvimaApiKey,
-      pillMode,
       provider,
       providerKey,
     ]
@@ -475,7 +486,7 @@ export function WisprPill({
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         throw new Error("Microphone access is not available in this browser context.");
       }
-      if (pillMode === "call") {
+      if (voiceModeRef.current === "call") {
         callActiveRef.current = true;
       }
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -485,7 +496,7 @@ export function WisprPill({
           autoGainControl: true,
         },
       });
-      if (!mountedRef.current || (pillMode === "call" && !callActiveRef.current)) {
+      if (!mountedRef.current || (voiceModeRef.current === "call" && !callActiveRef.current)) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -532,7 +543,7 @@ export function WisprPill({
         mediaRecorderRef.current = null;
         cleanupAudioGraph();
         if (!mountedRef.current) return;
-        if (pillMode === "call" && !callActiveRef.current) {
+        if (voiceModeRef.current === "call" && !callActiveRef.current) {
           setState("idle");
           return;
         }
@@ -555,7 +566,7 @@ export function WisprPill({
         }
         setBars(nextBars);
 
-        if (callActiveRef.current && pillMode === "call") {
+        if (callActiveRef.current && voiceModeRef.current === "call") {
           analyser.getByteTimeDomainData(timeData);
           let sumSq = 0;
           for (let i = 0; i < timeData.length; i++) {
@@ -606,11 +617,25 @@ export function WisprPill({
     } finally {
       startingRef.current = false;
     }
-  }, [cleanupAudioGraph, onError, pillMode, stopListening]);
+  }, [cleanupAudioGraph, onError, stopListening]);
 
   useEffect(() => {
     startListeningRef.current = startListening;
   }, [startListening]);
+
+  const start = useCallback(
+    (next: VoiceMode) => {
+      if (state !== "idle") return;
+      voiceModeRef.current = next;
+      setCalling(next === "call");
+      void startListening();
+    },
+    [startListening, state]
+  );
+  const hangUp = useCallback(() => {
+    setCalling(false);
+    endCall();
+  }, [endCall]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -621,9 +646,9 @@ export function WisprPill({
         return;
       }
       e.preventDefault();
-      if (state === "idle") void startListening();
+      if (state === "idle") onShortcut();
       else if (state === "listening") {
-        if (callActiveRef.current) endCall();
+        if (callActiveRef.current) hangUp();
         else stopListening();
       } else if (state === "speaking") {
         stopSpeaking(callActiveRef.current);
@@ -631,184 +656,7 @@ export function WisprPill({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [endCall, startListening, state, stopListening, stopSpeaking]);
+  }, [hangUp, onShortcut, state, stopListening, stopSpeaking]);
 
-  const fmtTime = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
-  const nextMode = (): VoicePillMode =>
-    pillMode === "call" ? "converse" : pillMode === "converse" ? "dictate" : "call";
-  const modeLabel = pillMode === "call" ? "Call" : pillMode === "converse" ? "Talk" : "Dictate";
-
-  return (
-    <div className="mb-2 flex justify-center">
-      <div
-        className={`inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 backdrop-blur-2xl transition-all duration-200 ${
-          state === "listening"
-            ? "border-[#3b82f6]/75 bg-[#0b1326]/90 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
-            : state === "speaking"
-              ? "border-[#4ec9a0]/65 bg-[#0b1c1c]/85 shadow-[0_0_24px_rgba(78,201,160,0.28)]"
-              : state === "processing"
-                ? "border-[#818cf8]/60 bg-[#0e1120]/85 shadow-[0_8px_28px_rgba(0,0,0,0.45)]"
-                : "border-white/12 bg-[#0b0f1a]/75 shadow-[0_8px_28px_rgba(0,0,0,0.45)] hover:border-white/25"
-        }`}
-      >
-        {state === "idle" && (
-          <>
-            <button
-              type="button"
-              onClick={() => void startListening()}
-              title="Click or press Alt+V"
-              className="inline-flex items-center gap-2 rounded-full bg-[#3b82f6]/18 px-2.5 py-1 text-xs font-medium text-[#e6edf8] transition hover:bg-[#3b82f6]/30"
-            >
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#4ec9a0] opacity-60" />
-                <span
-                  className={`relative inline-flex h-2 w-2 rounded-full ${
-                    pillMode === "call" ? "bg-[#4ec9a0]" : "bg-[#3b82f6]"
-                  }`}
-                />
-              </span>
-              {pillMode === "call" ? (
-                <Phone className="h-3.5 w-3.5 text-[#4ec9a0]" />
-              ) : (
-                <Mic className="h-3.5 w-3.5 text-[#60a5fa]" />
-              )}
-              <span>
-                {pillMode === "call"
-                  ? "Call Orvima"
-                  : pillMode === "converse"
-                    ? "Talk to Orvima"
-                    : "Dictate"}
-              </span>
-            </button>
-
-            <div className="h-3.5 w-px bg-white/10" />
-
-            <button
-              type="button"
-              onClick={() => {
-                callActiveRef.current = false;
-                setPillMode(nextMode());
-              }}
-              className="rounded-full px-2 py-0.5 font-mono text-[10px] text-[#9aa4b8] hover:bg-white/10 hover:text-[#f4f6fa]"
-              title="Switch between Call (hands-free), Talk (manual), and Dictate"
-            >
-              {modeLabel}
-            </button>
-            <span className="hidden pr-1 font-mono text-[10px] text-[#5c667a] sm:inline">
-              Alt+V
-            </span>
-          </>
-        )}
-
-        {state === "listening" && (
-          <>
-            <span className="inline-flex items-center gap-1.5 pl-1 font-mono text-[11px] text-[#93c5fd]">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  speechDetected ? "animate-pulse bg-[#4ec9a0]" : "animate-pulse bg-[#ef4444]"
-                }`}
-              />
-              <span>{fmtTime}</span>
-            </span>
-
-            <div className="flex h-5 items-center gap-[3px] px-1" aria-label="Live microphone waveform">
-              {bars.map((val, idx) => (
-                <span
-                  key={idx}
-                  className="w-[3px] rounded-full bg-gradient-to-t from-[#3b82f6] to-[#7dd3fc] transition-[height] duration-75"
-                  style={{ height: `${Math.round(4 + val * 16)}px` }}
-                />
-              ))}
-            </div>
-
-            {pillMode === "call" ? (
-              <>
-                <button
-                  type="button"
-                  onClick={stopListening}
-                  className="rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-[#dbeafe] hover:bg-white/10"
-                  title="Send turn immediately"
-                >
-                  {speechDetected ? "Send" : "Listening..."}
-                </button>
-                <button
-                  type="button"
-                  onClick={endCall}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#ef4444]/85 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#ef4444]"
-                >
-                  <PhoneOff className="h-3 w-3" />
-                  <span>End</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={stopListening}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#3b82f6] px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90"
-              >
-                <Square className="h-2.5 w-2.5 fill-current" />
-                <span>Done</span>
-              </button>
-            )}
-          </>
-        )}
-
-        {state === "processing" && (
-          <div className="inline-flex items-center gap-2 px-2 py-0.5 text-xs text-[#c7d2fe]">
-            <Sparkles className="h-3.5 w-3.5 animate-spin text-[#818cf8]" />
-            <span className="font-mono text-[11px]">
-              {pillMode === "dictate" ? "Transcribing..." : "Thinking..."}
-            </span>
-            {callActiveRef.current && (
-              <button
-                type="button"
-                onClick={endCall}
-                className="ml-1 inline-flex items-center gap-1 rounded-full bg-[#ef4444]/80 px-2 py-0.5 font-mono text-[10px] text-white hover:bg-[#ef4444]"
-              >
-                <PhoneOff className="h-2.5 w-2.5" />
-                <span>End</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {state === "speaking" && (
-          <>
-            <div className="inline-flex items-center gap-2 pl-1 text-xs text-[#a7f3d0]">
-              <Volume2 className="h-3.5 w-3.5 animate-pulse text-[#4ec9a0]" />
-              <span className="font-mono text-[11px]">Orvima speaking</span>
-            </div>
-            {callActiveRef.current ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => stopSpeaking(true)}
-                  className="rounded-full border border-[#4ec9a0]/40 bg-[#4ec9a0]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#a7f3d0] hover:bg-[#4ec9a0]/25"
-                >
-                  Interrupt
-                </button>
-                <button
-                  type="button"
-                  onClick={endCall}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#ef4444]/85 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-white hover:bg-[#ef4444]"
-                >
-                  <PhoneOff className="h-3 w-3" />
-                  <span>End</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => stopSpeaking(false)}
-                className="inline-flex items-center gap-1 rounded-full border border-[#4ec9a0]/40 bg-[#4ec9a0]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#a7f3d0] hover:bg-[#4ec9a0]/25"
-              >
-                <Square className="h-2.5 w-2.5 fill-current" />
-                <span>Stop</span>
-              </button>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
+  return { state, calling, bars, elapsed, speechDetected, start, hangUp, finishTurn: stopListening, interrupt: () => stopSpeaking(true) };
 }
