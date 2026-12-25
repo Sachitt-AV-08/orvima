@@ -7,6 +7,7 @@ graphics card is never used and nothing is downloaded.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -189,6 +190,24 @@ def test_nothing_is_played_when_nothing_was_fetched(home, monkeypatch, player, p
     monkeypatch.setattr(media, "_yt_dlp", lambda *_a, **_k: _done(printed))
     assert media.music_play("https://y.test/v1") == {"ok": False, "error": "no audio file downloaded"}
     assert player == []
+
+
+@pytest.mark.skipif(shutil.which("yt-dlp") is None, reason="yt-dlp is not installed")
+def test_a_song_is_found_in_a_folder_with_other_letters(monkeypatch, tmp_path):
+    """The real yt-dlp, given a file on this computer. On Windows it drops letters it cannot print."""
+    monkeypatch.undo()
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+    folder = tmp_path / "सचिन"
+    folder.mkdir()
+    (tmp_path / "song.mp4").write_bytes(b"not really a song")
+    done = media._yt_dlp(
+        "--enable-file-urls", "--no-simulate", "--print", "after_move:filepath", "-o", str(folder / "%(id)s.%(ext)s"),
+        (tmp_path / "song.mp4").as_uri(),
+    )
+    assert done.returncode == 0, done.stderr
+    assert [p.name for p in folder.iterdir()] == ["song.mp4"]
+    assert Path(done.stdout.strip().splitlines()[-1]) == folder / "song.mp4", ascii(done.stdout)
 
 
 # ------------------------------------------------------------- 3D models ----
