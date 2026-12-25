@@ -378,7 +378,7 @@ def cmd_media(action: str) -> int:
     return 0 if done and host.get("cuda_available") else 1
 
 
-def cmd_colab(action: str) -> int:
+def cmd_colab(action: str, project: str = "") -> int:
     """Make pictures and clips on the owner's own Google Colab, or stop doing so."""
     from . import colab  # noqa: PLC0415
 
@@ -394,7 +394,7 @@ def cmd_colab(action: str) -> int:
         colab.switch(False)
         print("Colab is off. Pictures and clips are made on this computer.")
         return 0
-    told = colab.switch(True) if action == "on" else colab.status()
+    told = colab.switch(True, project) if action == "on" else colab.status()
     print("Colab: " + ("on" if told["on"] else "off"))
     if not told["ok"]:
         print(told["error"])
@@ -1085,6 +1085,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_colab = sub.add_parser("colab", help="make pictures and clips on your own Google Colab (free card only)")
     p_colab.add_argument("action", nargs="?", default="status", choices=("status", "on", "off", "stop"))
+    p_colab.add_argument("--project", default="", help="with on: the Google Cloud project to use")
 
     p_bench = sub.add_parser("bench", help="measure agent-loop task pass rate (no browser needed)")
     p_bench.add_argument("--json", action="store_true", help="machine-readable summary")
@@ -1168,7 +1169,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "media":
             return cmd_media(args.action)
         if args.command == "colab":
-            return cmd_colab(args.action)
+            return cmd_colab(args.action, args.project)
         if args.command == "live":
             return cmd_live(args.goal, voice=args.voice)
         if args.command == "every":

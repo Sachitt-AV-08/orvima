@@ -1213,7 +1213,8 @@ Off by default. `orvima colab on` sends `media_generate_image` and `media_genera
 own Google Colab, through Google's official endpoint. 3D models, voice and the AI itself stay where they are.
 
 1. Install Google's `gcloud` and sign in with the command that `orvima colab status` prints.
-2. Run `orvima colab on`. It switches on only once the sign-in works.
+2. Run `orvima colab on`. It switches on only once the sign-in works. To use another Google Cloud project than
+   the one your sign-in came with, add `--project NAME`.
 3. `orvima colab stop` gives the machine back; `orvima colab off` goes back to this computer.
 
 - **Free only.** Orvima asks for Colab's free T4 card. If your account is on a paid plan it opens nothing.

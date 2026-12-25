@@ -394,6 +394,15 @@ def test_the_project_goes_along_when_there_is_one(google, monkeypatch):
     assert {k.lower(): v for k, v in google.headers[-1].items()}["x-goog-user-project"] == "my-project"
 
 
+def test_the_chosen_project_wins_over_the_one_of_the_sign_in(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path))
+    monkeypatch.delenv("ORVIMA_COLAB_PROJECT", raising=False)
+    (tmp_path / "application_default_credentials.json").write_text('{"quota_project_id": "something-else"}')
+    colab._remember(project="orvima-colab-1")
+    assert colab._project() == "orvima-colab-1"
+
+
 def test_only_the_project_is_read_from_the_sign_in_file(monkeypatch, tmp_path):
     monkeypatch.delenv("ORVIMA_COLAB_PROJECT", raising=False)
     monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path))

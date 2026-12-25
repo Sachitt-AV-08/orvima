@@ -147,7 +147,7 @@ def _access_token(*, fresh: bool = False) -> str:
 
 def _project() -> str:
     """The Cloud project that the calls are counted against, or nothing."""
-    chosen = os.environ.get("ORVIMA_COLAB_PROJECT", "").strip()
+    chosen = os.environ.get("ORVIMA_COLAB_PROJECT", "").strip() or str(_state().get("project") or "")
     if not chosen:
         base = os.environ.get("CLOUDSDK_CONFIG") or (
             Path(os.environ.get("APPDATA", "")) / "gcloud" if os.name == "nt" else Path.home() / ".config" / "gcloud"
@@ -193,7 +193,7 @@ def _explain(code: str, text: str) -> ColabError:
     if code == "PERMISSION_DENIED":
         return ColabError(
             f"Google refused access to Colab. Sign in again with: {SIGN_IN} "
-            f"and, if that does not help, run: {ENABLE}", code)
+            f"and, if that does not help, run: {ENABLE}. If you have just done that, wait a few minutes.", code)
     if code == "FAILED_PRECONDITION":
         return ColabError("Colab has no free graphics card for you now, or today's free time is used up", code)
     if code == "RESOURCE_EXHAUSTED":
@@ -544,8 +544,13 @@ def status() -> dict[str, Any]:
     return told
 
 
-def switch(on: bool) -> dict[str, Any]:
-    """Send pictures and clips to Colab from now on, or stop doing so. It goes on only once the sign-in works."""
+def switch(on: bool, project: str = "") -> dict[str, Any]:
+    """Send pictures and clips to Colab from now on, or stop doing so. It goes on only once the sign-in works.
+
+    `project` is the Google Cloud project to use from now on, instead of the one the sign-in came with.
+    """
+    if project:
+        _remember(project=project)
     told = status() if on else {"ok": True}
     if told["ok"]:
         _remember(on=on)
