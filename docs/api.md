@@ -9,9 +9,9 @@ Every tool returns an envelope of the form `{"ok": true, ...}` on success and
 `verified` flag that is `true` only when the action was confirmed against the
 live DOM.
 
-- **Version:** Orvima `0.2.0` (package `__version__`); SaaS deploy API `0.1.0`.
+- **Version:** Orvima `0.4.0` (package `__version__`); SaaS deploy API `0.1.0`.
 - **Transport:** `orvima mcp` serves stdio MCP; `orvima serve` serves the HTTP
-  API + dashboard at `http://127.0.0.1:8301`; the SaaS deploy API is a
+  API, Orvima Chat and the control page at `http://127.0.0.1:8301`; the SaaS deploy API is a
   separate FastAPI app (`orvima.saas_api`).
 - **Authentication:** The stdio MCP server runs under the caller's account and has
   no per-call auth. `orvima mcp --watch` also serves the approval page and the
@@ -1127,6 +1127,11 @@ order (Jev's `user_requested` semantics):
 | `/api/sessions/{id}/result` | GET | Outcome of last run |
 | `/api/sessions/{id}/tools` | POST | Run one browse tool directly (token-guarded) |
 | `/api/sessions/{id}/control` | POST | pause / resume / cancel (token-guarded) |
+| `/` | GET | Orvima Chat. The control page is at `/control` |
+| `/api/media/generate` | POST | make a `3d`, `image` or `video` from `prompt` (token-guarded). Without `forma_code`, Orvima's own AI writes the 3D model |
+| `/api/media/files/{name}` | GET | fetch something that was made (owner only) |
+| `/api/keys` | GET | which free AI keys are saved; never the keys themselves (owner only) |
+| `/api/keys/{name}` | POST, DELETE | save and try a key, or remove it (owner only) |
 | `/api/approvals` | GET | Pending approval queue (`?gate=1` includes gate health) |
 | `/api/approvals/{id}` | POST | Resolve an approval (token-guarded) |
 | `/api/gate/stats` | GET | Gate health + stats |

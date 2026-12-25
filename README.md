@@ -105,6 +105,8 @@ python packaging/laptop/build.py
 
 It is not signed, so Windows warns about an unknown publisher the first time. Other programs on your computer cannot use its server or give a yes: that takes a password made each time it starts, which only its window has.
 
+3D models work straight away: the first one fetches [Forma](https://github.com/wrong-nebula/forma), a free 3D tool of half a megabyte. Pictures and clips need the [picture engine](#pictures-and-clips) in a Python on the same computer, which the app finds by itself.
+
 To connect an AI app to it without Python, use `orvima-cli.exe` from its folder in place of `orvima` below.
 
 ## Connect your AI app

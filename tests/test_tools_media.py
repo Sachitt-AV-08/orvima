@@ -341,6 +341,7 @@ def computer(monkeypatch):
         full = {"cuda_available": True, "vram_total_mb": 8192, "has_diffusers": True, "has_ffmpeg": True, **host}
         monkeypatch.setattr(media, "media_capabilities", lambda worker_url="": {"host": full, "worker_url": None})
         monkeypatch.setattr(picture_engine, "ready", lambda: models)
+        monkeypatch.setattr(media, "_make_room_on_the_card", lambda _free: None)
         monkeypatch.setattr(
             picture_engine, "run", lambda request: asked.append(request) or {"ok": True, "file": request["out"]})
         return asked

@@ -59,10 +59,10 @@ export default function Made({ thing, base, password }: { thing: MadeThing; base
       ) : !src ? (
         <div className="made-wait" />
       ) : thing.kind === "video" ? (
-        <video src={src} controls autoPlay loop muted playsInline />
+        <video src={src} controls autoPlay loop muted playsInline onLoadedData={bringUp} />
       ) : (
         /* eslint-disable-next-line @next/next/no-img-element */
-        <img src={src} alt={thing.title} />
+        <img src={src} alt={thing.title} onLoad={bringUp} />
       )}
       {!gone && (
         <div className="acts">
@@ -78,6 +78,12 @@ export default function Made({ thing, base, password }: { thing: MadeThing; base
       )}
     </figure>
   );
+}
+
+/** It arrives after the words, so the chat has to move up once more to show all of it. */
+function bringUp(e: { currentTarget: HTMLElement }) {
+  const log = e.currentTarget.closest(".log");
+  if (log && log.scrollHeight - log.scrollTop - log.clientHeight < 760) log.scrollTo({ top: log.scrollHeight });
 }
 
 async function get(url: string, password: string, signal?: AbortSignal): Promise<Blob> {

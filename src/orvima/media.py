@@ -685,6 +685,32 @@ def _turntable(code: str, parts: list[str], script: Path, frames: int = 48) -> P
     return out
 
 
+def _make_room_on_the_card(free_mb: int, needed_mb: int = 5000) -> None:
+    """Ask Ollama to put down the model it keeps loaded after a chat. It picks it up again by itself."""
+    if free_mb >= needed_mb:
+        return
+    import time  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    ollama = "http://127.0.0.1:11434/api"
+
+    def loaded() -> list[str]:
+        with urllib.request.urlopen(f"{ollama}/ps", timeout=2) as r:
+            return [str(m["name"]) for m in json.loads(r.read()).get("models") or [] if m.get("size_vram")]
+
+    try:
+        for name in loaded():
+            body = json.dumps({"model": name, "keep_alive": 0}).encode()
+            with urllib.request.urlopen(f"{ollama}/generate", data=body, timeout=10):
+                pass
+        for _ in range(20):
+            if not loaded():
+                return
+            time.sleep(0.25)
+    except (OSError, ValueError, KeyError):
+        return  # no Ollama here, or it is busy; the engine says so itself if there is too little room
+
+
 def _from_graphics_card(kind: str, prompt: str, width: int, height: int, seed: int, caps: dict) -> dict:
     from . import picture_engine  # noqa: PLC0415
 
@@ -710,6 +736,7 @@ def _from_graphics_card(kind: str, prompt: str, width: int, height: int, seed: i
                     "For a drawing of a solid object, pass Forma code as forma_code instead.",
             "capabilities": caps,
         }
+    _make_room_on_the_card(int(host.get("vram_free_mb") or 0))
     limit = 1024 if kind == "image" else 640
     out = _media_file(".png" if kind == "image" else ".mp4")
     made = picture_engine.run({

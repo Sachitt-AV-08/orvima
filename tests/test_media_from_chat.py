@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import subprocess
 from pathlib import Path
@@ -167,10 +168,29 @@ def test_only_the_owner_can_fetch_it(home, monkeypatch):
 def test_a_tampered_3d_tool_is_not_used(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(media.shutil, "which", lambda name: "node" if name == "node" else None)
-    monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_k: __import__("io").BytesIO(b"something else"))
+    monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_k: io.BytesIO(b"something else"))
     with pytest.raises(RuntimeError, match="not arrive as expected"):
         media.fetch_forma()
     assert not (tmp_path / ".orvima" / "tools").exists()
+
+
+def test_ollama_is_asked_to_make_room_only_when_the_card_is_full(monkeypatch):
+    held, asked = ["small:1b"], []
+
+    def urlopen(url, data=None, timeout=0):
+        asked.append(url)
+        if data:
+            assert json.loads(data) == {"model": "small:1b", "keep_alive": 0}
+            held.clear()
+        return io.BytesIO(json.dumps({"models": [{"name": n, "size_vram": 5} for n in held]}).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    media._make_room_on_the_card(6000)
+    assert asked == []
+    media._make_room_on_the_card(600)
+    assert held == [] and len(asked) == 3
+    monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_k: (_ for _ in ()).throw(OSError("no Ollama")))
+    media._make_room_on_the_card(600)
 
 
 def test_the_picture_engine_can_live_in_another_python(monkeypatch):
