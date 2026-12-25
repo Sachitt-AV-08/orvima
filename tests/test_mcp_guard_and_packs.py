@@ -131,6 +131,7 @@ def test_mcp_server_serve_registers_all_and_runs_loop(monkeypatch) -> None:
 def test_proxy_run_stdio_proxy_roundtrip(tmp_path: Path, monkeypatch) -> None:
     import io
     import json
+    import threading
 
     from orvima import proxy
 
@@ -146,9 +147,12 @@ def test_proxy_run_stdio_proxy_roundtrip(tmp_path: Path, monkeypatch) -> None:
         def __init__(self):
             self.written: list[str] = []
             self.closed = False
+            self.asked = threading.Event()
 
         def write(self, data: str) -> None:
             self.written.append(data)
+            if '"id"' in data:
+                self.asked.set()
 
         def flush(self) -> None:
             pass
@@ -157,13 +161,17 @@ def test_proxy_run_stdio_proxy_roundtrip(tmp_path: Path, monkeypatch) -> None:
             self.closed = True
 
     class FakeStdout:
+        def __init__(self, stdin: FakeStdin) -> None:
+            self.stdin = stdin
+
         def readline(self) -> str:
+            self.stdin.asked.wait(10)  # nobody answers before being asked
             return next(downstream_replies, "")
 
     class FakeProc:
         def __init__(self, *args, **kwargs):
             self.stdin = FakeStdin()
-            self.stdout = FakeStdout()
+            self.stdout = FakeStdout(self.stdin)
             self.returncode = 0
 
         def wait(self, timeout=None):

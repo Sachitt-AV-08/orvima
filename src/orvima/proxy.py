@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import json
 import os
+import queue
+import shutil
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -52,6 +55,8 @@ class ProxyBridge:
         session_id: str = "proxy",
     ) -> None:
         self.session_id = session_id
+        #: The approval page's address, without its token, when `orvima proxy --watch` serves one.
+        self.approval_page = ""
         self._lock = threading.Lock()
         self._seq = 0
         if gate is not None:
@@ -150,6 +155,8 @@ class ProxyBridge:
             )
             if req_id is None:
                 return None
+            if self.approval_page:
+                self.gate.request_approval(self.session_id, tool_name, args, res)
             return _tool_error_response(
                 req_id,
                 {
@@ -160,6 +167,13 @@ class ProxyBridge:
                     "reason": res.reason,
                     "degraded": res.degraded,
                     "trace_id": self.trace_writer.trace_id if self.trace_writer else None,
+                    "hint": (
+                        f"Orvima held this and nothing was done. Ask the user to approve it at {self.approval_page} "
+                        "(they need the link Orvima printed when it started), then make the same call again."
+                        if self.approval_page
+                        else "Orvima held this and nothing was done. Nobody can approve it yet: ask the user to start "
+                        "it as `orvima proxy --watch -- ...`, which gives them an approval page."
+                    ),
                 },
             )
 
@@ -187,56 +201,135 @@ class ProxyBridge:
             self._emit("run.end", {"outcome": outcome, "steps": self._seq})
 
 
-def run_stdio_proxy(command: Sequence[str], *, trace_dir: str | Path | None = None) -> int:
+def _serve_approvals(bridge: ProxyBridge, port: int) -> None:
+    from .agent import Session  # noqa: PLC0415
+    from .mcp_server import _start_watch_dashboard  # noqa: PLC0415
+
+    sess = Session(id=uuid.uuid4().hex, mode="real", browser=None)
+    bridge.session_id = sess.id
+    _start_watch_dashboard(sess, bridge, port=port)  # type: ignore[arg-type]
+
+
+def run_stdio_proxy(
+    command: Sequence[str], *, trace_dir: str | Path | None = None, watch: bool = False, watch_port: int = 8301
+) -> int:
     """Spawn `command` as a downstream stdio MCP server and proxy JSON-RPC lines."""
     if not command:
         raise ValueError("proxy requires a downstream command, e.g.: orvima proxy -- npx @playwright/mcp")
 
-    proc = subprocess.Popen(
-        list(command),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=sys.stderr,
-        text=True,
-        encoding="utf-8",
-        bufsize=1,
-    )
+    for stream in (sys.stdin, sys.stdout):
+        if hasattr(stream, "reconfigure"):  # Windows otherwise reads and writes its own code page
+            stream.reconfigure(encoding="utf-8")
+    try:
+        # npx and its like are .cmd files on Windows, which only start by their full path.
+        proc = subprocess.Popen(
+            [shutil.which(command[0]) or command[0], *command[1:]],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=sys.stderr,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+    except FileNotFoundError:
+        raise RuntimeError(f"there is no program {command[0]!r} here. Install it, or check the name") from None
     assert proc.stdin is not None and proc.stdout is not None
     bridge = ProxyBridge(trace_dir=trace_dir)
+    if watch:
+        _serve_approvals(bridge, watch_port)
+
+    asking, telling = threading.Lock(), threading.Lock()
+    waiting: dict[Any, queue.Queue] = {}
+    ended = threading.Event()
+
+    def _to_host(msg: Any) -> None:
+        with telling:
+            sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+    def _listen() -> None:
+        """Answers go to whoever asked. The rest, such as progress and questions of the server's own, to the host."""
+        for line in iter(proc.stdout.readline, ""):
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue  # some servers print a greeting there
+            if not isinstance(msg, (dict, list)):
+                continue
+            asked = waiting.get(str(msg.get("id"))) if isinstance(msg, dict) and "method" not in msg else None
+            if asked is not None:
+                asked.put(msg)
+            else:
+                _to_host(msg)
+        ended.set()
+        for asked in list(waiting.values()):
+            asked.put(None)
 
     def _forward(msg: dict[str, Any]) -> dict[str, Any] | None:
-        proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
-        proc.stdin.flush()
-        if "id" not in msg or msg["id"] is None:
+        wants_answer = msg.get("id") is not None and "method" in msg
+        answer: queue.Queue = queue.Queue()
+        if wants_answer:
+            waiting[str(msg["id"])] = answer
+        try:
+            with asking:
+                proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+                proc.stdin.flush()
+            if ended.is_set():
+                answer.put(None)
+        except (OSError, ValueError):
+            answer.put(None)
+        if not wants_answer:
             return None
-        while True:
-            line = proc.stdout.readline()
-            if not line:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": msg["id"],
-                    "error": {"code": -32000, "message": "downstream MCP server closed stdout"},
-                }
-            line = line.strip()
-            if not line:
-                continue
-            return json.loads(line)
+        reply = answer.get()
+        waiting.pop(str(msg["id"]), None)
+        return reply or {
+            "jsonrpc": "2.0",
+            "id": msg["id"],
+            "error": {"code": -32000, "message": "downstream MCP server closed stdout"},
+        }
 
+    requests: queue.Queue = queue.Queue()
+
+    def _work() -> None:
+        """Requests in turn, beside the reading: a tool may have its server ask the host something and wait for it."""
+        while (msg := requests.get()) is not None:
+            try:
+                reply = bridge.handle_message(msg, _forward)
+            except Exception as exc:  # noqa: BLE001 - one odd request must not end the others
+                reply = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": f"not sent: {exc}"}}
+            if reply is not None:
+                _to_host(reply)
+
+    threading.Thread(target=_listen, daemon=True).start()
+    worker = threading.Thread(target=_work, daemon=True)
+    worker.start()
     try:
         for raw in sys.stdin:
-            raw = raw.strip()
-            if not raw:
+            if not raw.strip():
                 continue
-            msg = json.loads(raw)
-            reply = bridge.handle_message(msg, _forward)
-            if reply is not None:
-                sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
-                sys.stdout.flush()
+            try:
+                told = json.loads(raw)
+            except ValueError:
+                _to_host({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "that was not JSON"}})
+                continue
+            for msg in told if isinstance(told, list) else [told]:
+                if not isinstance(msg, dict):
+                    continue
+                if "method" in msg and msg.get("id") is not None:
+                    requests.put(msg)
+                else:
+                    bridge.handle_message(msg, _forward)
     finally:
+        requests.put(None)
+        worker.join(30)  # what was already asked for
         bridge.close("done")
         try:
             proc.stdin.close()
         except Exception:
             pass
-        proc.wait(timeout=5)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
     return int(proc.returncode or 0)
