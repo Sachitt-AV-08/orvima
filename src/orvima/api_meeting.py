@@ -84,8 +84,10 @@ def register_meeting_routes(app: FastAPI) -> None:
         return {"ok": True, "meetings": meeting.recent()}
 
     @app.get("/api/meeting/{meeting_id}", dependencies=owner)
-    def get_meeting(meeting_id: str) -> dict:
-        return {"ok": True, "meeting": _find(meeting_id).public()}
+    def get_meeting(meeting_id: str, rev: int = 0) -> dict:
+        """The whole meeting, or only its number when `rev` is what the caller has. A phone asks on a battery."""
+        found = _find(meeting_id)
+        return {"ok": True, "rev": rev} if rev and rev == found.rev else {"ok": True, "meeting": found.public()}
 
     @app.post("/api/meeting/{meeting_id}/heard", dependencies=owner)
     def heard(
@@ -93,6 +95,7 @@ def register_meeting_routes(app: FastAPI) -> None:
         file: Annotated[UploadFile, File()],
         who: Annotated[Literal["room", "call"], Form()] = "room",
         at: Annotated[float | None, Form()] = None,
+        piece: Annotated[str, Form(max_length=64)] = "",
     ) -> dict:
         found = _find(meeting_id)
         if found.status != "listening":
@@ -101,7 +104,7 @@ def register_meeting_routes(app: FastAPI) -> None:
         if len(raw) > MAX_SOUND:
             raise HTTPException(status_code=413, detail="this piece of sound is too long")
         try:
-            return {"ok": True, "line": found.heard(raw, who, at)}
+            return {"ok": True, "line": found.heard(raw, who, at, piece)}
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -394,6 +394,8 @@ class Meeting:
         self._hushes = 0
         self._called_until = 0.0
         self._spoken: list[tuple[float, str]] = []
+        self._pieces: dict[str, dict[str, Any] | None] = {}
+        self._taking = threading.Lock()
         for draft in self.drafts:
             if draft["state"] == "waiting" and draft["note"] == _SENDING:
                 draft["note"] = _UNCLEAR  # Orvima was closed in the middle of it
@@ -441,8 +443,21 @@ class Meeting:
 
     # ------------------------------------------------------- what comes in --
 
-    def heard(self, raw: bytes, who: str, at: float | None = None) -> dict[str, Any] | None:
-        """Write down one piece of sound. ValueError when it is not sound."""
+    def heard(self, raw: bytes, who: str, at: float | None = None, piece: str = "") -> dict[str, Any] | None:
+        """Write down one piece of sound. ValueError when it is not sound.
+
+        A phone that lost the answer sends the same `piece` again. That is one sentence, not two.
+        """
+        if not piece:
+            return self._heard(raw, who, at)
+        with self._taking:
+            if piece not in self._pieces:
+                self._pieces[piece] = self._heard(raw, who, at)
+                if len(self._pieces) > 100:
+                    self._pieces.pop(next(iter(self._pieces)))
+            return self._pieces[piece]
+
+    def _heard(self, raw: bytes, who: str, at: float | None) -> dict[str, Any] | None:
         try:
             words, loudest, seconds = _hear(raw)
         except ValueError:

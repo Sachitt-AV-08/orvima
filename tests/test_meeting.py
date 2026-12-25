@@ -466,3 +466,32 @@ def test_two_threads_never_think_for_one_meeting(nila):
     m = _start(LINES)
     names = [t.name for t in threading.enumerate() if t.name == f"meeting-{m.id[:8]}"]
     assert len(names) == 1
+
+
+def test_a_phone_that_has_the_newest_meeting_is_not_sent_it_again(nila, monkeypatch):
+    monkeypatch.setenv("ORVIMA_API_TOKEN", "owner-token")
+    client = TestClient(create_app())
+    m = _start(LINES)
+    m.end()
+    _wait(lambda: m._worker is None)
+    path = f"/api/meeting/{m.id}"
+    assert client.get(path, params={"rev": m.rev}).status_code == 401
+    client.headers["X-Orvima-Token"] = "owner-token"
+    assert client.get(path, params={"rev": m.rev}).json() == {"ok": True, "rev": m.rev}
+    assert client.get(path, params={"rev": m.rev - 1}).json()["meeting"]["rev"] == m.rev
+    assert client.get(path).json()["meeting"]["rev"] == m.rev
+
+
+def test_a_piece_of_sound_sent_twice_is_one_line(nila, monkeypatch):
+    monkeypatch.setenv("ORVIMA_API_TOKEN", "owner-token")
+    client = TestClient(create_app(), headers={"X-Orvima-Token": "owner-token"})
+    base = f"/api/meeting/{client.post('/api/meeting', json={}).json()['meeting']['id']}"
+    nila.words = LINES[0]
+
+    def post(piece):
+        file = {"file": ("a.wav", _wav())}
+        return client.post(f"{base}/heard", files=file, data={"piece": piece} if piece else {}).json()["line"]["id"]
+
+    with ThreadPoolExecutor(4) as several:  # the first may still be at work when the phone tries again
+        assert len(set(several.map(post, ["one"] * 4))) == 1
+    assert len({post("one"), post("two"), post(""), post("")}) == 4
