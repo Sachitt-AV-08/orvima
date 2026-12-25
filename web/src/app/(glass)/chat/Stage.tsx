@@ -1,5 +1,6 @@
 "use client";
 
+import Made, { type MadeThing } from "./Made";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 
@@ -13,6 +14,7 @@ export interface GeneratedArtifact {
   openUrl?: string;
   content?: string;
   meta?: string;
+  made?: MadeThing;
 }
 
 export interface LiveApproval {
@@ -198,6 +200,7 @@ export default function Stage({
                 )}
               </div>
             )}
+            {artifact.made && <Made thing={artifact.made} base={base} password={orvimaApiKey.trim()} />}
             {artifact.kind === "image" && artifact.url && (
               <div className="win">
                 {/* eslint-disable-next-line @next/next/no-img-element */}

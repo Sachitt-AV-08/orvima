@@ -187,6 +187,8 @@ class MediaGenerateRequest(BaseModel):
     worker_url: str = ""
     caller_capabilities: dict | None = None
     prefer: str = "auto"
+    provider: str = "auto"  # the AI that writes a 3D model
+    model: str = ""
 
 
 class UserRegisterRequest(BaseModel):

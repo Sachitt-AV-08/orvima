@@ -410,6 +410,7 @@ def test_the_engine_runs_in_a_process_of_its_own(monkeypatch):
         return _done('loading...\n{"ok": true, "file": "fox.png"}\n')
 
     monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(picture_engine, "python", lambda: sys.executable)
     assert picture_engine.run({"kind": "image", "prompt": "लोमड़ी"}) == {"ok": True, "file": "fox.png"}
     assert seen["command"] == [sys.executable, "-m", "orvima.picture_engine"]
     assert json.loads(seen["input"])["prompt"] == "लोमड़ी" and seen["encoding"] == "utf-8"

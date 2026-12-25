@@ -92,6 +92,21 @@ Sentinel checks each step before it happens. Reading a page or typing a word goe
 
 Sentinel follows rules, so it is wrong in both directions: it will hold some harmless clicks and can miss a risky one. It also only sees actions that go through Orvima. Do not use it for anything you cannot undo.
 
+## The laptop app (Windows)
+
+Orvima in a window of its own, with an icon by the clock. It needs no Python and no administrator, and it uses the Edge or Chrome you already have. Closing the window leaves it running, so standing jobs carry on. Quit is on the icon.
+
+There is no download yet. To build the installer you need [Inno Setup](https://jrsoftware.org/isinfo.php):
+
+```bash
+pip install ".[app,mcp,voice]" yt-dlp pyinstaller
+python packaging/laptop/build.py
+```
+
+It is not signed, so Windows warns about an unknown publisher the first time. Other programs on your computer cannot use its server or give a yes: that takes a password made each time it starts, which only its window has.
+
+To connect an AI app to it without Python, use `orvima-cli.exe` from its folder in place of `orvima` below.
+
 ## Connect your AI app
 
 **Claude Desktop** (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows):
@@ -186,7 +201,8 @@ orvima [--browser {chrome,msedge,brave,chromium}] [--attach CDP_URL] [--headless
 ```
 
 - `orvima demo` - offline tour.
-- `orvima serve` - local API + UI at `http://127.0.0.1:8301`.
+- `orvima serve` - Orvima Chat in your browser at `http://127.0.0.1:8301`, with the control page at `/control` and the API.
+- `orvima app` - the same chat in a window of its own (`pip install -e ".[app]"`).
 - `orvima mcp` - stdio MCP server (`--mode {demo,real}`).
 - `orvima run "goal"` - headless agent loop (`--mode`, `--max-steps`).
 - `orvima keys add gemini` - save a free AI key (`gemini`, `nvidia`, `openrouter` or `kilo`), typed hidden. `orvima keys test` checks every model.
@@ -212,7 +228,7 @@ Attach to a browser you already have running:
 orvima --attach http://127.0.0.1:9222 mcp
 ```
 
-`orvima serve` opens a local dashboard at `http://127.0.0.1:8301` where you can watch the work live. With `ORVIMA_API_TOKEN` set, you can also pause it and approve steps.
+`orvima serve` also has a control page at `http://127.0.0.1:8301/control` where you can watch the work live. With `ORVIMA_API_TOKEN` set, you can also pause it and approve steps.
 
 For jobs Orvima runs by itself, save a free AI key with `orvima keys add gemini`, or use any OpenAI-compatible endpoint:
 

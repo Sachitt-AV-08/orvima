@@ -311,6 +311,23 @@ def run(*, hidden: bool = False) -> int:
     return 0
 
 
+def _no_black_windows() -> None:
+    """Helpers such as ffmpeg are console programs. Without this, each one would flash a window of its own."""
+    if os.name != "nt":
+        return
+    import subprocess  # noqa: PLC0415
+
+    start = subprocess.Popen.__init__
+    chosen = subprocess.CREATE_NEW_CONSOLE | subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW
+
+    def quiet(self: Any, *args: Any, **kw: Any) -> None:
+        if not kw.get("creationflags", 0) & chosen:
+            kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NO_WINDOW
+        start(self, *args, **kw)
+
+    subprocess.Popen.__init__ = quiet  # type: ignore[method-assign]
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) >= 2 and argv[0] == "-m":
@@ -320,6 +337,7 @@ def main(argv: list[str] | None = None) -> int:
         runpy.run_module(argv[1], run_name="__main__", alter_sys=True)
         return 0
     _write_to_a_file()
+    _no_black_windows()
     run(hidden="--hidden" in argv)
     # Threads of a browser or a voice that is still ending must not keep a closed app alive.
     logging.shutdown()

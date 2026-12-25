@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, IconName, Ring } from "./icons";
+import Made, { type MadeThing } from "./Made";
 import Keys, { type KeyState } from "./Keys";
 import Stage, { GeneratedArtifact, LiveApproval } from "./Stage";
 import { useVoice } from "./useVoice";
@@ -39,7 +40,32 @@ interface ChatMessage {
   meta?: string;
   artifactUrl?: string;
   artifactHtmlUrl?: string;
+  made?: MadeThing;
+  /** What it is busy with, while there is no answer yet. */
+  wait?: string;
+  /** For a failure: what to send to try again, and whether Settings can help. */
+  again?: { text: string; mode: ChatMode; media: MediaKind };
+  settings?: boolean;
 }
+
+/** Something that went wrong, with the server's status if it gave one. */
+class Trouble extends Error {
+  constructor(message: string, readonly status = 0) {
+    super(message);
+  }
+}
+
+/** The server's own words for what went wrong. */
+function trouble(res: Response, data: { detail?: unknown; error?: unknown }): Trouble {
+  const said = [data.detail, data.error].find((w) => typeof w === "string" && w.trim());
+  return new Trouble(said ? String(said).trim() : "", res.status);
+}
+
+const WAITS: Record<string, string> = {
+  "3d": "Building it, then looking it over from every side. About 20 seconds.",
+  image: "Making the picture. This can take a minute or two.",
+  video: "Making the clip. This can take a few minutes.",
+};
 
 interface ChatThread {
   id: string;
@@ -683,7 +709,7 @@ export default function OrvimaChatPage() {
     await syncApprovals();
   }
 
-  function troubleText(msg: string) {
+  function troubleText(msg: string, status = 0) {
     if (/failed to fetch|networkerror|load failed/i.test(msg))
       return onThisComputer
         ? home
@@ -692,9 +718,12 @@ export default function OrvimaChatPage() {
         : onPublicServer
           ? "Orvima’s public server isn’t answering right now. Try again in a minute, or run Orvima on your own computer."
           : `I can’t reach Orvima at ${normalizedBackend}. Check the address in Settings.`;
-    if (home && /401|403/.test(msg)) return "Orvima was restarted since this window opened. Close it and open Orvima again.";
-    if (/token|401|403/i.test(msg)) return "Orvima wants its password. Add it in Settings, under Password.";
-    return `That didn’t work: ${msg}`;
+    if (status === 401 || status === 403)
+      return home
+        ? "Orvima was restarted since this window opened. Close it and open Orvima again."
+        : "Orvima wants its password. Add it in Settings, under Password.";
+    if (!msg) return "Something went wrong inside Orvima, and it didn’t say what. Try again.";
+    return `${msg[0].toUpperCase()}${msg.slice(1)}${/[.!?]$/.test(msg) ? "" : "."}`;
   }
 
   function stopStreaming() {
@@ -727,6 +756,7 @@ export default function OrvimaChatPage() {
       role: "assistant",
       content: "",
       ts: nowTs,
+      wait: targetMode === "media" ? WAITS[targetMedia] : undefined,
     };
 
     const historyMsgs = activeThread.messages
@@ -760,38 +790,31 @@ export default function OrvimaChatPage() {
           method: "POST",
           headers,
           signal: controller.signal,
-          body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto" }),
+          body: JSON.stringify({ kind: targetMedia, prompt: promptText, prefer: "auto", provider, model: selectedModel }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.ok === false) {
-          throw new Error(data.detail || data.error || `HTTP ${res.status}`);
-        }
-        const artUrl = data.url ? String(data.url) : undefined;
-        const summary = [
-          `Here’s your ${targetMedia === "3d" ? "3D model" : targetMedia === "video" ? "clip" : targetMedia}.`,
-          data.path ? `It’s saved at \`${data.path}\`` : "",
-          data.forma_code ? `\n\`\`\`python\n${data.forma_code}\n\`\`\`` : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
-
+        if (data.reason === "needs_forma_code")
+          throw new Trouble("This Orvima is too old to make 3D models from a chat. Update it, and try again.");
+        if (!res.ok || data.ok === false) throw trouble(res, data);
+        const own = (u: unknown) => (typeof u === "string" && u.startsWith("/api/media/files/") ? u : undefined);
+        const shown = own(targetMedia === "3d" ? data.preview_url : data.url);
+        if (!shown) throw new Trouble("Orvima made it, but sent it back in a way this page can’t show.");
+        const thing: MadeThing = {
+          kind: targetMedia === "image" || targetMedia === "video" ? targetMedia : "3d",
+          title: promptText.slice(0, 80),
+          url: shown,
+          modelUrl: own(targetMedia === "3d" ? data.url : data.model_url),
+        };
+        const called = thing.kind === "3d" ? "3D model" : thing.kind === "video" ? "clip" : "picture";
+        const summary = data.note
+          ? `Here’s your ${called}. I built it out of 3D shapes, because ${data.note}.`
+          : `Here’s your ${called}.`;
         updateThread(threadId, (t) => ({
           ...t,
-          messages: t.messages.map((m) =>
-            m.id === asstId
-              ? { ...m, content: summary, meta: "made" }
-              : m
-          ),
+          messages: t.messages.map((m) => (m.id === asstId ? { ...m, content: summary, meta: "made", made: thing } : m)),
         }));
-        setArtifact({
-          id: `media-${Date.now()}`,
-          title: promptText.slice(0, 44),
-          kind: targetMedia === "image" || targetMedia === "video" || targetMedia === "voice" ? targetMedia : "3d",
-          url: artUrl,
-          content: artUrl ? undefined : data.forma_code || JSON.stringify(data, null, 2),
-        });
+        setArtifact({ id: `media-${Date.now()}`, title: thing.title, kind: thing.kind, made: thing });
         setDrawerTab("artifact");
-        setDrawerOpen(true);
         return;
       }
 
@@ -812,9 +835,7 @@ export default function OrvimaChatPage() {
           body: bodyJson,
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.detail || data.error || `HTTP ${res.status}`);
-        }
+        if (!res.ok) throw trouble(res, data);
         const out = describeDeviceRun(data);
         updateThread(threadId, (t) => ({
           ...t,
@@ -843,10 +864,7 @@ export default function OrvimaChatPage() {
       });
 
       if (!res.ok || !res.body) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(
-errData.detail || `HTTP ${res.status}`
-        );
+        throw trouble(res, await res.json().catch(() => ({})));
       }
 
       const reader = res.body.getReader();
@@ -947,6 +965,7 @@ errData.detail || `HTTP ${res.status}`
         return;
       }
       const msg = err instanceof Error ? err.message : String(err);
+      const status = err instanceof Trouble ? err.status : 0;
       updateThread(threadId, (t) => ({
         ...t,
         messages: t.messages.map((m) =>
@@ -954,7 +973,9 @@ errData.detail || `HTTP ${res.status}`
             ? {
                 ...m,
                 role: "error",
-                content: troubleText(msg),
+                content: troubleText(msg, status),
+                again: { text: promptText, mode: targetMode, media: targetMedia },
+                settings: status === 503 || (!home && (status === 401 || status === 403 || /fetch|network/i.test(msg))),
               }
             : m
         ),
@@ -963,6 +984,16 @@ errData.detail || `HTTP ${res.status}`
       abortRef.current = null;
       setStreaming(false);
     }
+  }
+
+  /** Send the same thing once more, in place of the try that failed. */
+  function tryAgain(failed: ChatMessage) {
+    if (!failed.again || streaming) return;
+    updateThread(activeThread.id, (t) => {
+      const at = t.messages.findIndex((m) => m.id === failed.id);
+      return { ...t, messages: t.messages.filter((_, i) => i !== at && i !== at - 1) };
+    });
+    sendPrompt(failed.again.text, failed.again.mode, failed.again.media);
   }
 
   function cancelHold() {
@@ -1334,12 +1365,16 @@ errData.detail || `HTTP ${res.status}`
                       {m.content ? (
                         <MessageBody content={m.content} onPreviewHtml={openHtmlArtifact} />
                       ) : (
-                        <div className="dots" role="status" aria-label="Orvima is thinking">
-                          <i />
-                          <i />
-                          <i />
+                        <div className="busy" role="status">
+                          <div className="dots" aria-label="Orvima is thinking">
+                            <i />
+                            <i />
+                            <i />
+                          </div>
+                          {m.wait && <small>{m.wait}</small>}
                         </div>
                       )}
+                      {m.made && <Made thing={m.made} base={normalizedBackend} password={orvimaApiKey.trim()} />}
                       {(m.artifactUrl || m.artifactHtmlUrl) && (
                         <div className="acts">
                           {m.artifactHtmlUrl && (
@@ -1356,9 +1391,16 @@ errData.detail || `HTTP ${res.status}`
                       )}
                       {m.role === "error" && (
                         <div className="acts">
-                          <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
-                            Open Settings
-                          </button>
+                          {m.again && (
+                            <button type="button" className="btn k" disabled={streaming} onClick={() => tryAgain(m)}>
+                              Try again
+                            </button>
+                          )}
+                          {(m.settings || !m.again) && (
+                            <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
+                              Open Settings
+                            </button>
+                          )}
                         </div>
                       )}
                       {m.role === "assistant" && m.content && !(streaming && m.content === lastText) && (
@@ -1637,7 +1679,7 @@ errData.detail || `HTTP ${res.status}`
             <div className="col">
               <span>
                 <b>Free AI keys</b>
-                <small>One is enough. With more, Orvima moves on when one is busy. They’re saved on this computer only.</small>
+                <small>One is enough. With more, Orvima moves on when one is busy. They’re saved on this computer only. Free services may keep what you send them, so leave out anything private.</small>
               </span>
               <Keys home={home} password={orvimaApiKey.trim()} keys={keys} onChange={loadKeys} />
             </div>

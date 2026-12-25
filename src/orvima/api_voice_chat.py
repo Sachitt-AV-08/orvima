@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from .api_access import is_owner
 from .api_schemas import (
@@ -77,6 +79,16 @@ def _ask_pool(pool: Any, msgs: list[dict[str, str]]) -> str:
     return str(pool.ask(system, f"The conversation so far:\n\n{said}\n\nWrite your next reply, and only that.")).strip()
 
 
+def _with_links(out: dict) -> dict:
+    """Add where the page can fetch what was made. A path on this computer is no use to a browser."""
+    folder = Path.home() / ".orvima" / "media"
+    for link, field in (("url", "file"), ("preview_url", "preview_image"), ("model_url", "model")):
+        path = Path(str(out.get(field) or ""))
+        if path.parent == folder:
+            out.setdefault(link, f"/api/media/files/{path.name}")
+    return out
+
+
 def register_voice_and_chat_routes(app: FastAPI) -> None:
     """Register voice, media, users, and chat routes."""
     @app.get("/api/media/capabilities")
@@ -89,16 +101,59 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
     @app.post("/api/media/generate", dependencies=[Depends(_require_token)])
     def generate_media_endpoint(request: Request, body: MediaGenerateRequest) -> dict:
         _refuse_custom_target(request, body.worker_url, str((body.caller_capabilities or {}).get("worker_url") or ""))
-        from .media import media_generate  # noqa: PLC0415
+        from .media import media_generate, model_from_words  # noqa: PLC0415
 
-        return media_generate(
-            body.kind,
+        kind = "3d" if body.kind in ("cad", "forma") else body.kind
+        out = media_generate(
+            kind,
             body.prompt,
             forma_code=body.forma_code,
             worker_url=body.worker_url,
             caller_capabilities=body.caller_capabilities,
             prefer=body.prefer,
         )
+        # Whoever calls this over the web is not an AI that could write the model, so Orvima's own does.
+        cannot = out.get("reason") in ("needs_forma_code", "no_capable_backend")
+        if cannot and kind in ("3d", "image", "video") and not body.forma_code:
+            instead = "" if kind == "3d" else str(out.get("error") or "this computer has no picture engine")
+            pool = _saved_keys_pool(request, body.provider, request.headers.get("X-Provider-Key", "").strip())
+            out = model_from_words(
+                kind, body.prompt, lambda *asked: _ask_for_code(request, body, pool, *asked),
+                sees=pool is not None and any(slot.sees for slot in pool.slots),
+            )
+            if instead and out.get("ok"):
+                out["note"] = instead
+        return _with_links(out)
+
+    @app.get("/api/media/files/{name}")
+    def media_file(request: Request, name: str) -> Response:
+        """Something Orvima made, for the owner's chat to show."""
+        if not is_owner(request):
+            raise HTTPException(status_code=403, detail="Only the owner can open what Orvima made.")
+        path = Path.home() / ".orvima" / "media" / name
+        if not re.fullmatch(r"[0-9a-f]{10}\.(png|mp4|glb)", name) or not path.is_file():
+            raise HTTPException(status_code=404, detail="That file is no longer on this computer.")
+        kinds = {".png": "image/png", ".mp4": "video/mp4", ".glb": "model/gltf-binary"}
+        return FileResponse(path, media_type=kinds[path.suffix], headers={"Cache-Control": "private, max-age=3600"})
+
+    def _ask_for_code(
+        request: Request, body: MediaGenerateRequest, pool: Any, system: str, user: str, picture: str
+    ) -> str:
+        """The saved free keys first: writing a 3D model is too hard for most models small enough to run here."""
+        if pool is not None:
+            from .pool import NoModelError  # noqa: PLC0415
+
+            try:
+                return str(pool.call(
+                    lambda slot: slot.planner(plain=True).reply(system, user, picture or None), picture=bool(picture)
+                )[0])
+            except NoModelError:
+                if picture:
+                    raise
+        chat = ChatV1Request(
+            prompt=user, system=system, provider=body.provider, model=body.model, max_tokens=4000, temperature=0.3,
+        )
+        return str(_execute_chat(request, chat)["reply"])
 
     def _voice_client(request: Request, timeout: float, *, listening: bool = True) -> tuple[Any, str]:
         """An HTTP client for the voice worker, and its address.
@@ -588,7 +643,6 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
 
     def _execute_chat(request: Request, body: ChatV1Request) -> dict:
         _refuse_custom_target(request, body.base_url)
-        import re  # noqa: PLC0415
         import urllib.request  # noqa: PLC0415
 
         from .planner import resolve_chat_backend  # noqa: PLC0415

@@ -11,7 +11,10 @@ fetches them once, about 4.5 GB; after that nothing leaves this computer.
 
 from __future__ import annotations
 
+import functools
+import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -40,6 +43,49 @@ def _folder(model: tuple, *, download: bool = False) -> Path:
 
     repo, revision, files = model
     return Path(snapshot_download(repo, revision=revision, allow_patterns=list(files), local_files_only=not download))
+
+
+def _pythons() -> list[str]:
+    """Other Pythons on this computer, the likeliest first."""
+    own = Path.home() / ".orvima" / "engine" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    found = [os.environ.get("ORVIMA_PICTURE_PYTHON", ""), str(own) if own.is_file() else ""]
+    if os.name == "nt" and shutil.which("py"):
+        try:
+            listed = subprocess.run(["py", "-0p"], capture_output=True, text=True, timeout=10, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            listed = ""
+        found += [line.split(None, 1)[-1].lstrip("* ").strip() for line in listed.splitlines()]
+    found += [shutil.which("python3") or "", shutil.which("python") or ""]
+    # The one in WindowsApps only opens the Store.
+    return [p for p in dict.fromkeys(found) if p and "WindowsApps" not in p and Path(p).is_file()]
+
+
+@functools.lru_cache(maxsize=1)
+def python() -> str:
+    """The Python that has the picture engine: this one, or another on this computer. Empty if none has it.
+
+    The laptop app comes without PyTorch, which is several gigabytes, so it borrows a Python that has it.
+    """
+    if importlib.util.find_spec("diffusers") is not None and importlib.util.find_spec("torch") is not None:
+        return sys.executable
+    needs = "('torch', 'diffusers', 'transformers')"
+    look = f"import importlib.util as u, sys; sys.exit(not all(map(u.find_spec, {needs})))"
+    for exe in _pythons():
+        try:
+            if subprocess.run([exe, "-c", look], capture_output=True, timeout=20, check=False).returncode == 0:
+                return exe
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return ""
+
+
+def _command() -> list[str]:
+    exe = python() or sys.executable
+    if exe == sys.executable:
+        return [exe, "-m", "orvima.picture_engine"]
+    # The other Python has no Orvima in it, so it is handed this one file.
+    start = "import sys; exec(compile(open(sys.argv[1], encoding='utf-8').read(), sys.argv[1], 'exec'))"
+    return [exe, "-c", start, str(Path(__file__).with_suffix(".py"))]
 
 
 def ready() -> bool:
@@ -148,8 +194,8 @@ def run(request: dict[str, Any], timeout: int = 600) -> dict[str, Any]:
     """Make one picture or clip in a process of its own."""
     try:
         done = subprocess.run(
-            [sys.executable, "-m", "orvima.picture_engine"], input=json.dumps(request), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout, check=False,
+            _command(), input=json.dumps(request), capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, check=False, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": f"it was not done after {timeout // 60} minutes, so it was stopped"}
