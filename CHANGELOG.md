@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - The sun: when the laptop app's window is away, a small sun at the edge of the screen says what Orvima is doing, and
   when something needs your yes. Click it to come back. It can never say yes for you, and Settings turns it off
+- A shortcut key: Windows + Alt + O calls the laptop app from any program, with the cursor in the message box, and
+  sends it away again. It can be turned off in Settings, which also says when another program already uses it.
 - The black hole: when a job opens an app, Orvima's own window falls into a small one at the bottom of the screen and
   becomes the sun, on Windows and on Android. Settings turns it off, and it stays still where the system asks for less motion
 - Drawing on the screen: Orvima can circle, underline, point at and label things anywhere on your screen, and say a line

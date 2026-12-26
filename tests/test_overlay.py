@@ -589,3 +589,16 @@ def _on_desktop(stage, act):
 def test_the_page_where_the_person_says_yes_is_never_searched(stage, quiet, monkeypatch):
     monkeypatch.setattr(front_window, "front_window", lambda: front_window.Window(1, 1, "Orvima Chat - Brave"))
     assert "says yes" in screen_draw.screen_point(text="Allow")["error"]
+
+
+def test_the_key_that_calls_orvima_is_not_the_one_that_stops_drawing(stage):
+    calls = []
+    assert stage.do(lambda: stage.take_calls(lambda: calls.append(1)))
+    stage.do(lambda: stage.draw())
+    stage.do(lambda: stage.got(stage._main, overlay.WM["HOTKEY"], overlay.CALL_KEY, 0))
+    assert calls == [1] and stage.drawing
+    stage.do(lambda: stage.got(stage._main, overlay.WM["HOTKEY"], 1, 0))
+    assert calls == [1] and not stage.drawing
+    stage.do(lambda: stage.take_calls(None))
+    stage.do(lambda: stage.got(stage._main, overlay.WM["HOTKEY"], overlay.CALL_KEY, 0))
+    assert calls == [1]

@@ -23,6 +23,7 @@ DEFAULTS: dict[str, bool] = {
     "voice": True,  # and may say a line out loud with it
     "hole": True,  # when a job opens an app, the window falls into a small black hole and becomes the sun
     "motion": True,  # things move; off, they simply appear. Until the person chooses, as Windows is set
+    "key": True,  # Windows + Alt + O calls Orvima from anywhere, and sends it away again
     "in_shares": False,  # other people see the sun and the drawings when you share or record your screen
 }
 #: Where the sun sits: the screen's name, and the middle of its bottom edge or how far down its left or right one.

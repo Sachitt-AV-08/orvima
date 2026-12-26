@@ -233,6 +233,8 @@ class App:
         self.window.events.maximized += self._back
         #: The part that shows the sun and the drawings, or None where it cannot run.
         self.stage: Any = None
+        #: Another program already uses the key that calls Orvima.
+        self.key_taken = False
         self.tray = self._tray()
 
     def _tray(self) -> Any:
@@ -303,6 +305,7 @@ class App:
             )))
             sun.follow(self._settings_changed)
             api_sun.host = self
+            self._listen(chosen["key"])
             doing.before_opening.append(self.make_room)
         except Exception:  # noqa: BLE001
             log.warning("the sun could not start", exc_info=True)
@@ -359,8 +362,33 @@ class App:
 
     def _settings_changed(self, chosen: dict[str, Any]) -> None:
         self._on_stage(lambda: self.stage.settings(chosen))
+        self._listen(chosen["key"])
         if not chosen["sun"]:
             self._on_stage(lambda: self.stage.sun.set())
+
+    def _listen(self, on: bool) -> None:
+        """Windows + Alt + O calls Orvima from any program."""
+        def listen() -> None:
+            self.key_taken = not self.stage.take_calls(pressed if on else None)
+
+        def pressed() -> None:  # not on the stage's own thread, which the window waits for
+            threading.Thread(target=self.called, daemon=True, name="orvima-called").start()
+
+        self._on_stage(listen)
+
+    def called(self) -> None:
+        """The key was pressed: Orvima comes up ready to type in, or goes away if it was in front."""
+        from .front_window import front_window  # noqa: PLC0415
+
+        front = front_window()
+        if front and front.owner == os.getpid() and self._window_in_sight():
+            self.window.minimize()
+            return
+        self.show()
+        try:
+            self.window.evaluate_js("window.dispatchEvent(new Event('orvima-called'))")
+        except Exception:  # noqa: BLE001 - the page may still be loading
+            log.info("could not put the cursor in the message box", exc_info=True)
 
     def sun_on(self, on: bool) -> None:
         sun.change(sun=on)

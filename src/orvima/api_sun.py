@@ -22,6 +22,7 @@ class Choices(BaseModel):
     voice: bool | None = None
     hole: bool | None = None
     motion: bool | None = None
+    key: bool | None = None
     in_shares: bool | None = None
 
 
@@ -37,16 +38,18 @@ def register_sun_routes(app: FastAPI) -> None:
             raise HTTPException(status_code=409, detail="The sun is part of Orvima's app for Windows.")
         return host
 
+    def _now(chosen: dict[str, Any]) -> dict:
+        return {"ok": True, "here": host is not None, "settings": {k: chosen[k] for k in sun.DEFAULTS},
+                "key_taken": bool(getattr(host, "key_taken", False))}
+
     @app.get("/api/sun", dependencies=owner)
     def get_sun() -> dict:
-        chosen = sun.settings()
-        return {"ok": True, "here": host is not None, "settings": {k: chosen[k] for k in sun.DEFAULTS}}
+        return _now(sun.settings())
 
     @app.post("/api/sun", dependencies=owner)
     def change_sun(body: Choices) -> dict:
         _here()
-        chosen = sun.change(**body.model_dump(exclude_none=True))
-        return {"ok": True, "here": True, "settings": {k: chosen[k] for k in sun.DEFAULTS}}
+        return _now(sun.change(**body.model_dump(exclude_none=True)))
 
     @app.post("/api/sun/draw", dependencies=owner)
     def draw(body: Drawing) -> dict:

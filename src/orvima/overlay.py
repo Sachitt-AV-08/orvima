@@ -39,6 +39,8 @@ CLASS = "OrvimaOverlay"
 ONLY_WINDOWS = "Drawing on the screen works on Windows only for now."
 #: Marks on the screen at one time. The oldest goes when one more comes.
 MOST_MARKS = 12
+#: The number Windows gives back when the key that calls Orvima is pressed. Esc, while drawing, is 1.
+CALL_KEY = 2
 DRAW_SECONDS, FADE_SECONDS = .6, .35
 GUARD_SECONDS = .25
 
@@ -513,6 +515,7 @@ class Stage:
         self.sun: Sun | None = None
         self.pens: Pens | None = None
         self.in_shares, self.motion = False, True
+        self.called: Callable[[], None] | None = None
         self.screens: list[Monitor] = []
         self.cursor: Callable[[], tuple[int, int]] = self._cursor
         self.clock: Callable[[], float] = time.monotonic
@@ -737,6 +740,9 @@ class Stage:
                 self._do_work()
             elif message == WM["TIMER"]:
                 self._tick()
+            elif message == WM["HOTKEY"] and w == CALL_KEY:
+                if self.called is not None:
+                    self.called()
             elif message == WM["HOTKEY"] and self.drawing:
                 self.pens.leave()  # type: ignore[union-attr]
                 self._set_pace()
@@ -862,6 +868,13 @@ class Stage:
 
     def key_down(self, key: int) -> bool:
         return not self.quiet and bool(_u32.GetAsyncKeyState(key) & 0x8000)
+
+    def take_calls(self, called: Callable[[], None] | None) -> bool:
+        """Have Windows + Alt + O call this, wherever the person is. False when another program has that key."""
+        _u32.UnregisterHotKey(self._main, CALL_KEY)
+        self.called = called
+        # Windows, Alt, and only once however long it is held.
+        return called is None or self.quiet or bool(_u32.RegisterHotKey(self._main, CALL_KEY, 0x4009, ord("O")))
 
     def take_escape(self, yes: bool) -> None:
         """Esc comes here while the person draws, because the sheet never has the keyboard."""

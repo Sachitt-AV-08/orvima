@@ -95,6 +95,7 @@ Press **Meeting** in Orvima Chat. Nila listens through your microphone and keeps
 While Orvima works, its window can be away. A small sun at the bottom of the screen says what it is doing and when it needs your yes. Click it to come back. When a job opens an app, Orvima's own window falls into a small black hole there and becomes the sun.
 
 - Ask "show me where to click" and Orvima circles it on your screen and says a line about it. You can draw too
+- Press Windows + Alt + O in any program and Orvima comes up, ready to type. Press it again and it goes away
 - The sun can never say yes for you. It takes you to the question
 - Settings turns off the sun, the black hole and the movement, each by itself. If Windows is set to show no animation effects, nothing moves until you turn Movement on
 - On Windows with the laptop app, and on Android with the phone app

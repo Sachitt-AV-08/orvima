@@ -485,6 +485,12 @@ export default function OrvimaChatPage() {
   useEffect(() => {
     // An app opens ready to type.
     if (home) composerRef.current?.focus({ preventScroll: true });
+    // And is ready again when the shortcut key calls it, unless something else is being filled in.
+    const called = () => {
+      if (!document.activeElement?.matches("input, textarea, select")) composerRef.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener("orvima-called", called);
+    return () => window.removeEventListener("orvima-called", called);
   }, [home]);
 
   useEffect(() => {

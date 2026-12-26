@@ -417,6 +417,12 @@ class _Stage:
     def settings(self, _chosen):
         self.did.append("settings")
 
+    key, taken = None, False
+
+    def take_calls(self, called):
+        self.key = called
+        return called is None or not self.taken
+
     def draw(self, *, board=False):
         self.did.append(f"draw {board}")
 
@@ -431,6 +437,29 @@ def app(monkeypatch):
     made._told = True
     made.tell = made.told.append
     return made
+
+
+def test_the_shortcut_key_calls_orvima_and_sends_it_away_again(app, monkeypatch):
+    ran, owner = [], [os.getpid() + 1]
+    app.window.evaluate_js = ran.append
+    monkeypatch.setattr(front_window, "front_window", lambda: type("F", (), {"owner": owner[0]})())
+    app.called()
+    assert "window" in app.stage.did and "orvima-called" in ran[0]
+    page = Path(__file__).parents[1] / "web" / "src" / "app" / "(glass)" / "chat" / "page.tsx"
+    assert 'addEventListener("orvima-called"' in page.read_text(encoding="utf-8")
+    # In front already, the same key puts it away and types nothing.
+    app.stage.did.clear()
+    owner[0] = os.getpid()
+    app.called()
+    assert app.stage.did == ["minimize"] and len(ran) == 1
+
+
+def test_the_shortcut_key_can_be_off_or_taken(app):
+    app.stage.taken = True
+    app._settings_changed({**sun.DEFAULTS, "place": sun.PLACE})
+    assert app.key_taken and app.stage.key is not None
+    app._settings_changed({**sun.DEFAULTS, "key": False, "place": sun.PLACE})
+    assert not app.key_taken and app.stage.key is None
 
 
 def test_the_sun_rises_when_the_window_goes_and_sets_when_it_comes_back(app):
