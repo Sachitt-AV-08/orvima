@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
 import threading
 import uuid
 from typing import Any
@@ -172,9 +173,10 @@ def _lines(strokes: Any) -> list[list[tuple[float, float]]]:
 
 
 def _hush() -> None:
-    from . import voice  # noqa: PLC0415
-
-    voice.hush()
+    # Loading the voice takes seconds, and a voice that was never loaded is not saying anything.
+    voice = sys.modules.get(f"{__package__}.voice")
+    if voice is not None:
+        voice.hush()
 
 
 def _speak(words: str, chosen: dict[str, Any]) -> dict[str, Any]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
 import threading
 import time
 
@@ -617,3 +618,9 @@ def test_the_key_that_calls_orvima_is_not_the_one_that_stops_drawing(stage):
     stage.do(lambda: stage.take_calls(None))
     stage.do(lambda: stage.got(stage._main, overlay.WM["HOTKEY"], overlay.CALL_KEY, 0))
     assert calls == [1]
+
+
+def test_wiping_the_screen_does_not_load_the_voice(monkeypatch):
+    """It took seconds before the first drawing, to stop a voice that had never spoken."""
+    monkeypatch.setitem(sys.modules, "orvima.voice", None)  # an import of it would now fail
+    screen_draw._hush()
