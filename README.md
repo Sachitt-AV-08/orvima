@@ -11,11 +11,13 @@ It is open source and runs on your own machine.
 [![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-blue.svg)](pyproject.toml)
 [![CI](https://github.com/Sachitt-AV-08/orvima/actions/workflows/ci.yml/badge.svg)](https://github.com/Sachitt-AV-08/orvima/actions/workflows/ci.yml)
 
-## Two ways to use it
+## Three ways to use it
 
 **Connect the AI you already have.** Orvima is an MCP server, so Claude, Cursor, VS Code and others can use its tools. See [Connect your AI app](#connect-your-ai-app).
 
-**Talk to it in Orvima Chat.** One box with five modes: Chat, Device, 3D Model, Image, and Video & Voice. Type, or press Call and speak. Previews open beside the conversation. Try it at [orvima.in/chat](https://orvima.in/chat/), or point it at your own Orvima in Settings. With the voice extra installed, Call works on your own computer: Whisper listens, your AI model answers, and Orvima speaks.
+**Talk to it in Orvima Chat.** One box with five modes: Chat, Device, 3D model, Image and Clip. Type, or press Call and speak. Previews open beside the conversation, and code opens in an [IDE](#the-ide) of its own. Try it at [orvima.in/chat](https://orvima.in/chat/), or point it at your own Orvima in Settings. With the voice extra installed, Call works on your own computer: Whisper listens, your AI model answers, and Orvima speaks. Answers are written and spoken as they come.
+
+**Take it with you.** There is a [laptop app for Windows](#the-laptop-app-windows) and a [phone app for Android](#the-phone-app-android-early-preview).
 
 ## Quick start
 
@@ -50,17 +52,18 @@ python -m pip install -e ".[mcp]"
 
 ## What you can ask for
 
-94 tools are there by default, and 112 with the voice extra. An AI picks the ones a job needs.
+92 tools are there by default, and 110 with the voice extra. An AI picks the ones a job needs.
 
 | Ask it to | Tools | What you need |
 |---|---|---|
 | **Use any website**: open, read, search, fill in, download, upload | 22 `browse_*` | Chrome, Edge or Brave |
-| **Use your Android phone**: open apps, tap, type, read notifications | 19 `android_*` | A connected phone. Early preview |
+| **Use your Android phone**: open apps, tap, type, read notifications | 19 `android_*` | A phone connected to your computer. Early preview |
 | **Use apps on your PC**: open, read the window, click, type | 6 `desktop_*` | New. Tried on Windows 11 so far |
 | **Show you things on your screen**: circle, underline, point, label, draw | 3 `screen_*` | Windows only. It never clicks |
 | **Read pictures, scans and video** | 11 `vision_*` | [Tesseract](https://github.com/tesseract-ocr/tesseract). Runs offline |
 | **Send and read messages**, or save a mail as a draft | 5 `whatsapp_*`, 3 `mail_*` | WhatsApp Desktop with [parley](https://github.com/Sachitt-AV-08/parley); your mail server settings |
-| **Talk, listen and make calls** | 18 more `voice_*`, plus 2 for phone calls | The voice extra: `pip install -e ".[voice]"`. Group calls run in the browser, for up to 8 people, free. Calls to phone numbers need your own Twilio account, which charges you |
+| **Talk, listen and make calls** | 18 more `voice_*`, plus 2 for phone calls | The voice extra: `pip install -e ".[voice]"`. Group calls run in the browser, for up to 8 people. Calls to phone numbers need your own Twilio account, which charges you |
+| **Ring your phone** when a job is done, with a report | `call_owner` | The phone app, linked to your Orvima |
 | **Make 3D models, images and video** | 4 `media_*` | Forma for 3D. For images and two-second clips, an NVIDIA card with 6 GB or more: see [Pictures and clips](#pictures-and-clips) |
 | **Find videos and music** | 2 `youtube_*`, 2 `music_*` | Internet |
 | **Do maths and convert units** | 5 `math_*`, `unit_convert`, `science_constants` | Nothing |
@@ -88,6 +91,10 @@ says it, and waits. You press it, and it shows you the next one. It never clicks
 
 - Windows only for now. Press Esc twice, or Stop on the sun, to end it.
 - The AI you chose gets a picture of the window in front at each step, so close anything private first.
+
+### The IDE
+
+Open **IDE** in Orvima Chat. It holds several files in tabs, with colours and search. Ask for a change and you see what would be different, line by line, before you take it. Pages run in a preview beside the code.
 
 ### Nila, for meetings
 
@@ -147,6 +154,29 @@ It is not signed, so Windows warns about an unknown publisher the first time. Ot
 3D models work straight away: the first one fetches [Forma](https://github.com/wrong-nebula/forma), a free 3D tool of half a megabyte. Pictures and clips need the [picture engine](#pictures-and-clips) in a Python on the same computer, which the app finds by itself.
 
 To connect an AI app to it without Python, use `orvima-cli.exe` from its folder in place of `orvima` below.
+
+## The phone app (Android, early preview)
+
+The same look as the chat, with a short setup the first time. Add a free AI key, choose what it may use, and hear a test call. What works depends on what you allow:
+
+| You allow | Orvima can |
+|---|---|
+| Nothing | Search YouTube, Google, Maps, Spotify and others, open apps, show the way, and open today's scores, weather and news |
+| An AI key | Answer you, typed or spoken |
+| The microphone | Hear you, in the chat and in a meeting with Nila on your linked computer |
+| "See the screen and press things" | Do longer jobs in your apps, or circle what to press and let you press it. It asks before it sends, pays or deletes. This also keeps the link to your computer, so the phone can ring like a normal call when a job is done |
+
+- **Its own voice.** Settings fetches a deep voice, once (145 MB). It is made on the phone, so what it says goes nowhere
+- **Some phones switch the screen permission off by themselves**, seconds after a job starts, to protect you from harmful apps. Orvima doesn't try to get round that. It tells you, and the first three rows go on working
+- Your AI key goes straight to the service it belongs to
+- It is built from source for now, and is not on Google Play. Google's rules don't allow AI apps to control the screen there
+
+```bash
+cd android-daemon
+gradle assembleDebug      # needs the Android SDK and Java 17
+```
+
+What it uses from others is in [THIRD_PARTY.md](android-daemon/THIRD_PARTY.md).
 
 ## Connect your AI app
 
@@ -282,6 +312,17 @@ export ORVIMA_LLM_BASE=http://localhost:11434/v1   # Ollama, fully local
 export ORVIMA_LLM_MODEL=llama3.1
 ```
 
+## Quicker answers
+
+Spoken sentences and the example questions can be kept for a while, so they come back at once. That is in memory, or in Redis:
+
+```bash
+pip install -e ".[cache]"
+export ORVIMA_REDIS_URL=redis://localhost:6379/0
+```
+
+Your own questions are never kept there.
+
 ## What stays on your machine
 
 Cookies, sessions and page contents stay on your computer, and Orvima only listens on `127.0.0.1` by default. The AI you connect still receives what it needs for the job, so choose a local model for anything private. Messages sent through orvima.in/chat go to Orvima's hosted server unless you point it at your own.
@@ -315,5 +356,6 @@ MIT. Self-host it, fork it, run it on your own machines. See [LICENSE](LICENSE).
 
 - [API Reference (MCP Tools)](docs/api.md)
 - [Launch Announcements](docs/launch.md)
+- [What changed](CHANGELOG.md)
 - [Security Policy](SECURITY.md)
 - [Disclaimer](DISCLAIMER.md)
