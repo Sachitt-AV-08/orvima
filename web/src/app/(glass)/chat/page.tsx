@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { glassAt, hourNow, skyAt, type Sky } from "./clock";
 import { Icon, IconName, Ring } from "./icons";
 import Made, { type MadeThing } from "./Made";
 import Keys, { type KeyState } from "./Keys";
@@ -10,7 +11,7 @@ import "./chat.css";
 
 declare global {
   interface Window {
-    sky?: (cv: HTMLCanvasElement, look: () => { x: number; y: number; r: number; night: number; rib?: number }) => () => void;
+    sky?: (cv: HTMLCanvasElement, look: () => Sky & { time: number }) => () => void;
   }
 }
 
@@ -18,7 +19,13 @@ type ChatMode = "chat" | "agent" | "media";
 type MediaKind = "3d" | "image" | "video" | "voice";
 type ProviderChoice = "auto" | "bhaasm" | "pi" | "ollama" | "gemini" | "claude" | "openai";
 
-type Look = "auto" | "day" | "eve";
+type Look = "day" | "eve" | "clock";
+
+const LOOKS: [Look, string, string][] = [
+  ["day", "Day", "The sun stays up"],
+  ["eve", "Evening", "The sun stays low"],
+  ["clock", "By the clock", "The sun rises about 6 and sets about 6, by this device’s clock. It doesn’t use your location."],
+];
 
 interface Preset {
   id: string;
@@ -268,7 +275,7 @@ export default function OrvimaChatPage() {
   const [activePresetId, setActivePresetId] = useState<string>("chat");
   const [menu, setMenu] = useState<"mode" | "brain" | null>(null);
   const [find, setFind] = useState("");
-  const [look, setLook] = useState<Look>("auto");
+  const [look, setLook] = useState<Look | null>(null);
   const [toast, setToast] = useState<{ text: string; act?: string; run?: () => void } | null>(null);
   const [callWords, setCallWords] = useState("");
   const [provider, setProvider] = useState<ProviderChoice>("auto");
@@ -303,6 +310,7 @@ export default function OrvimaChatPage() {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const skyRef = useRef<Sky | null>(null);
   const settingsRef = useRef<HTMLDialogElement | null>(null);
   const modeBtnRef = useRef<HTMLButtonElement | null>(null);
   const brainBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -363,7 +371,9 @@ export default function OrvimaChatPage() {
       else if (savedOrv) setOrvimaApiKey(savedOrv);
       setSlim(localStorage.getItem(STORAGE_SLIM) === "1");
       const savedLook = localStorage.getItem(STORAGE_LOOK);
-      if (savedLook === "day" || savedLook === "eve") setLook(savedLook);
+      const picked = LOOKS.find(([v]) => v === savedLook)?.[0];
+      // Nobody has chosen yet: start on the one that suits their device.
+      setLook(picked || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "eve" : "day"));
 
       const raw = localStorage.getItem(STORAGE_THREADS);
       if (raw) {
@@ -507,11 +517,19 @@ export default function OrvimaChatPage() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // The sky behind the glass: day or evening.
+  // The sky behind the glass: day, evening, or whatever the clock says.
   useEffect(() => {
-    const dark = window.matchMedia("(prefers-color-scheme: dark)");
+    if (!look) return;
+    const page = document.documentElement;
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let night = document.documentElement.classList.contains("eve") ? 1 : 0;
+    const small = () => window.innerWidth < 821;
+    const target = (): Sky => {
+      if (look === "clock") return skyAt(hourNow(), small());
+      const night = look === "eve" ? 1 : 0;
+      const [x, y, r] = small() ? [0.7, 0.25, 0.34] : [0.72, 0.33, 0.33];
+      return { x, y: y + 0.34 * night, r, night, deep: 0, moon: 0, clear: 0, waves: 0 };
+    };
+    let sky = skyRef.current || target();
     let draw = () => {};
     let frame = 0;
     // The sun shifts a little behind the glass as the pointer moves, and each pane catches the light there.
@@ -535,30 +553,42 @@ export default function OrvimaChatPage() {
       if (!drift.frame) drift.frame = requestAnimationFrame(follow);
     };
     if (!calm) window.addEventListener("pointermove", onPointer, { passive: true });
+    let turning = 0;
+    const dress = () => {
+      const glass = look === "clock" ? glassAt(hourNow(), target()) : null;
+      const eve = glass ? glass.evening : look === "eve";
+      if (page.classList.contains("eve") !== eve && !calm) {
+        page.classList.add("turning");
+        window.clearTimeout(turning);
+        turning = window.setTimeout(() => page.classList.remove("turning"), 900);
+      }
+      page.classList.toggle("eve", eve);
+      page.classList.toggle("hours", Boolean(glass));
+      page.classList.toggle("moonlit", Boolean(glass?.moon));
+      page.style.setProperty("--tint", glass?.tint || "#0000");
+      page.style.setProperty("--from", glass?.from || "135deg");
+    };
     const go = () => {
-      // On the first pass the saved choice hasn't reached "look" yet.
-      let kept: string | null = look;
-      try {
-        if (look === "auto") kept = localStorage.getItem(STORAGE_LOOK);
-      } catch {}
-      const eve = kept === "eve" || (kept !== "day" && dark.matches);
-      const want = eve ? 1 : 0;
-      document.documentElement.classList.toggle("eve", eve);
-      const step = () => {
-        night = calm || Math.abs(want - night) < 0.006 ? want : night + (want - night) * 0.07;
-        draw();
-        if (night !== want) frame = requestAnimationFrame(step);
-      };
+      dress();
       cancelAnimationFrame(frame);
+      const step = () => {
+        const to = target();
+        const parts = Object.keys(to) as (keyof Sky)[];
+        const near = calm || parts.every((k) => Math.abs(to[k] - sky[k]) < 0.004);
+        sky = near ? to : (Object.fromEntries(parts.map((k) => [k, sky[k] + (to[k] - sky[k]) * 0.07])) as Sky);
+        skyRef.current = sky;
+        draw();
+        if (!near) frame = requestAnimationFrame(step);
+      };
       step();
     };
     const begin = () => {
       if (window.sky && canvasRef.current)
         draw = window.sky(canvasRef.current, () => ({
-          x: (window.innerWidth < 821 ? 0.7 : 0.72) - drift.x,
-          y: (window.innerWidth < 821 ? 0.25 : 0.33) + 0.34 * night - drift.y,
-          r: window.innerWidth < 821 ? 0.34 : 0.33,
-          night,
+          ...sky,
+          x: sky.x - drift.x,
+          y: sky.y - drift.y,
+          time: look === "clock" ? hourNow() * 4 : 0,
         }));
       go();
     };
@@ -570,12 +600,20 @@ export default function OrvimaChatPage() {
       tag.onload = begin;
       document.head.appendChild(tag);
     }
-    dark.addEventListener("change", go);
+    // Twice a minute is enough for a sun that takes twelve hours to cross.
+    const tick = look === "clock" ? window.setInterval(go, 30000) : 0;
+    const back = () => !document.hidden && go();
+    window.addEventListener("resize", go);
+    if (tick) document.addEventListener("visibilitychange", back);
     return () => {
+      window.clearInterval(tick);
+      window.clearTimeout(turning);
+      page.classList.remove("turning");
+      window.removeEventListener("resize", go);
+      document.removeEventListener("visibilitychange", back);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(drift.frame);
       window.removeEventListener("pointermove", onPointer);
-      dark.removeEventListener("change", go);
     };
   }, [look]);
 
@@ -1698,16 +1736,10 @@ export default function OrvimaChatPage() {
           <div>
             <span>
               <b>Look</b>
-              <small>Automatic follows your device</small>
+              <small>{LOOKS.find(([v]) => v === look)?.[2]}</small>
             </span>
             <div className="seg" role="group" aria-label="Look">
-              {(
-                [
-                  ["day", "Day"],
-                  ["eve", "Evening"],
-                  ["auto", "Automatic"],
-                ] as [Look, string][]
-              ).map(([v, t]) => (
+              {LOOKS.map(([v, name]) => (
                 <button
                   key={v}
                   type="button"
@@ -1717,7 +1749,7 @@ export default function OrvimaChatPage() {
                     save(STORAGE_LOOK, v);
                   }}
                 >
-                  {t}
+                  {name}
                 </button>
               ))}
             </div>
