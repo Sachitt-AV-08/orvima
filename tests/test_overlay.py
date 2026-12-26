@@ -355,6 +355,19 @@ def test_the_fall_never_covers_where_a_person_says_yes(falling, monkeypatch):
     assert not falling.sun.falling and falling.sun.up
 
 
+def test_a_sign_of_our_own_that_takes_no_focus_does_not_stop_the_fall(stage, window, monkeypatch):
+    # Windows puts a small language sign of this very process on some desktops. It once ended every fall.
+    monkeypatch.setattr(front_window, "own_windows_approve", True)
+    handle = window("", (700, 500, 1000, 700))
+
+    def asks() -> list[bool]:
+        return [s.approves for s in stage.do(overlay.stack) if overlay.meet(s.box, (800, 600, 810, 610))]
+
+    assert asks() == [True]
+    stage.do(lambda: overlay._u32.SetWindowLongPtrW(handle, overlay.EX_STYLE, overlay.NO_ACTIVATE))
+    assert asks() == [False]
+
+
 def test_without_movement_the_sun_simply_rises(risen):
     risen.do(risen.sun.set)
     risen.do(lambda: risen.sun.swallow(_shot()))

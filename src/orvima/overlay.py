@@ -287,7 +287,8 @@ def stack() -> list[Seen]:
         def look(handle: int, _extra: int) -> bool:
             if not _u32.IsWindowVisible(handle) or _u32.IsIconic(handle):
                 return True
-            if _u32.GetWindowLongPtrW(handle, EX_STYLE) & THROUGH:
+            style = _u32.GetWindowLongPtrW(handle, EX_STYLE)
+            if style & THROUGH:
                 return True
             cloaked.value = 0
             dwm(handle, 14, ctypes.byref(cloaked), 4)
@@ -303,7 +304,8 @@ def stack() -> list[Seen]:
                 _u32.InternalGetWindowText(handle, words, 300)
                 _u32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
                 found.append(Seen((box.left, box.top, box.right, box.bottom),
-                                  _says_yes(words.value, owner.value, kind)))
+                                  # A tip or a sign of our own that takes no focus is no place to answer.
+                                  _says_yes(words.value, 0 if style & NO_ACTIVATE else owner.value, kind)))
             return True
 
         walk(look, 0)
