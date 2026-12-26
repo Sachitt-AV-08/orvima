@@ -211,7 +211,8 @@ class ChatV1Request(BaseModel):
     prompt: str = ""
     messages: list[dict[str, str]] = Field(default_factory=list)
     system: str = (
-        "You are Orvima, a direct and capable assistant. Be clear, accurate and practical. Say so when you are not sure."
+        "You are Orvima, a direct and capable assistant. Be clear, accurate and practical. "
+        "Say so when you are not sure."
     )
     provider: str = "auto"
     model: str = ""

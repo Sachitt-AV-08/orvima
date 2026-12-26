@@ -4,7 +4,7 @@
 
 Orvima lets Claude, Cursor or any other MCP app work in your browser, your apps and your phone. Ask once and it does the job. When a step looks risky, such as sending, paying or deleting, it stops and waits for you.
 
-It is free, open source and runs on your own machine.
+It is open source and runs on your own machine.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
@@ -301,7 +301,7 @@ Report bugs and feature requests via GitHub Issues. Include reproduction steps, 
 
 ## License
 
-MIT. Free forever. Self-host it, fork it, run it on your own boxes. See [LICENSE](LICENSE).
+MIT. Self-host it, fork it, run it on your own machines. See [LICENSE](LICENSE).
 
 ## Documentation
 
