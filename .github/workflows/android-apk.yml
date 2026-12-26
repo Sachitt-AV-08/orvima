@@ -17,8 +17,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
+          # The open-source cache. From v6 the default one is under Gradle's own terms of use.
+          cache-provider: basic
           gradle-version: "8.9"
       - name: Assemble debug APK
         working-directory: android-daemon
