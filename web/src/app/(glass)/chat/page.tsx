@@ -396,10 +396,14 @@ export default function OrvimaChatPage() {
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_THREADS, JSON.stringify(threads.slice(0, 20)));
-    } catch {
-      // ignore quota errors
+    // A browser keeps about 5 MB. When that is full, the oldest chats go, not every new one from then on.
+    for (let keep = 20; keep > 0; keep = Math.floor(keep / 2)) {
+      try {
+        localStorage.setItem(STORAGE_THREADS, JSON.stringify(threads.slice(0, keep)));
+        break;
+      } catch {
+        // too much: try with fewer
+      }
     }
   }, [threads]);
 
