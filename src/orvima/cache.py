@@ -135,6 +135,7 @@ def _client() -> Any:
 
                 _redis = redis.Redis.from_url(
                     url, socket_timeout=REDIS_SECONDS, socket_connect_timeout=REDIS_SECONDS, decode_responses=False,
+                    protocol=2,  # some versions of the package stop at a server that does not know the newer greeting
                 )
             except ImportError:
                 log.warning('ORVIMA_REDIS_URL is set, but Redis support is missing. Run: pip install "orvima[cache]"')

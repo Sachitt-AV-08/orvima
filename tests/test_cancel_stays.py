@@ -22,7 +22,7 @@ def run():
     gate = make_gate(classifier_mode="off")
     sess = Session(id="s1", mode="real", browser=None)
     sess.status = "running"
-    loop = AgentLoop(sess, gate=gate, approval_timeout=5)
+    loop = AgentLoop(sess, planner=object(), gate=gate, approval_timeout=5)
     loop._safe_snapshot = lambda: None
     return sess, gate, loop
 
