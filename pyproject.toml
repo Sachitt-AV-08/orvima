@@ -23,6 +23,8 @@ classifiers = [
 dependencies = [
   "playwright>=1.45",
   "fastapi>=0.111",
+  # Sound files sent from the chat and the meeting room. FastAPI will not start without it.
+  "python-multipart>=0.0.9",
   "uvicorn>=0.30",
   "websockets>=13",
   "sse-starlette>=1.8",
