@@ -136,6 +136,21 @@ def cors_origins() -> list[str]:
     return list(dict.fromkeys([*base, *extra]))
 
 
+_PHONE_MARK = "orvima.linked_phone"
+#: Compared by identity. A scope is made by the server, so nothing a client sends can put this object in one.
+_PHONE_LET_IN = object()
+
+
+def as_linked_phone(scope: dict[str, Any]) -> dict[str, Any]:
+    """This request with the mark that `phone_door` has checked it. Only that door may call this."""
+    return {**scope, _PHONE_MARK: _PHONE_LET_IN}
+
+
+def is_linked_phone(conn: HTTPConnection) -> bool:
+    """Whether the door for linked phones let this in: one of the owner's phones, on a route meant for it."""
+    return conn.scope.get(_PHONE_MARK) is _PHONE_LET_IN
+
+
 def _is_loopback_name(host: str) -> bool:
     if host == "localhost":
         return True
@@ -147,7 +162,7 @@ def _is_loopback_name(host: str) -> bool:
 
 def is_local(conn: HTTPConnection) -> bool:
     """True only for a direct request from this machine, to this machine."""
-    if any(h in conn.headers for h in _FORWARDING_HEADERS):
+    if is_linked_phone(conn) or any(h in conn.headers for h in _FORWARDING_HEADERS):
         return False
     client = conn.client.host if conn.client else ""
     # "testclient" is Starlette's in-process client; no socket can report it.
@@ -184,8 +199,10 @@ def is_owner(conn: HTTPConnection) -> bool:
 
     With no token configured only someone at this machine qualifies, so putting
     an unconfigured server behind a tunnel exposes nothing. `orvima mcp --watch`
-    always has a token: the AI it serves is at this machine too.
+    always has a token: the AI it serves is at this machine too. A linked phone is the owner's, wherever it is.
     """
+    if is_linked_phone(conn):
+        return True
     expected = configured_token() or _run_token
     if expected is None:
         return is_local(conn)

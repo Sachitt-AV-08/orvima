@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from .about import FACT
 from .agent import SessionStore
-from .api_access import TOKEN_HEADER, configured_token, cors_origins, is_owner
+from .api_access import TOKEN_HEADER, configured_token, cors_origins, is_linked_phone, is_owner
 
 DEFAULT_HOST = "127.0.0.1"
 AUTH_PARAM = "token"
@@ -304,7 +304,10 @@ def _require_token(request: Request) -> None:
 
     Accepts either the host loopback secret (`X-Orvima-Token` / Bearer) OR a
     valid active per-user API key (`X-API-Key: orv_...` / Bearer `orv_...`).
+    A linked phone has shown its own key at the door.
     """
+    if is_linked_phone(request):
+        return
     from .users import QuotaExceededError, verify_and_meter_api_key  # noqa: PLC0415
 
     offered = request.headers.get(TOKEN_HEADER)

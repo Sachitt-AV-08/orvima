@@ -152,10 +152,12 @@ def _cannot_start(host: str, port: int) -> bool:
 
 
 def _keep_jobs(app) -> None:
-    """Standing jobs run for as long as this server does."""
+    """Standing jobs run, and linked phones can come in, for as long as this server does."""
+    from .phone_door import door  # noqa: PLC0415
     from .standing import start_keeper  # noqa: PLC0415
 
     start_keeper(app)
+    door.begin(app)
 
 
 def cmd_serve(host: str, port: int, mode: str) -> int:
@@ -197,7 +199,13 @@ def cmd_serve(host: str, port: int, mode: str) -> int:
             f"no API token set, so acting endpoints are open to anything on "
             f"{host} - fine on loopback, not fine on a network"
         )
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    from .phone_door import door  # noqa: PLC0415
+
+    door.on_linked.append(lambda name: print(f"{name} is linked to this computer", flush=True))
+    try:
+        uvicorn.run(app, host=host, port=port, log_level="warning")
+    finally:
+        door.close()
     return 0
 
 

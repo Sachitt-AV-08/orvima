@@ -50,7 +50,13 @@ voice = [
 ]
 # Keeps what was worked out lately in Redis too. Set ORVIMA_REDIS_URL to use it.
 cache = ["redis>=5.0"]
-app = ["pywebview>=6.0", "pystray>=0.19"]
+app = [
+  "pywebview>=6.0",
+  "pystray>=0.19",
+  # Linking a phone: the certificate, and the QR code.
+  "cryptography>=42",
+  "segno>=1.6",
+]
 image = [
   "torch>=2.4",
   "diffusers>=0.30",
