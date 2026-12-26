@@ -287,6 +287,8 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         return EventSourceResponse(gen())
 
     # ------------------------------------------------------------- agent ----
+    starting = threading.Lock()
+
     @app.post("/api/sessions/{session_id}/goal", dependencies=[Depends(_require_owner)])
     def run_goal(
         session_id: str,
@@ -303,7 +305,6 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         # Only the owner gets this far, so a call about it is a call about their own task.
         caller = for_owner(body.goal, tell=lambda said: sess.log("phone_call", outcome=said))
         loop = AgentLoop(sess, gate=get_gate(), caller=caller)
-        sess._loop = loop
         result: dict = {}
         done = threading.Event()
 
@@ -315,7 +316,16 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
                 done.set()
 
         thread = threading.Thread(target=_work, daemon=True, name=f"loop-{sess.id}")
-        thread.start()
+        with starting:
+            last = getattr(sess, "_runner", None)
+            if last is not None and sess.status == "cancelled":
+                last.join(10)  # else the new run's "running" would bring the cancelled one back
+            if last is not None and last.is_alive():
+                raise HTTPException(
+                    status_code=409, detail="Orvima is still working on the last request. Wait for it, or cancel it."
+                )
+            sess._loop, sess._runner, sess.status = loop, thread, "running"  # type: ignore[attr-defined]
+            thread.start()
 
         if not wait:
             # Default: return as soon as the run is under way. A gated run blocks
@@ -336,7 +346,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     def run_result(session_id: str) -> dict:
         """Outcome of the last run, once it has finished."""
         sess = store.get(session_id)
-        if sess.status in ("running", "awaiting_approval", "idle"):
+        if sess.status in ("running", "awaiting_approval", "idle", "paused"):
             return {"ok": True, "status": sess.status, "done": False}
         rows = [t for t in sess.transcript if t["kind"] in ("summary", "error", "denied")]
         return {"ok": True, "status": sess.status, "done": True, "outcome": rows[-1] if rows else None}
@@ -488,7 +498,9 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         # Guarded because `cancel` unblocks a run that is waiting on an approval,
         # so an unguarded caller could drive the run's control flow remotely.
         sess = store.get(session_id)
-        if body.action == "pause":
+        if body.action != "cancel" and sess.status in ("cancelled", "done", "denied", "error"):
+            pass  # over: "resume" would bring a cancelled run back
+        elif body.action == "pause":
             sess.pause()
         elif body.action == "cancel":
             # Unblocks a run that is waiting on an approval, so "cancel" is not
