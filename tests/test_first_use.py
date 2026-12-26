@@ -229,3 +229,17 @@ def test_nobody_waits_for_a_program_that_is_not_running(monkeypatch):
         open_one.listen(1)
         assert not browser_helpers.nobody_there(f"http://127.0.0.1:{open_one.getsockname()[1]}/x")
     assert not browser_helpers.nobody_there("http://192.0.2.1:8765")  # another computer: not judged here
+
+
+@pytest.mark.parametrize("said", [
+    "This model's maximum context length is 8192 tokens.", "the request exceeds the available context size",
+    "The input token count (2000000) exceeds the maximum number of tokens allowed (1048576).",
+])
+def test_a_text_that_is_too_long_is_not_met_with_try_again(said):
+    import httpx
+
+    from orvima.errors import ai_trouble
+
+    request = httpx.Request("POST", "https://a.example/v1")
+    answer = httpx.Response(400, request=request, text=said)
+    assert "too long" in ai_trouble(httpx.HTTPStatusError("x", request=request, response=answer))
