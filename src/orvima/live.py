@@ -76,6 +76,7 @@ def _told(entry: dict[str, Any]) -> str:
         "desktop_click": f"Click {args.get('target_label') or 'a spot on the screen'}",
         "desktop_type": f"Type {len(str(args.get('text', '')))} characters",
         "desktop_scroll": "Scroll",
+        "screen_point": f"Show you: {args.get('label') or args.get('text') or 'where to press'}",
         "desktop_snapshot": "Look at the screen",
     }.get(tool, "")
     if tool == "desktop_hotkey":

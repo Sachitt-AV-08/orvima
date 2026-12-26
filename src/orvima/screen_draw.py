@@ -34,7 +34,8 @@ def screen_point(
     """Show the person where something is on their screen: draw round it, with a few words beside it.
 
     It only shows. It never clicks. Give `text`, the words of a button, field or heading in the window in front, or
-    the place: `x`, `y` is its middle in screen pixels, as desktop_click takes them, with its `width` and `height`.
+    the place, or both where several have that name: `x`, `y` is its middle in screen pixels, as desktop_click takes
+    them, with its `width` and `height`.
     `shape` is circle, underline, arrow or words (the label alone). `label` is a short plain note. `say` is a line
     spoken in Orvima's voice. It fades after `seconds`, from 2 to 60. Give `window`, part of a window's title, to have
     nothing drawn unless that window is in front: the person may have clicked on another one.
@@ -51,8 +52,9 @@ def screen_point(
             raise overlay.Refused(f"shape is one of {', '.join(SHAPES)}")
         note, found = "", ""
         if plain(text):
-            box, found, others = _find(plain(text, 200))
-            if others:
+            near = None if x is None or y is None else (float(x), float(y))
+            box, found, others = _find(plain(text, 200), near)
+            if others and near is None:
                 note = f"{others + 1} things there have that name. This is the first."
         elif x is None or y is None:
             raise overlay.Refused("say what to point at: text, or x and y")
@@ -206,14 +208,14 @@ def _speak(words: str, chosen: dict[str, Any]) -> dict[str, Any]:
 
 # ---------------------------------------------------- finding a thing by its name --
 
-def _find(name: str) -> tuple[overlay.Box, str, int]:
+def _find(name: str, near: tuple[float, float] | None = None) -> tuple[overlay.Box, str, int]:
     """Where the thing with these words is in the window in front, its full name, and how many more there are."""
     front = front_window.front_window()
     if front is None:
         raise overlay.Refused("It could not be told which window is in front. Give x and y instead.")
     if front_window.approval_page_in_front():
         raise overlay.Refused("The window in front is the one where the person says yes. Nothing is drawn there.")
-    found = _best(name, _parts_of(front.handle)) or _read_it(name)
+    found = _best(name, _parts_of(front.handle), near) or _read_it(name)
     if found is None:
         raise overlay.Refused(
             f"\u201c{plain(name, 60)}\u201d was not found in the window in front. "
@@ -222,8 +224,11 @@ def _find(name: str) -> tuple[overlay.Box, str, int]:
     return found
 
 
-def _best(name: str, parts: list[tuple[str, overlay.Box]]) -> tuple[overlay.Box, str, int] | None:
-    """The closest name: the same words, then words that start with it, then a name with it inside, shortest first."""
+def _best(
+    name: str, parts: list[tuple[str, overlay.Box]], near: tuple[float, float] | None = None,
+) -> tuple[overlay.Box, str, int] | None:
+    """The closest name: the same words, then words that start with it, then a name with it inside, shortest first.
+    Of several with the same words, the one nearest to `near`."""
     want = " ".join(name.casefold().split())
     ranked = []
     for i, (full, box) in enumerate(parts):
@@ -231,13 +236,14 @@ def _best(name: str, parts: list[tuple[str, overlay.Box]]) -> tuple[overlay.Box,
         bare = have.rstrip(":*. \u2026")
         rank = 0 if want in (have, bare) else 1 if have.startswith(want) else 2 if want in have else 9
         if rank < 9 and box[2] - box[0] > 1 and box[3] - box[1] > 1:
-            ranked.append((rank, len(have) if rank else 0, i, full, box))
+            away = 0.0 if near is None else abs((box[0] + box[2]) / 2 - near[0]) + abs((box[1] + box[3]) / 2 - near[1])
+            ranked.append((rank, len(have) if rank else 0, away, i, full, box))
     if not ranked:
         return None
-    ranked.sort(key=lambda r: r[:3])
-    rank, _length, _i, full, box = ranked[0]
+    ranked.sort(key=lambda r: r[:4])
+    rank, _length, _away, _i, full, box = ranked[0]
     # A button and the words inside it are one thing.
-    others = [r for r in ranked[1:] if r[0] == rank == 0 and overlay.meet(r[4], box) is None]
+    others = [r for r in ranked[1:] if r[0] == rank == 0 and overlay.meet(r[5], box) is None]
     return box, full, len(others)
 
 

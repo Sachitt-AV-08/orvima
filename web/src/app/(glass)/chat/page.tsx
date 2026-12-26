@@ -135,6 +135,14 @@ const BRAINS: { id: ProviderChoice; label: string; desc: string; icon: IconName 
   { id: "openai", label: "OpenAI or Groq", desc: "Needs your key", icon: "web" },
 ];
 
+/** "Show me how to turn on battery saver on this laptop": Orvima points at each thing on the screen, and the person presses it. */
+function wantsShowing(text: string) {
+  return (
+    /\b(show me (how|where)|teach me|(guide|walk) me)\b/i.test(text) &&
+    /\b(laptop|computer|pc|windows|screen|settings?|desktop|app|wi-?fi|bluetooth|battery|printer)\b/i.test(text)
+  );
+}
+
 /** "/home/me/models/bhaasm-v2-q4_k_m.gguf" is nobody's idea of a name. */
 function modelName(raw?: string) {
   if (!raw) return "";
@@ -884,7 +892,8 @@ export default function OrvimaChatPage() {
 
   async function sendPrompt(overridePrompt?: string, overrideMode?: ChatMode, overrideMedia?: MediaKind) {
     const promptText = (overridePrompt ?? input).trim();
-    const targetMode = overrideMode ?? mode;
+    const showing = Boolean(home) && mode === "chat" && activePeer === "local:desktop" && wantsShowing(promptText);
+    const targetMode = overrideMode ?? (showing ? "agent" : mode);
     const targetMedia = overrideMedia ?? mediaKind;
     if (!promptText || streaming) return;
 
@@ -1305,7 +1314,17 @@ export default function OrvimaChatPage() {
       ),
       run: () => sendPrompt("Plan a simple Indian dinner for six people with no nuts. List the dishes and how much of each to make.", "chat"),
     },
-    {
+    home
+      ? {
+          text: "Show me how to save battery",
+          art: (
+            <div className="art dev-art">
+              <Icon n="pc" />
+            </div>
+          ),
+          run: () => sendPrompt("Show me how to turn on battery saver on this laptop", "agent"),
+        }
+      : {
       text: "Build me a 25 minute timer",
       art: <div className="art clock">25:00</div>,
       run: () =>

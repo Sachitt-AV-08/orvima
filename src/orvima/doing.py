@@ -143,6 +143,13 @@ def now(tool: str, args: dict[str, Any] | None = None) -> None:
                 log.warning("Orvima's window did not make room", exc_info=True)
 
 
+def your_turn(what: str) -> None:
+    """The run this is called from is waiting for the person to do this."""
+    mine = _MINE.get()
+    if mine is not None:
+        mine.words = plain(f"Your turn: {what}" if what else "Your turn")
+
+
 def halted() -> bool:
     """Whether the run this is called from was asked to stop from the sun."""
     mine = _MINE.get()

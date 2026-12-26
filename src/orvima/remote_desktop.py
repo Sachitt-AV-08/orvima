@@ -33,7 +33,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote_plus, unquote_plus
 
-from . import device_approvals, doing, front_window, overlay, screen_draw, window_only
+from . import device_approvals, doing, front_window, guide, overlay, screen_draw, window_only
 from .api_access import APPROVAL_PAGE_REFUSED
 from .instant_grammar import BROWSERS, SEARCH
 
@@ -1184,6 +1184,17 @@ def run_remote_brain_goal(
     fn_map = {fn.__name__: fn for fn in (*REMOTE_TOOLS, *screen_draw.SCREEN_TOOLS)}
     interrupt = _UserInterruptMonitor(watch_keys=control is not None)
     drives_this_pc = pid in ("local", "local:desktop")
+
+    if drives_this_pc and not _state and guide.wanted(goal):
+        if dry_run:
+            return {"ok": True, "dry_run": True, "peer_id": pid, "steps": 0, "history": [],
+                    "summary": "Dry-run: would show you each thing to press, and press nothing."}
+        from .planner import make_planner  # noqa: PLC0415
+
+        return guide.run(goal, planner or make_planner(
+            "real", api_key=api_key, provider=provider, model=model, base_url=base_url,
+            allowed_tools=REMOTE_TOOL_NAMES, system_prompt=_DESKTOP_BRAIN_PROMPT,
+        ), gate=gate, control=control)
 
     # ~1ms instant command grammar (bypasses LLM for deterministic desktop actions)
     if planner is None:
