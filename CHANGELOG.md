@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - The sun: when the laptop app's window is away, a small sun at the edge of the screen says what Orvima is doing, and
   when something needs your yes. Click it to come back. It can never say yes for you, and Settings turns it off
+- The black hole: when a job opens an app, Orvima's own window falls into a small one at the bottom of the screen and
+  becomes the sun, on Windows and on Android. Settings turns it off, and it stays still where the system asks for less motion
 - Drawing on the screen: Orvima can circle, underline, point at and label things anywhere on your screen, and say a line
   (`screen_point`, `screen_draw`, `screen_clear`). You can draw too, or open a whiteboard. Windows only
 - Nila, a colleague for meetings: listens on your PC, keeps the notes, drafts the work, answers by name and shows ideas as
