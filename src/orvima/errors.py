@@ -31,6 +31,8 @@ class NoAnswerError(OrvimaError):
 
 #: Google answers a wrong key with 400.
 WRONG_KEY = re.compile(r"API_KEY_INVALID|API key (not valid|expired)", re.I)
+#: Most services answer a text that is too long with 400 too.
+TOO_LONG = re.compile(r"context.{0,20}(length|size|window)|number of tokens|too long", re.I)
 
 
 def ai_trouble(exc: BaseException, base: str = "") -> str:
@@ -48,7 +50,7 @@ def ai_trouble(exc: BaseException, base: str = "") -> str:
             return "The AI service wants payment for this. Choose another AI in Settings."
         if code == 404:
             return "The AI service does not have that model. Choose another one in Settings."
-        if code == 413:
+        if code == 413 or (code == 400 and TOO_LONG.search(said)):
             return "This is too long for that AI. Start a new chat, or choose another AI in Settings."
         if code == 429:
             return "The AI service says its limit is reached. Wait a minute, or add another free key in Settings."

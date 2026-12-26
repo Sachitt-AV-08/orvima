@@ -1251,7 +1251,25 @@ own Google Colab, through Google's official endpoint. 3D models, voice and the A
 | Tool | What it does |
 |---|---|
 | `voice_call_local` | Talk with your own AI model through this computer's microphone and speakers. |
+| `voice_call_answer` | Greet someone at this computer and talk with them. |
 | `voice_call_webrtc` | Open a free group call in the browser for up to 8 people, and give back the link to share. |
+| `voice_call_speak` | Say `text` through this computer's speakers. |
+| `voice_call_listen` | Listen to the microphone for `duration` seconds (5 by default) and write down what was said. |
+| `voice_call_record` | Record the microphone for `duration` seconds into a sound file. Never replaces a file. |
+| `voice_call_status` | Say whether a call is running. |
+| `voice_call_transcript` | The words of the current or last call. |
+| `voice_call_list` | Recent calls and their transcripts. |
+| `voice_call_hangup` | End the running call. |
+| `voice_call_route`, `route_call_intent` | Match what a caller said to a call recipe. |
+| `list_call_recipes` | List the call recipes. |
+
+### How the voice sounds (voice extra)
+
+| Tool | What it does |
+|---|---|
+| `voice_list_emotions` | List the emotions `voice_say` can take on. |
+| `voice_set_emotion` | Set the emotion for the next `voice_say` calls. |
+| `voice_sample` | Save `text`, spoken in a style and emotion, as a new sound file. Never replaces a file. |
 
 ### Phone calls
 

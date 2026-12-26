@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 import subprocess
 import threading
 import time
@@ -12,7 +13,7 @@ from urllib.parse import quote
 
 import pytest
 
-from orvima import android, api, mail, tools
+from orvima import android, api, front_window, mail, tools
 from orvima.agent import AgentLoop, Session
 from orvima.mcp_guard import McpGuard
 from orvima.sentinel_gate import make_gate
@@ -301,3 +302,13 @@ def test_an_address_that_calls_or_messages_is_held_on_the_phone(url):
     assert not gate.check("android_open_url", {"url": url}).allowed
     for page in ("https://a.example", "a.example:8080/x", "a.example"):
         assert gate.check("android_open_url", {"url": page}).allowed
+
+
+def test_no_click_or_key_reaches_the_page_where_nilas_drafts_are_sent(monkeypatch):
+    page = (Path(front_window.__file__).parent / "meeting.html").read_text(encoding="utf-8")
+    titles = [re.search(r"<title>([^<]+)", page)[1], *re.findall(r"document\.title = '([^']+)'", page)]
+    assert len(titles) == 3 and "document.title = (" not in page
+    for title in titles:
+        now = front_window.Window(1, 2, f"{title}Budget - Microsoft Edge")
+        monkeypatch.setattr(front_window, "front_window", lambda now=now: now)
+        assert front_window.approval_page_in_front(), title
