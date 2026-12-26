@@ -24,7 +24,7 @@ export const viewport: Viewport = {
 
 /** Puts the right look on before anything is painted, so the page never shows the wrong one first.
  *  "clock" is the look that follows the time; dark from about 5:30 in the evening to 6:30 in the morning. */
-const LOOK = `try{var l=localStorage.getItem("orvima-look");var h=new Date();h=h.getHours()+h.getMinutes()/60;if(l==="eve"||(l==="clock"?h<6.394||h>17.606:l!=="day"&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("eve")}catch(e){}`;
+const LOOK = `try{var l=localStorage.getItem("orvima-look");var h=new Date();h=h.getHours()+h.getMinutes()/60;if(l==="eve"||(l==="clock"?h<6.394||h>17.606:l!=="day"&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("eve");var m=localStorage.getItem("orvima-move");if(m==="off"||(m!=="on"&&matchMedia("(prefers-reduced-motion: reduce)").matches))document.documentElement.classList.add("still")}catch(e){}`;
 
 export default function GlassLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (

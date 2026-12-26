@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { glassAt, hourNow, skyAt, type Sky } from "./clock";
+import * as move from "./movement";
 import { Icon, IconName, Ring } from "./icons";
 import Made, { type MadeThing } from "./Made";
 import Keys, { type KeyState } from "./Keys";
@@ -276,6 +277,7 @@ export default function OrvimaChatPage() {
   const [menu, setMenu] = useState<"mode" | "brain" | null>(null);
   const [find, setFind] = useState("");
   const [look, setLook] = useState<Look | null>(null);
+  const [moves, setMoves] = useState(true);
   const [toast, setToast] = useState<{ text: string; act?: string; run?: () => void } | null>(null);
   const [callWords, setCallWords] = useState("");
   const [provider, setProvider] = useState<ProviderChoice>("auto");
@@ -521,7 +523,7 @@ export default function OrvimaChatPage() {
   useEffect(() => {
     if (!look) return;
     const page = document.documentElement;
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const calm = !moves;
     const small = () => window.innerWidth < 821;
     const target = (): Sky => {
       if (look === "clock") return skyAt(hourNow(), small());
@@ -568,9 +570,40 @@ export default function OrvimaChatPage() {
       page.style.setProperty("--tint", glass?.tint || "#0000");
       page.style.setProperty("--from", glass?.from || "135deg");
     };
+    // From day to evening the sun really goes down, and the water moves while it does.
+    let swell = 0;
+    const setting = (from: Sky, to: Sky) => {
+      const ease = (a: number, b: number, v: number) => {
+        const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+        return t * t * (3 - 2 * t);
+      };
+      const began = performance.now();
+      let dressed = false;
+      const step = (now: number) => {
+        const v = Math.min(1, Math.max(0, (now - began) / 1700));
+        const mix = (k: keyof Sky, t: number) => from[k] + (to[k] - from[k]) * t;
+        const all = Object.keys(to).map((k) => [k, mix(k as keyof Sky, ease(0, 1, v))]);
+        sky = { ...(Object.fromEntries(all) as Sky), night: mix("night", ease(0.1, 0.95, v)) };
+        sky.waves = Math.max(sky.waves, Math.sin(Math.PI * v));
+        if (v === 1) sky = to;
+        swell = v * 5;
+        skyRef.current = sky;
+        if (!dressed && v > 0.35) {
+          dressed = true;
+          dress();
+        }
+        draw();
+        if (v < 1) frame = requestAnimationFrame(step);
+      };
+      frame = requestAnimationFrame(step);
+    };
     const go = () => {
-      dress();
       cancelAnimationFrame(frame);
+      if (!calm && !document.hidden && Math.abs(target().night - sky.night) > 0.5) {
+        setting(sky, target());
+        return;
+      }
+      dress();
       const step = () => {
         const to = target();
         const parts = Object.keys(to) as (keyof Sky)[];
@@ -588,7 +621,7 @@ export default function OrvimaChatPage() {
           ...sky,
           x: sky.x - drift.x,
           y: sky.y - drift.y,
-          time: look === "clock" ? hourNow() * 4 : 0,
+          time: look === "clock" ? hourNow() * 4 : swell,
         }));
       go();
     };
@@ -615,7 +648,57 @@ export default function OrvimaChatPage() {
       cancelAnimationFrame(drift.frame);
       window.removeEventListener("pointermove", onPointer);
     };
-  }, [look]);
+  }, [look, moves]);
+
+  // Movement: as the device asks, until the person chooses.
+  useEffect(() => {
+    const read = () => {
+      let choice: string | null = null;
+      try {
+        choice = localStorage.getItem(move.STORAGE_MOVE);
+      } catch {}
+      move.setStill(choice);
+      setMoves(!move.still());
+    };
+    read();
+    const less = window.matchMedia("(prefers-reduced-motion: reduce)");
+    less.addEventListener("change", read);
+    const stop = move.watchPresses();
+    return () => {
+      less.removeEventListener("change", read);
+      stop();
+    };
+  }, []);
+
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const modesRef = useRef<HTMLDivElement | null>(null);
+  const looksRef = useRef<HTMLDivElement | null>(null);
+  const seen = useRef({ chat: "", place: -1, count: 0, blank: false });
+  useLayoutEffect(() => {
+    move.settle(listRef.current);
+    move.slide(listRef.current, ".th.on");
+  }, [threads, activeId, find, slim]);
+  useLayoutEffect(() => move.slide(modesRef.current, "[aria-pressed=true]"), [activePresetId]);
+  useLayoutEffect(() => move.slide(looksRef.current, "[aria-pressed=true]"), [look, settingsOpen]);
+  useLayoutEffect(() => {
+    const was = seen.current;
+    const said = activeThread.messages;
+    const last = said[said.length - 1];
+    const place = threads.findIndex((t) => t.id === activeThread.id);
+    const blank = Boolean(last && last.role !== "user" && !last.content);
+    seen.current = { chat: activeThread.id, place, count: said.length, blank };
+    if (!was.chat) return;
+    if (was.chat !== activeThread.id) {
+      move.arrive(logRef.current, place >= was.place);
+      return;
+    }
+    const shown = logRef.current?.querySelector(".in")?.children;
+    if (!shown) return;
+    if (said.length > was.count) {
+      const fresh = Array.from(shown).slice(was.count);
+      fresh.forEach((el) => (el.classList.contains("u") ? move.lift(el) : move.rise(el)));
+    } else if (was.blank && !blank) move.flow(shown[shown.length - 1] as HTMLElement);
+  }, [activeThread, threads]);
 
   useEffect(() => {
     const d = settingsRef.current;
@@ -1305,7 +1388,7 @@ export default function OrvimaChatPage() {
             <Icon n="find" />
             <input ref={findRef} type="search" placeholder="Find a chat" aria-label="Find a chat" value={find} onChange={(e) => setFind(e.target.value)} />
           </label>
-          <div className="list">
+          <div className="list" ref={listRef}>
             {shown.length === 0 && <h2>No chat has that name</h2>}
             {groups.map(
               ([day, list]) =>
@@ -1313,7 +1396,7 @@ export default function OrvimaChatPage() {
                   <div key={day}>
                     <h2>{day}</h2>
                     {list.map((th) => (
-                      <div key={th.id} className={`th${th.id === activeThread.id ? " on" : ""}`}>
+                      <div key={th.id} ref={move.rowRef(th.id)} className={`th${th.id === activeThread.id ? " on" : ""}`}>
                         <button
                           type="button"
                           aria-current={th.id === activeThread.id ? "true" : undefined}
@@ -1503,7 +1586,7 @@ export default function OrvimaChatPage() {
 
           <div className="foot">
             {firstApproval && (
-              <section className="hold" aria-label="Orvima needs your yes">
+              <section className="hold" ref={move.holdRef} aria-label="Orvima needs your yes">
                 <h2>May I {firstApproval.target}?</h2>
                 <p>{firstApproval.reason}</p>
                 <div className="acts">
@@ -1591,7 +1674,7 @@ export default function OrvimaChatPage() {
                   <span>{activePreset.label}</span>
                   <Icon n="down" />
                 </button>
-                <div className="modes" role="group" aria-label="What to make or do">
+                <div className="modes" ref={modesRef} role="group" aria-label="What to make or do">
                   {PRESETS.map((p) => (
                     <button key={p.id} type="button" aria-pressed={p.id === activePresetId} onClick={() => applyPreset(p)}>
                       <Icon n={p.icon} />
@@ -1632,6 +1715,7 @@ export default function OrvimaChatPage() {
 
           {voice.calling && (
             <section
+              ref={move.callRef}
               className={`call ${voice.state === "speaking" ? "talk" : voice.state === "processing" ? "think" : "hear"}`}
               aria-label="Call with Orvima"
             >
@@ -1738,7 +1822,7 @@ export default function OrvimaChatPage() {
               <b>Look</b>
               <small>{LOOKS.find(([v]) => v === look)?.[2]}</small>
             </span>
-            <div className="seg" role="group" aria-label="Look">
+            <div className="seg" ref={looksRef} role="group" aria-label="Look">
               {LOOKS.map(([v, name]) => (
                 <button
                   key={v}
@@ -1753,6 +1837,27 @@ export default function OrvimaChatPage() {
                 </button>
               ))}
             </div>
+          </div>
+          <div>
+            <span>
+              <b>Movement in the chat</b>
+              <small>{moves ? "Things glide, and the sun sets when you switch to Evening." : "Things simply appear."}</small>
+            </span>
+            <button
+              type="button"
+              className="sees"
+              role="switch"
+              aria-checked={moves}
+              aria-label="Movement in the chat"
+              onClick={() => {
+                const choice = moves ? "off" : "on";
+                save(move.STORAGE_MOVE, choice);
+                move.setStill(choice);
+                setMoves(!moves);
+              }}
+            >
+              <i />
+            </button>
           </div>
           {home && keys && (
             <div className="col">
@@ -1863,7 +1968,7 @@ export default function OrvimaChatPage() {
       </dialog>
 
       {toast && (
-        <div className="toast" role="status">
+        <div className="toast" ref={move.toastRef} role="status">
           <span>{toast.text}</span>
           {toast.act && (
             <button
@@ -1897,20 +2002,24 @@ function Pop({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const p = ref.current;
     if (!p || !from) return;
     const r = from.getBoundingClientRect();
     const below = r.bottom + 8 + p.offsetHeight <= window.innerHeight;
     p.style.top = `${Math.max(8, below ? r.bottom + 8 : r.top - 8 - p.offsetHeight)}px`;
     p.style.left = `${Math.max(12, Math.min(window.innerWidth - p.offsetWidth - 12, r.right - p.offsetWidth))}px`;
+    const fold = move.unfold(p, r);
     (p.querySelector<HTMLElement>("[aria-checked=true]") || p.querySelector("button"))?.focus();
     const away = (e: PointerEvent) => {
       const t = e.target as Node;
       if (!p.contains(t) && !from.contains(t)) onClose();
     };
     document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      fold();
+    };
     // Placed once, when it opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
