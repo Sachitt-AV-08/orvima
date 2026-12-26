@@ -13,10 +13,10 @@ from urllib.parse import quote
 
 import pytest
 
-from orvima import android, api, front_window, mail, tools
+from orvima import android, api, front_window, mail, mcp_server, tools
 from orvima.agent import AgentLoop, Session
 from orvima.mcp_guard import McpGuard
-from orvima.sentinel_gate import make_gate
+from orvima.sentinel_gate import MICROPHONE_TOOLS, make_gate, with_label
 
 NEEDS_A_YES = """
 Cancel subscription|Cancel my booking|Complete payment|Proceed to checkout|Check out|Move to trash|Empty trash
@@ -367,3 +367,35 @@ def test_typing_on_the_phone_never_presses_a_button_that_sends(phone, target):
     assert not said["ok"] and "android_tap" in said["error"] and phone == []
     android.android_type("hello", target="d mess")
     assert phone[0][-2:] == ("9", "9")  # into the box, whatever it is called
+
+
+@pytest.mark.parametrize(
+    "tool", ["voice_listen", "voice_call_listen", "voice_call_local", "voice_call_record", "voice_call_answer"]
+)
+def test_the_microphone_is_not_opened_without_a_yes(tool):
+    said = make_gate().check(tool, {})
+    assert not said.allowed and "microphone" in said.reason
+    assert mcp_server._needs_guard(tool)  # another AI is asked too, not only Orvima's own
+    assert not mcp_server._needs_guard("voice_say")
+
+
+def test_every_tool_that_records_is_on_that_list():
+    from orvima.tool_annotations import _BEHAVIOUR
+
+    says_so = {name for name, b in _BEHAVIOUR.items() if re.search(r"microphone|\bmic\b|records", str(b))}
+    assert {n for n in says_so if n.startswith("voice_")} <= MICROPHONE_TOOLS <= set(_BEHAVIOUR)
+
+
+@pytest.mark.parametrize("key", ["#", "Shift+3", "Shift+#"])
+def test_the_delete_shortcut_of_a_mail_page_is_held(key):
+    page = SimpleNamespace(in_text_box=lambda: False)
+    known = with_label(page, "browse_press", {"key": key})
+    assert not make_gate().check("browse_press", known).allowed
+    typing = with_label(SimpleNamespace(in_text_box=lambda: True), "browse_press", {"key": key})
+    assert make_gate().check("browse_press", typing).allowed
+
+
+def test_the_media_worker_stays_on_this_computer():
+    code = (Path(__file__).parents[1] / "src/orvima/cli.py").read_text(encoding="utf-8")
+    start = code.index("bhaasm.media.server")
+    assert '"127.0.0.1"' in code[start : start + 80]

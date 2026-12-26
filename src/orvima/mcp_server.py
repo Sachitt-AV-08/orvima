@@ -46,6 +46,7 @@ from .agent import LazyBrowser, Session, SessionStore
 from .api_access import configured_token, open_approvals, without_token
 from .browser import BrowserError
 from .mcp_guard import McpGuard
+from .sentinel_gate import MICROPHONE_TOOLS
 
 HIDDEN = ("session", "browser", "_args", "_kw")
 
@@ -85,7 +86,7 @@ def parse_packs(packs: str | None) -> frozenset[str]:
 
 
 #: Tools without a browser that still act on the world, so they pass the gate.
-_GUARDED_TOOLS = frozenset({"mail_send", "whatsapp_send", "whatsapp_react", "voice_call_phone"})
+_GUARDED_TOOLS = frozenset({"mail_send", "whatsapp_send", "whatsapp_react", "voice_call_phone"}) | MICROPHONE_TOOLS
 
 
 def _needs_guard(tool_name: str) -> bool:

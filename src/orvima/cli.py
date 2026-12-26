@@ -1258,7 +1258,7 @@ def main(argv: list[str] | None = None) -> int:
             if cuda_py.exists():
                 os.environ.setdefault("ORVIMA_MEDIA_WORKER_URL", f"http://127.0.0.1:{args.media_port}")
                 media_proc = subprocess.Popen(
-                    [str(cuda_py), "-m", "bhaasm.media.server", "--host", "0.0.0.0", "--port", str(args.media_port)],
+                    [str(cuda_py), "-m", "bhaasm.media.server", "--host", "127.0.0.1", "--port", str(args.media_port)],
                     cwd=str(bhaasm_dir),
                 )
             try:

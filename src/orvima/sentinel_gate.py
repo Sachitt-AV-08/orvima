@@ -228,6 +228,12 @@ _KNOWN_APPS = frozenset(
 _WEB_TARGET = re.compile(r"^(https?://\S+|[a-z0-9.-]+\.(com|org|net|io|in|dev|ai)(/\S*)?)$", re.I)
 
 
+#: These open this computer's microphone. A whole spoken conversation (`voice_call_local`) is one question.
+MICROPHONE_TOOLS = frozenset(
+    {"voice_listen", "voice_call_listen", "voice_call_local", "voice_call_record", "voice_call_answer"}
+)
+
+
 def _device_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] | None:
     """`(risk, reason)` when a PC or phone action needs a human, else None.
 
@@ -235,6 +241,8 @@ def _device_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] |
     click is only a pair of coordinates, so there are no words, and "nothing
     alarming found" used to read as "safe". Not knowing is a reason to ask.
     """
+    if tool in MICROPHONE_TOOLS:
+        return "outward", "this turns on the microphone, and everyone in the room can be heard"
     if not tool.startswith(("desktop_", "android_")):
         return None
     a = dict(args or {})
@@ -713,7 +721,7 @@ class SentinelGate:
             self.stats["degraded"] += 1
 
         device = _device_risk(tool, args) or _browser_risk(tool, args)
-        if device is not None and (result.allowed or device[0] == "destructive"):
+        if device is not None and (result.allowed or device[0] == "destructive" or tool in MICROPHONE_TOOLS):
             result = GateResult(
                 allowed=False, risk=device[0], reason=device[1], confidence=1.0, probability=0.3, degraded=False
             )
@@ -1100,8 +1108,9 @@ _REF = re.compile(r"(?:f\d+:)?e\d+$")
 
 
 def _presses_delete(tool: str, args: Mapping[str, Any]) -> bool:
-    """Many mail, file and photo pages delete what is chosen when this key is pressed."""
-    return tool == "browse_press" and str(args.get("key") or "").split("+")[-1].lower() in ("delete", "backspace")
+    """Many mail, file and photo pages delete what is chosen when this key is pressed. In Gmail it is #."""
+    key = str(args.get("key") or "").lower()
+    return tool == "browse_press" and (key.split("+")[-1] in ("delete", "backspace", "#") or key == "shift+3")
 
 
 def _presses_enter(tool: str, args: Mapping[str, Any]) -> bool:
