@@ -423,9 +423,17 @@ class MainActivity : Activity(), UnderSky {
         if (intent.hasExtra("tab")) openAsAsked(intent)
     }
 
-    /** The screen this was opened for. */
-    private fun openAsAsked(intent: Intent?) {
-        selectTab(WaysIn.tab(intent?.getStringExtra("tab"), intent?.getStringExtra("pass")))
+    /** Android makes the screen again when the look changes or the phone is turned. "Answer" must not turn into "Do it" then. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("onPhone", onPhone)
+        outState.putString("tab", activeTab)
+        outState.putString("draft", chatInputRef?.text?.toString())
+    }
+
+    /** The screen this was opened for, or the one that was open before it was made again. */
+    private fun openAsAsked(intent: Intent?, was: String? = null) {
+        selectTab(WaysIn.back(was, intent?.getStringExtra("tab"), intent?.getStringExtra("pass")))
         // A shortcut's own extras are always text.
         val type = intent?.getBooleanExtra("type", false) == true || intent?.getStringExtra("type") == "true"
         val box = chatInputRef
@@ -1942,8 +1950,16 @@ class MainActivity : Activity(), UnderSky {
         root.viewTreeObserver.addOnScrollChangedListener { sky?.look() }
         root.viewTreeObserver.addOnGlobalLayoutListener { sky?.look() }
         setContentView(root)
+        savedInstanceState?.let { was ->
+            setWhere(was.getBoolean("onPhone", true))
+            chatInput.setText(was.getString("draft", ""))
+            chatInput.setSelection(chatInput.length())
+        }
+        val was = savedInstanceState?.getString("tab")
+        // Known before the sky is first set, or the chat's sky cuts the sunset short.
+        activeTab = WaysIn.back(was, intent?.getStringExtra("tab"), intent?.getStringExtra("pass"))
         renderChatMessages(quiet = true)
-        openAsAsked(intent)
+        openAsAsked(intent, was)
         refreshUiState()
         uiHandler.postDelayed(statusTicker, 1000L)
     }

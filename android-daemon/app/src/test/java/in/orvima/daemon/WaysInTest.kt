@@ -17,4 +17,16 @@ class WaysInTest {
         for (asked in listOf(null, "", "VOICE", "somewhere")) assertEquals("chat", WaysIn.tab(asked, null))
         for (asked in listOf("phone", "settings", "chat")) assertEquals(asked, WaysIn.tab(asked, null))
     }
+
+    @Test
+    fun `made again, the app shows the screen that was open`() {
+        for (was in listOf("phone", "settings", "chat")) assertEquals(was, WaysIn.back(was, "voice", WaysIn.pass))
+        assertEquals("phone", WaysIn.back(null, "phone", null))
+    }
+
+    @Test
+    fun `made again during a call, it only listens if it was asked to`() {
+        assertEquals("chat", WaysIn.back("voice", null, null))
+        assertEquals("voice", WaysIn.back("voice", "voice", WaysIn.pass))
+    }
 }

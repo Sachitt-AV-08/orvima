@@ -23,6 +23,9 @@ object WaysIn {
         else -> "chat"
     }
 
+    /** The screen after it is made again: the one that [was] open. A call only starts again if it was asked for. */
+    fun back(was: String?, asked: String?, shown: String?): String = if (was == null || was == "voice") tab(asked, shown) else tab(was, null)
+
     fun open(context: Context, tab: String, type: Boolean = false): Intent = Intent(context, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         .putExtra("tab", tab).putExtra("type", type).putExtra("pass", pass)
