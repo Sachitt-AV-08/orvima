@@ -96,6 +96,7 @@ While Orvima works, its window can be away. A small sun at the bottom of the scr
 
 - Ask "show me where to click" and Orvima circles it on your screen and says a line about it. You can draw too
 - Press Windows + Alt + O in any program and Orvima comes up, ready to type. Press it again and it goes away
+- On Android, add the Orvima button to the panel you pull down from the top. It opens the chat from any app. Hold Orvima's icon for a meeting with Nila
 - The sun can never say yes for you. It takes you to the question
 - Settings turns off the sun, the black hole and the movement, each by itself. If Windows is set to show no animation effects, nothing moves until you turn Movement on
 - On Windows with the laptop app, and on Android with the phone app

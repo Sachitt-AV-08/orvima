@@ -493,11 +493,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
     }
 
     private fun openApp(tab: String) {
-        service.startActivity(
-            Intent(service, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra("tab", tab),
-        )
+        service.startActivity(WaysIn.open(service, tab))
     }
 
     // The menu.

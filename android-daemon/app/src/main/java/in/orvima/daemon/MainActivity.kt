@@ -22,6 +22,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -402,7 +403,23 @@ class MainActivity : Activity(), UnderSky {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra("tab")?.let { selectTab(it) }
+        setIntent(intent)
+        if (intent.hasExtra("tab")) openAsAsked(intent)
+    }
+
+    /** The screen this was opened for. */
+    private fun openAsAsked(intent: Intent?) {
+        selectTab(WaysIn.tab(intent?.getStringExtra("tab"), intent?.getStringExtra("pass")))
+        // A shortcut's own extras are always text.
+        val type = intent?.getBooleanExtra("type", false) == true || intent?.getStringExtra("type") == "true"
+        val box = chatInputRef
+        if (!type || activeTab != "chat" || box == null) return
+        intent?.removeExtra("type") // once, not again when the phone is turned
+        box.requestFocus()
+        // The keyboard only comes to a window that is already in front.
+        uiHandler.postDelayed({
+            getSystemService(InputMethodManager::class.java).showSoftInput(box, InputMethodManager.SHOW_IMPLICIT)
+        }, 250L)
     }
 
     private fun showAllowed(label: TextView?, allowed: Boolean) {
@@ -1372,6 +1389,36 @@ class MainActivity : Activity(), UnderSky {
         sunSwitchOn = { sunRow() }
         phoneWrap.addView(sunPlace)
 
+        phoneWrap.addView(sectionLabel("Reach Orvima from any app"))
+        phoneWrap.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = groupedRowBox(0, 1)
+            setPadding(dp(15f), dp(12f), dp(15f), dp(12f))
+            val about = TextView(context).apply {
+                text = "A button in the panel you pull down from the top. It opens the chat, ready to type."
+                textSize = 15f
+                setTextColor(OrvimaColors.TEXT_2)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            addView(about)
+            addView(Button(context).apply {
+                text = "Add"
+                isAllCaps = false
+                stateListAnimator = null
+                typeface = face(500)
+                setTextColor(OrvimaColors.ON_KEY)
+                background = roundedBox(OrvimaColors.KEY, radiusDp = 18f)
+                contentDescription = "Add the Orvima button to the pull-down panel"
+                layoutParams = LinearLayout.LayoutParams(dp(84f), dp(48f)).apply { marginStart = dp(12f) }
+                setOnClickListener {
+                    if (!WaysIn.offerTile(this@MainActivity)) {
+                        about.text = "Pull the panel down twice, press the pencil, and drag Orvima up to the other buttons."
+                    }
+                }
+            })
+        })
+
         // Volume & Brightness Sliders
         phoneWrap.addView(sectionLabel("Volume and brightness"))
         val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -1805,7 +1852,7 @@ class MainActivity : Activity(), UnderSky {
         root.viewTreeObserver.addOnGlobalLayoutListener { sky?.look() }
         setContentView(root)
         renderChatMessages()
-        selectTab(intent?.getStringExtra("tab") ?: "chat")
+        openAsAsked(intent)
         refreshUiState()
         uiHandler.postDelayed(statusTicker, 1000L)
     }
