@@ -131,6 +131,14 @@ class AskOverlay(private val service: AccessibilityService) {
         return try {
             (service.getSystemService(Context.WINDOW_SERVICE) as WindowManager).addView(frame, place)
             panel = frame
+            // It opens softly but goes at once, so that what Orvima does next never lands on it.
+            Movement.play(service, MoveLogic.OPEN_MS) {
+                val open = MoveLogic.spring(it)
+                box.alpha = open.coerceIn(0f, 1f)
+                box.translationY = -service.dpF(18f) * (1f - open)
+                box.scaleX = .96f + .04f * open
+                box.scaleY = box.scaleX
+            }
             true
         } catch (_: Exception) {
             false
