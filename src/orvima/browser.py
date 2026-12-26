@@ -1027,7 +1027,7 @@ class BrowserController(NavigationBackend):
         size = target_path.stat().st_size if target_path.exists() else 0
         return {
             "savedTo": str(target_path),
-            "filename": target_path.name,
+            "filename": suggested,
             "bytes": size,
             **self._state(),
         }
