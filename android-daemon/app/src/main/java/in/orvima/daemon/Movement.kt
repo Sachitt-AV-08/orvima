@@ -5,9 +5,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Build
 import android.text.Spannable
 import android.text.style.ForegroundColorSpan
@@ -184,7 +187,11 @@ class FlowText(context: Context) : TextView(context) {
     private var bands: List<ForegroundColorSpan> = emptyList()
 
     fun say(new: String, moving: Boolean) {
-        if (new == words) return
+        if (new == words) {
+            if (new == THINKING && play?.over != false) shimmer()
+            return
+        }
+        paint.shader = null
         val more = words.isNotEmpty() && new.startsWith(words)
         val going = play?.over == false
         play?.drop()
@@ -192,6 +199,7 @@ class FlowText(context: Context) : TextView(context) {
         words = new
         if (!moving || !Movement.on(context)) {
             text = new
+            if (new == THINKING) shimmer()
             return
         }
         if (bands.isEmpty()) {
@@ -211,6 +219,28 @@ class FlowText(context: Context) : TextView(context) {
         }) { (text as? Spannable)?.let { t -> bands.forEach(t::removeSpan) } }
     }
 
+    /** Light passes over the word for as long as there is nothing else to show. */
+    private fun shimmer() {
+        if (!Movement.on(context)) return
+        val full = currentTextColor
+        val dim = Color.argb(Color.alpha(full) * 2 / 5, Color.red(full), Color.green(full), Color.blue(full))
+        val wide = textSize * 6
+        val light = LinearGradient(0f, 0f, wide, 0f, intArrayOf(dim, full, dim), null, Shader.TileMode.CLAMP)
+        val at = Matrix()
+        var gone = 0f
+        play = Movement.loop({
+            gone = (gone + it) % 1500f
+            at.setTranslate(-wide + wide * 2 * gone / 1500f, 0f)
+            light.setLocalMatrix(at)
+            paint.shader = light
+            invalidate()
+            words == THINKING && isAttachedToWindow
+        }) {
+            paint.shader = null
+            invalidate()
+        }
+    }
+
     private fun paintEdge() {
         val t = text as? Spannable ?: return
         flow.edge(PARTS, at)
@@ -221,8 +251,9 @@ class FlowText(context: Context) : TextView(context) {
         }
     }
 
-    private companion object {
-        const val PARTS = 10
+    companion object {
+        const val THINKING = "Thinking…"
+        private const val PARTS = 10
     }
 }
 

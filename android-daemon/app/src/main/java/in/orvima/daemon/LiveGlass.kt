@@ -6,9 +6,13 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.animation.PathInterpolator
 import androidx.annotation.RequiresApi
@@ -60,8 +64,26 @@ class Sky(private val context: Context, val evening: Boolean) {
     fun pane(context: Context, topRadius: Float, lowRadius: Float, clear: Boolean): Drawable? =
         if (live && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LivePane(context, this, topRadius, lowRadius, clear).also { panes.add(it) } else null
 
-    /** Something moved, so what each pane sees has changed. */
-    fun look() = panes.forEach { it.invalidateSelf() }
+    /** Counts how often the sky itself has changed, so that what is behind and in front knows whether to draw again. */
+    var turns = 0
+        private set
+    val moves get() = moving?.over == false
+    private val main = Handler(Looper.getMainLooper())
+    private val settle = Runnable { panes.forEach { if (it !== drawable) it.invalidateSelf() } }
+
+    /** Something moved, so what each pane sees may have changed. While it moves they follow a little behind, and then catch up. */
+    fun look() {
+        settle.run()
+        if (!live) return drawable.invalidateSelf()
+        main.removeCallbacks(settle)
+        main.postDelayed(settle, 60)
+    }
+
+    private fun changed() {
+        turns++
+        drawable.invalidateSelf()
+        look()
+    }
 
     /** Where Orvima itself is the sun, the sky keeps only its glow, behind the middle. */
     fun set(veil: Float, sunUp: Boolean) {
@@ -94,7 +116,7 @@ class Sky(private val context: Context, val evening: Boolean) {
             night = now.night
             glass = now.glass
             this.veil = veil * MoveLogic.ease(.4f, 1f, it)
-            look()
+            changed()
         }
     }
 
@@ -117,7 +139,7 @@ class Sky(private val context: Context, val evening: Boolean) {
             glow = glow0 + (1f - glow0) * f
             night = night0 + (dark - night0) * f
             glass = glass0 + (dark - glass0) * f
-            look()
+            changed()
         }
     }
 }
@@ -177,19 +199,38 @@ half4 main(float2 p){
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private abstract class Lit(private val sky: Sky, code: String) : Drawable() {
-    protected val shader = RuntimeShader(code)
+    protected val shader = ready.getOrPut(code) { RuntimeShader(code) } // reading the code takes a while, so only once
+    private val kept = RenderNode("glass").apply { setUseCompositingLayer(true, null) }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).also { it.shader = shader }
     private val area = RectF()
 
-    protected fun paintOver(canvas: Canvas, width: Float, height: Float) {
+    protected fun paintOver(canvas: Canvas, width: Float, height: Float, wide: Float = width, high: Float = height) {
         shader.setFloatUniform("s", width, height)
         shader.setFloatUniform("u", sky.x, sky.y, .2f, sky.disc)
         shader.setFloatUniform("n", sky.night)
         shader.setFloatUniform("glow", sky.glow)
         shader.setFloatUniform("veil", sky.veil)
         shader.setFloatUniform("f", width / 24f)
-        area.set(bounds)
+        area.set(0f, 0f, wide, high)
         canvas.drawRect(area, paint)
+    }
+
+    protected fun hasKept(wide: Int, high: Int) = kept.hasDisplayList() && kept.width == wide && kept.height == high
+
+    /** Draws the picture that the graphics chip has kept, after making a new one if it has to be drawn [again]. */
+    protected fun keep(canvas: Canvas, wide: Int, high: Int, again: Boolean, draw: (Canvas) -> Unit) {
+        if (wide <= 0 || high <= 0) return
+        if (!canvas.isHardwareAccelerated) return draw(canvas)
+        if (again || !hasKept(wide, high)) {
+            kept.setPosition(0, 0, wide, high)
+            val on = kept.beginRecording(wide, high)
+            try {
+                draw(on)
+            } finally {
+                kept.endRecording()
+            }
+        }
+        canvas.drawRenderNode(kept)
     }
 
     override fun setAlpha(alpha: Int) {}
@@ -197,11 +238,27 @@ private abstract class Lit(private val sky: Sky, code: String) : Drawable() {
 
     @Deprecated("Deprecated in Java")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
+
+    private companion object {
+        val ready = HashMap<String, RuntimeShader>()
+    }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class LiveSky(sky: Sky) : Lit(sky, RIDGES) {
-    override fun draw(canvas: Canvas) = paintOver(canvas, bounds.width().toFloat(), bounds.height().toFloat())
+private class LiveSky(private val sky: Sky) : Lit(sky, RIDGES) {
+    private var drawn = -1
+
+    override fun draw(canvas: Canvas) {
+        // While the sun moves, half as fine is enough, and four times less work.
+        val part = if (sky.moves && canvas.isHardwareAccelerated) 2 else 1
+        val wide = bounds.width() / part
+        val high = bounds.height() / part
+        val save = canvas.save()
+        canvas.scale(bounds.width() / wide.coerceAtLeast(1).toFloat(), bounds.height() / high.coerceAtLeast(1).toFloat())
+        keep(canvas, wide, high, drawn != sky.turns) { paintOver(it, wide.toFloat(), high.toFloat()) }
+        canvas.restoreToCount(save)
+        drawn = sky.turns
+    }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -211,6 +268,10 @@ private class LivePane(context: Context, private val sky: Sky, top: Float, low: 
     private val dp = context.dpF(1f)
     private val here = IntArray(2)
     private val root = IntArray(2)
+    private var drawn = -1
+    private var drawnX = 0
+    private var drawnY = 0
+    private var drawnAt = 0L
 
     override fun draw(canvas: Canvas) {
         var view: Drawable.Callback? = callback
@@ -219,13 +280,36 @@ private class LivePane(context: Context, private val sky: Sky, top: Float, low: 
         val back = on.rootView
         on.getLocationInWindow(here)
         back.getLocationInWindow(root)
+        val x = here[0] - root[0]
+        val y = here[1] - root[1]
+        val wide = bounds.width()
+        val high = bounds.height()
+        val now = SystemClock.uptimeMillis()
+        val other = drawn != sky.turns || x != drawnX || y != drawnY
+        val away = y > back.height || y + high < 0
+        // What is behind frosted glass may come a moment late. Nobody sees it, and scrolling stays smooth.
+        val again = !hasKept(wide, high) || other && !away && now - drawnAt >= LATE_MS
+        if (again) {
+            drawn = sky.turns
+            drawnX = x
+            drawnY = y
+            drawnAt = now
+        }
+        keep(canvas, wide, high, again) { glass(it, x, y, back) }
+    }
+
+    private fun glass(canvas: Canvas, x: Int, y: Int, back: View) {
         val most = minOf(bounds.width(), bounds.height()) / 2f
-        shader.setFloatUniform("o", (here[0] - root[0]).toFloat(), (here[1] - root[1]).toFloat())
+        shader.setFloatUniform("o", x.toFloat(), y.toFloat())
         shader.setFloatUniform("z", bounds.width().toFloat(), bounds.height().toFloat())
         shader.setFloatUniform("rr", minOf(topPx, most), minOf(lowPx, most))
         shader.setFloatUniform("dp", dp)
         shader.setFloatUniform("clear", if (clear) 1f else 0f)
         shader.setFloatUniform("dark", sky.glass)
-        paintOver(canvas, back.width.toFloat(), back.height.toFloat())
+        paintOver(canvas, back.width.toFloat(), back.height.toFloat(), bounds.width().toFloat(), bounds.height().toFloat())
+    }
+
+    private companion object {
+        const val LATE_MS = 32L
     }
 }

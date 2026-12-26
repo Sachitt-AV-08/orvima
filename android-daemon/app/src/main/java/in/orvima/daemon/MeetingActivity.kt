@@ -257,6 +257,7 @@ class MeetingActivity : Activity() {
     private fun buildHead() {
         head = FrameLayout(this)
         sky = MoonSky(this)
+        Arrive.quietly(this)
         sky.loud = {
             val s = session
             val curve = s?.loudness
@@ -461,18 +462,18 @@ class MeetingActivity : Activity() {
         sky.show(mood)
         sky.calm = typing
         title.text = m?.title.orEmpty()
-        clock.visibility = if (m != null && !m.ended) View.VISIBLE else View.GONE
-        stateRow.visibility = if (m == null) View.GONE else View.VISIBLE
+        clock.shown(m != null && !m.ended)
+        stateRow.shown(m != null)
         state.text = wordsFor(mood, m?.busy.orEmpty())
-        hush.visibility = if (s?.talking == true) View.VISIBLE else View.GONE
+        hush.shown(s?.talking == true)
         drawSaid(m)
         drawTrouble()
 
-        startPanel.visibility = if (mode == "start") View.VISIBLE else View.GONE
+        startPanel.shown(mode == "start")
         if (mode == "start") drawStart()
-        slidePanel.visibility = if (mode == "slides") View.VISIBLE else View.GONE
-        letter.visibility = if (mode == "letter") View.VISIBLE else View.GONE
-        notes.visibility = if (mode in listOf("letter", "listen", "ended")) View.VISIBLE else View.GONE
+        slidePanel.shown(mode == "slides")
+        letter.shown(mode == "letter")
+        notes.shown(mode in listOf("letter", "listen", "ended"))
         if (m != null) {
             drawSlides(m)
             drawLetter(m)
@@ -482,11 +483,11 @@ class MeetingActivity : Activity() {
 
         val writingLetter = typing && !askField.hasFocus()
         val going = m != null && !m.ended
-        dock.visibility = if (m == null || writingLetter) View.GONE else View.VISIBLE
-        slideRow.visibility = if (mode == "slides") View.VISIBLE else View.GONE
-        micRow.visibility = if (going && !typing) View.VISIBLE else View.GONE
-        askRow.visibility = if (going && mode != "slides") View.VISIBLE else View.GONE
-        endedPanel.visibility = if (m?.ended == true) View.VISIBLE else View.GONE
+        dock.shown(!(m == null || writingLetter))
+        slideRow.shown(mode == "slides")
+        micRow.shown(going && !typing)
+        askRow.shown(going && mode != "slides")
+        endedPanel.shown(m?.ended == true)
         dock.setPadding(dp(16f), 0, dp(16f), dp(12f) + lowInset)
         sheet.setPadding(0, 0, 0, if (dock.visibility == View.GONE) lowInset else 0)
         // With no notification there is no listening with the screen off, so the screen stays on.
@@ -577,7 +578,7 @@ class MeetingActivity : Activity() {
         val key = now.toString() + bigText
         if (key == drawnTrouble) return
         drawnTrouble = key
-        trouble.visibility = if (now == null) View.GONE else View.VISIBLE
+        trouble.shown(now != null)
         val (what, text) = now ?: return
         troubleText.text = text
         val settings = button("Open Settings", Look.DARK) {
@@ -784,6 +785,7 @@ class MeetingActivity : Activity() {
         }
         // What Nila says about it, for anyone who can't hear it.
         if (now.say.isNotEmpty()) slidePanel.addView(words(now.say, 17f, Night.SOFT), space(FILL, top = 14f))
+        Arrive.row(slidePanel, 30f, 0f)
         sheet.scrollTo(0, 0)
         flow(
             slideRow,

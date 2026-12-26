@@ -208,7 +208,8 @@ class CallActivity : Activity(), UnderSky {
 
     private fun orbSize(size: Float, ringing: Boolean) {
         orb.layoutParams = LinearLayout.LayoutParams(dp(size), if (ringing) 0 else dp(size), if (ringing) 1f else 0f)
-        cardSpace.visibility = if (ringing) View.GONE else View.VISIBLE
+        cardSpace.shown(!ringing, 30f)
+        Arrive.row(buttons)
         buttons.removeAllViews()
         speaker = null
         repeat = null
@@ -242,7 +243,7 @@ class CallActivity : Activity(), UnderSky {
         val time = callClock((System.currentTimeMillis() - call.answeredAt) / 1000)
         drawVoice(call.player?.state, "$time · ${call.report.headline}")
         speaker?.on(call.onSpeaker)
-        speaker?.visibility = if (call.canSwitch) View.VISIBLE else View.GONE
+        speaker?.shown(call.canSwitch)
         holdNearEar(!call.onSpeaker)
     }
 

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +16,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -78,6 +80,7 @@ class LaptopActivity : Activity(), UnderSky {
         super.onCreate(savedInstanceState)
         OrvimaColors.use(isEvening())
         sky = Sky(this, isEvening()).apply { set(.45f, sunUp = false) }
+        Arrive.quietly(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) window.setDecorFitsSystemWindows(false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SECURE) // the computer's screen is not for other apps' pictures
         body = LinearLayout(this).apply {
@@ -185,6 +188,7 @@ class LaptopActivity : Activity(), UnderSky {
         body.removeAllViews()
         screen = null
         if (Laptop.linked(this)) drawLaptop() else drawLinking()
+        (((body.getChildAt(0) as? ScrollView)?.getChildAt(0) as? ViewGroup) ?: body).let { Arrive.row(it) }
     }
 
     // ------------------------------------------------------------ linking --
@@ -265,7 +269,7 @@ class LaptopActivity : Activity(), UnderSky {
 
     private fun say(what: String) {
         told?.text = what
-        told?.visibility = if (what.isEmpty()) View.GONE else View.VISIBLE
+        told?.shown(what.isNotEmpty(), 8f)
     }
 
     // --------------------------------------------------------- the laptop --
@@ -347,12 +351,14 @@ class LaptopActivity : Activity(), UnderSky {
         val mine = ++looking
         if (!Laptop.linked(this)) return
         val app = applicationContext
+        // Kept by the graphics chip from the start, so that no picture holds up a frame on its way there.
+        val onChip = BitmapFactory.Options().apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) inPreferredConfig = Bitmap.Config.HARDWARE }
         thread {
             var misses = 0
             while (looking == mine) {
                 val wide = resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels) }.coerceIn(960, 1600)
                 val got = Laptop.ask(app, "/api/remote/frame/local:desktop?quality=60&max_width=$wide")
-                val picture = if (got.ok) BitmapFactory.decodeByteArray(got.bytes, 0, got.bytes.size) else null
+                val picture = if (got.ok) BitmapFactory.decodeByteArray(got.bytes, 0, got.bytes.size, onChip) else null
                 main.post {
                     if (looking != mine || isDestroyed) return@post
                     if (picture != null) {
@@ -481,7 +487,7 @@ class LaptopActivity : Activity(), UnderSky {
         asking = id.isNotEmpty()
         val box = question ?: return
         box.removeAllViews()
-        box.visibility = if (id.isEmpty()) View.GONE else View.VISIBLE
+        box.shown(id.isNotEmpty(), 26f)
         if (id.isEmpty()) return
         say("")
         box.background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE_STRONG, 22f)

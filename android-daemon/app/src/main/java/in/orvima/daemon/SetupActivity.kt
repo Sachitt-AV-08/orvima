@@ -62,6 +62,7 @@ class SetupActivity : Activity(), UnderSky {
         OrvimaColors.use(isEvening())
         sky = Sky(this, isEvening()).apply { set(.45f, sunUp = true) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) window.setDecorFitsSystemWindows(false)
+        Arrive.quietly(this)
         step = savedInstanceState?.getInt("step") ?: intent.getIntExtra(STEP, 0)
 
         val root = LinearLayout(this).apply {
@@ -147,6 +148,7 @@ class SetupActivity : Activity(), UnderSky {
 
     private fun go(to: Int) {
         OrvimaColors.use(isEvening()) // a call in between has its own, darker colours
+        val side = to.compareTo(step) * 34f
         step = to.coerceIn(0, titles.size - 1)
         states.clear()
         body.removeAllViews()
@@ -166,6 +168,8 @@ class SetupActivity : Activity(), UnderSky {
             }
         }
         scroll.scrollTo(0, 0)
+        Arrive.row(body, side, if (side == 0f) 22f else 0f, 40f)
+        Arrive.come(title, side, 0f)
     }
 
     /** [ask] is typed into the chat, ready to send. */
@@ -204,7 +208,7 @@ class SetupActivity : Activity(), UnderSky {
         }
         fun tell(what: String) {
             told.text = what
-            told.visibility = View.VISIBLE
+            told.shown(true)
         }
         var check: Button? = null
         fun save() {

@@ -46,6 +46,9 @@ object MoveLogic {
         return x * x * (3 - 2 * x)
     }
 
+    /** When the next of several things sets off: soon after the last, and the later ones closer together. */
+    fun after(n: Int) = 45f * n * (1f - .04f * n.coerceAtMost(9))
+
     /** How much of a choice, from [left] to [right], lies under the highlight. */
     fun under(left: Float, right: Float, markLeft: Float, markRight: Float) =
         if (right <= left) 0f else ((min(right, markRight) - max(left, markLeft)) / (right - left)).coerceIn(0f, 1f)

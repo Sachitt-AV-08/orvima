@@ -23,6 +23,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -176,6 +177,9 @@ class MainActivity : Activity(), UnderSky {
     }
 
     private fun selectTab(tab: String) {
+        val side = TABS.indexOf(tab).compareTo(TABS.indexOf(activeTab)) * 26f
+        val from = tabScreen(activeTab)
+        val seen = from?.isLaidOut == true && from.visibility == View.VISIBLE
         activeTab = tab
         chatScreenRef?.visibility = if (tab == "chat") View.VISIBLE else View.GONE
         voiceScreenRef?.visibility = if (tab == "voice") View.VISIBLE else View.GONE
@@ -183,6 +187,12 @@ class MainActivity : Activity(), UnderSky {
         settingsScreenRef?.visibility = if (tab == "settings") View.VISIBLE else View.GONE
 
         navRef?.choose(TABS.indexOf(tab))
+        if (side != 0f && seen) {
+            navIconRefs[tab]?.let { Arrive.pop(it, .62f) }
+            // The long lists come in piece by piece, the others whole.
+            val inside = (tabScreen(tab) as? ScrollView)?.getChildAt(0) as? ViewGroup
+            if (inside != null) Arrive.row(inside, side, 10f) else tabScreen(tab)?.let { Arrive.come(it, side, 0f, ms = MoveLogic.SLIDE_MS) }
+        }
 
         meetingBtnRef?.visibility = if (tab == "chat") View.VISIBLE else View.GONE
         dimSky()
@@ -191,6 +201,13 @@ class MainActivity : Activity(), UnderSky {
         } else if (voiceCallActive) {
             stopVoiceCallSession()
         }
+    }
+
+    private fun tabScreen(tab: String): View? = when (tab) {
+        "chat" -> chatScreenRef
+        "voice" -> voiceScreenRef
+        "phone" -> phoneScreenRef
+        else -> settingsScreenRef
     }
 
     /** The sun is brightest where there is little to read. */
@@ -475,9 +492,12 @@ class MainActivity : Activity(), UnderSky {
         dimSky()
 
         if (chatHistory.isEmpty()) {
+            val same = quiet && list.childCount > 0 && rows.isEmpty()
             rows.clear()
             list.removeAllViews()
-            list.addView(welcome())
+            val hello = welcome()
+            list.addView(hello)
+            if (!same) Arrive.row(hello, first = if (list.isLaidOut) 0f else 120f)
             return
         }
 
@@ -491,7 +511,7 @@ class MainActivity : Activity(), UnderSky {
         for (msg in chatHistory) {
             val isUser = msg.role == "user"
             if (msg.id in rows) {
-                rows[msg.id]?.say(msg.content.ifEmpty { "Thinking…" }, moving)
+                rows[msg.id]?.say(msg.content.ifEmpty { FlowText.THINKING }, moving)
                 continue
             }
             if (isUser) {
@@ -564,7 +584,7 @@ class MainActivity : Activity(), UnderSky {
                     setLineSpacing(dpF(4f), 1f)
                     setTextColor(OrvimaColors.TEXT)
                     setPadding(0, 0, 0, 0)
-                    say(msg.content.ifEmpty { "Thinking…" }, moving && msg.content.isNotEmpty())
+                    say(msg.content.ifEmpty { FlowText.THINKING }, moving && msg.content.isNotEmpty())
                 }
                 group.addView(head)
                 group.addView(body)
@@ -611,7 +631,7 @@ class MainActivity : Activity(), UnderSky {
     }
 
     /** What a new chat shows: the question, what is left to set up, and four things to try. */
-    private fun welcome(): View {
+    private fun welcome(): ViewGroup {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(TextView(this).apply {
             text = "What needs\ndoing?"
@@ -907,6 +927,11 @@ class MainActivity : Activity(), UnderSky {
         }
     }
 
+    private var dressedAs: Boolean? = null
+    private var toldNow = emptyList<String>()
+
+    private fun isLaidOutNow() = chatScreenRef?.isLaidOut == true
+
     private fun refreshUiState() {
         val svc = OrvimaAccessibilityService.instance
         val a11yOk = svc != null
@@ -914,11 +939,13 @@ class MainActivity : Activity(), UnderSky {
             wasLinked = a11yOk
             if (chatHistory.isEmpty()) renderChatMessages()
         }
-        topStatusDotRef?.background = roundedBox(if (a11yOk) OrvimaColors.OK else OrvimaColors.SUN, radiusDp = 999f)
-
         deviceBadgeRef?.text = if (a11yOk) "On" else "Set up"
         deviceBadgeRef?.setTextColor(if (a11yOk) OrvimaColors.OK else OrvimaColors.ACCENT_2)
-        deviceBadgeRef?.background = roundedBox(if (a11yOk) OrvimaColors.OK_TONAL else OrvimaColors.ACCENT_TONAL, radiusDp = 999f)
+        if (dressedAs != a11yOk) {
+            dressedAs = a11yOk
+            topStatusDotRef?.background = roundedBox(if (a11yOk) OrvimaColors.OK else OrvimaColors.SUN, radiusDp = 999f)
+            deviceBadgeRef?.background = roundedBox(if (a11yOk) OrvimaColors.OK_TONAL else OrvimaColors.ACCENT_TONAL, radiusDp = 999f)
+        }
 
         deviceSubRef?.text = if (svc != null) {
             try {
@@ -939,9 +966,14 @@ class MainActivity : Activity(), UnderSky {
         val logs = OrvimaAccessibilityService.brainLogs
         val feed = activityFeedRef
         if (feed != null) {
-            feed.removeAllViews()
             val told = logs.filterNot { it.startsWith("Step ") || it.startsWith("  <-") }.map { it.replace("Goal: ", "You asked: ") }
             val items = if (told.isEmpty()) listOf("Nothing yet.") else told.take(1) + told.drop(1).takeLast(5)
+            // This is asked every second. It is only drawn again when there is something new, or the screen would stutter.
+            if (items == toldNow) return
+            val first = toldNow.isEmpty()
+            toldNow = items
+            feed.removeAllViews()
+            if (!first && feed.isShown) feed.post { feed.getChildAt(feed.childCount - 1)?.let { Arrive.come(it) } }
             items.forEachIndexed { idx, entry ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -1073,6 +1105,7 @@ class MainActivity : Activity(), UnderSky {
         super.onCreate(savedInstanceState)
         OrvimaColors.use(isEvening())
         sky = Sky(this, isEvening())
+        if (savedInstanceState == null) Arrive.fromStart(this)
         opening = savedInstanceState == null
         lookChanged = !opening && lastEvening != null && lastEvening != isEvening()
         lastEvening = isEvening()
@@ -1144,8 +1177,9 @@ class MainActivity : Activity(), UnderSky {
             setOnClickListener {
                 tts.stop()
                 chatHistory.clear()
-                renderChatMessages()
+                Arrive.pop(this, .8f)
                 selectTab("chat")
+                chatListRef?.let { Arrive.leave(it) { renderChatMessages() } }
             }
         }
         topBar.addView(brandPill)
@@ -1319,8 +1353,10 @@ class MainActivity : Activity(), UnderSky {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 val hasText = !s.isNullOrBlank()
+                if (hasText == (sendBtn.visibility == View.VISIBLE)) return
                 liveBtn.visibility = if (hasText) View.GONE else View.VISIBLE
                 sendBtn.visibility = if (hasText) View.VISIBLE else View.GONE
+                if (isLaidOutNow()) Arrive.pop(if (hasText) sendBtn else liveBtn)
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -2093,6 +2129,7 @@ class MainActivity : Activity(), UnderSky {
             insets
         }
 
+        Arrive.withKeyboard(root, listOf(chatScreen, voiceScreen, phoneScroll, settingsScroll, bottomNav))
         root.viewTreeObserver.addOnScrollChangedListener { sky?.look() }
         root.viewTreeObserver.addOnGlobalLayoutListener { sky?.look() }
         setContentView(root)
