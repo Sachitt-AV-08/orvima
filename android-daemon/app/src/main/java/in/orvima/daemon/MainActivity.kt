@@ -46,7 +46,8 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-private val TABS = listOf("chat", "voice", "phone", "settings")
+/** Music is a screen of its own: its place in the bar only opens it. */
+private val TABS = listOf("chat", "voice", "music", "phone", "settings")
 
 private data class MobileChatMsg(
     val id: String,
@@ -297,8 +298,10 @@ class MainActivity : Activity(), UnderSky {
                     return
                 }
                 setVoiceUi(VoiceOrbState.THINKING, "Thinking", "Working on it", "You", "\"$spoken\"")
-                if (Route.of(spoken, OrvimaAccessibilityService.instance != null, cutOffBefore()) != Route.ANSWER) doByVoice(spoken) else {
-                    sendMobileChat(spoken, chatApiInput.text.toString(), brainKeyInput.text.toString(), fromVoice = true)
+                understand(spoken) { asked ->
+                    if (asked != null && Route.of(asked, OrvimaAccessibilityService.instance != null, cutOffBefore()) != Route.ANSWER) doByVoice(asked, spoken) else {
+                        sendMobileChat(spoken, chatApiInput.text.toString(), brainKeyInput.text.toString(), fromVoice = true)
+                    }
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {
@@ -313,6 +316,7 @@ class MainActivity : Activity(), UnderSky {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            Tongue.listen(this@MainActivity, this)
         }
         try {
             speechRecognizer?.startListening(intent)
@@ -683,7 +687,7 @@ class MainActivity : Activity(), UnderSky {
                 })
                 setOnClickListener {
                     setWhere(icon != "chat")
-                    submit(prompt)
+                    ask(prompt)
                 }
             })
         }
@@ -729,14 +733,37 @@ class MainActivity : Activity(), UnderSky {
 
     private fun cutOffBefore() = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getBoolean("cut_off_before", false)
 
-    /** Sends what was typed to the phone, or to the chat. */
-    private fun submit(text: String, aloud: Boolean = false) {
+    /** What was typed, in whatever language. */
+    private fun ask(typed: String) = understand(typed) { asked ->
+        if (asked == null) sendMobileChat(typed, chatApiInput.text.toString(), brainKeyInput.text.toString()) else submit(asked, said = typed)
+    }
+
+    /** Gives [then] the request in English, on the main thread, or null when only words are wanted as an answer. */
+    private fun understand(said: String, then: (String?) -> Unit) {
+        if (!Tongue.foreign(said)) return then(said)
+        Tongue.quick(said)?.let { return then(it) }
+        val key = brainKeyInput.text.toString()
+        val address = brainUrlInput.text.toString()
+        val model = brainModelInput.text.toString()
+        if (!Brain.ready(key, address)) return then(null)
+        thread {
+            val english = try {
+                Brain.ask(http, key, address, model, Tongue.TURN, said, "", asJson = false).trim().trim('"').lineSequence().first().take(300)
+            } catch (_: Exception) {
+                ""
+            }
+            runOnUiThread { then(english.takeIf { it.isNotBlank() && !it.startsWith("ANSWER") }) }
+        }
+    }
+
+    /** Sends what was typed to the phone, or to the chat. [said] is how the person put it. */
+    private fun submit(text: String, aloud: Boolean = false, said: String = text) {
         val svc = OrvimaAccessibilityService.instance
         val route = Route.of(text, svc != null, cutOffBefore())
-        if (route == Route.ANSWER || !onPhone && !aloud && !Doing.needsToday(text)) return sendMobileChat(text, chatApiInput.text.toString(), brainKeyInput.text.toString())
+        if (route == Route.ANSWER || !onPhone && !aloud && !Doing.needsToday(text)) return sendMobileChat(said, chatApiInput.text.toString(), brainKeyInput.text.toString())
         if (chatStreaming) return
         val now = System.currentTimeMillis()
-        chatHistory.add(MobileChatMsg("u-$now", "user", text))
+        chatHistory.add(MobileChatMsg("u-$now", "user", said))
         val answer = MobileChatMsg("a-$now", "assistant", "")
         chatHistory.add(answer)
         val direct = Route.link(text)
@@ -745,6 +772,8 @@ class MainActivity : Activity(), UnderSky {
         val onLaptop = if (route == Route.LAPTOP) Laptop.jobFor(text) else null
         if (route == Route.MAKER) {
             answer.content = About.answer(text).orEmpty()
+        } else if (route == Route.MUSIC) {
+            music(Tune.of(text)!!, answer, said)
         } else if (onLaptop != null && Laptop.linked(this)) {
             answer.content = "Asking ${Laptop.name(this)}: $onLaptop"
             startActivity(LaptopActivity.job(this, onLaptop))
@@ -803,12 +832,54 @@ class MainActivity : Activity(), UnderSky {
                 before = Doing.before(chatHistory.dropLast(2).map { it.role to it.content }),
             )
         }
+        if (said != text) answer.content = Tongue.answer(Tongue.of(said), answer.content)
         renderChatMessages()
     }
 
+    /** Music in Orvima itself. What takes a moment to find says so first. */
+    private fun music(tune: Tune, answer: MobileChatMsg, said: String) {
+        val player = MusicService.player
+        fun find(words: String, look: () -> List<Song>) {
+            answer.content = "Playing $words."
+            thread {
+                val songs = try {
+                    look()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                runOnUiThread {
+                    if (songs.isNotEmpty()) MusicService.play(this, songs, 0) else {
+                        answer.content = "I couldn't find $words just now. Check the internet, or open Music and look there."
+                        renderChatMessages()
+                    }
+                }
+            }
+        }
+        when (tune) {
+            is Tune.Radio -> find("${tune.language} radio") { Music.radio(tune.language) }
+            is Tune.Find -> find(if (tune.words.endsWith("music")) tune.words else "${tune.words} music") { Music.search(tune.words) }
+            Tune.Any -> Music.liked(this).shuffled().let { mine -> find(if (mine.isEmpty()) "what is popular on Audius" else "songs you liked") { mine.ifEmpty { Music.trending() } } }
+            Tune.Liked -> Music.liked(this).let { mine ->
+                if (mine.isEmpty()) answer.content = "You haven't liked any songs yet. Press the heart next to one in Music." else find("songs you liked") { mine }
+            }
+            Tune.Mine, Tune.Open -> {
+                answer.content = "Opened Music."
+                startActivity(Intent(this, MusicActivity::class.java).putExtra(MusicActivity.PLACE, if (tune == Tune.Mine) MusicActivity.MINE else ""))
+            }
+            else -> {
+                if (player == null || player.currentMediaItem == null) answer.content = "No music is on. Say “play some music”." else when (tune) {
+                    Tune.Pause -> player.pause().also { answer.content = "Paused." }
+                    Tune.Resume -> player.play().also { answer.content = "Playing ${MusicService.now?.title.orEmpty()}." }
+                    Tune.Next -> player.seekToNextMediaItem().also { answer.content = "Playing ${MusicService.now?.title.orEmpty()}." }
+                    else -> player.seekToPreviousMediaItem().also { answer.content = "Playing ${MusicService.now?.title.orEmpty()}." }
+                }
+            }
+        }
+    }
+
     /** Something to do, said aloud. It is done like a typed job, and how it went is spoken. */
-    private fun doByVoice(spoken: String) {
-        submit(spoken, aloud = true)
+    private fun doByVoice(asked: String, spoken: String) {
+        submit(asked, aloud = true, said = spoken)
         val said = chatHistory.lastOrNull()?.content.orEmpty()
         setVoiceUi(VoiceOrbState.SPEAKING, "Orvima", "Tap the sun to interrupt", "Orvima", said)
         tts.speak(said, flush = true)
@@ -859,7 +930,8 @@ class MainActivity : Activity(), UnderSky {
                             "${About.FACT} Now it is ${java.text.SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.US).format(java.util.Date())}. You are Orvima, " +
                                 "a calm and capable assistant on the person's phone. Answer the person's last message in plain words, shortly, " +
                                 "with no headings. This answer is only words: never say that you did, or will do, something on the phone. You can't look " +
-                                "anything up: never guess a score, a price or news.",
+                                "anything up: never guess a score, a price or news. Answer in the language of the last message" +
+                                (if (fromVoice) ", written in that language's own letters, because it is read aloud." else " and the letters it was written in."),
                             before, "", asJson = false,
                         ).trim().removePrefix("Orvima:").trim(),
                     )
@@ -1023,6 +1095,54 @@ class MainActivity : Activity(), UnderSky {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = dp(8f) }
+        }
+    }
+
+    /** Which language the person speaks. Orvima answers in whatever language it is asked in, with or without this. */
+    private fun tongueRow(): View {
+        val row = LinearLayout(this).apply { setPadding(0, 0, 0, dp(10f)) }
+        val all = listOf<Tongue?>(null) + Tongue.entries
+        val chips = mutableListOf<TextView>()
+        fun show() {
+            val now = Tongue.chosen(this)
+            chips.forEachIndexed { n, chip ->
+                val on = all[n] == now
+                chip.isSelected = on
+                chip.setTextColor(if (on) OrvimaColors.ON_KEY else OrvimaColors.TEXT)
+                chip.background = roundedBox(if (on) OrvimaColors.KEY else OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 999f)
+            }
+        }
+        for (tongue in all) {
+            val chip = TextView(this).apply {
+                text = tongue?.own ?: "Find out itself"
+                textSize = 16f
+                typeface = face(500)
+                gravity = Gravity.CENTER
+                setPadding(dp(18f), 0, dp(18f), 0)
+                isClickable = true
+                setOnClickListener {
+                    Tongue.choose(this@MainActivity, tongue)
+                    show()
+                    Arrive.pop(this, .9f)
+                    if (ttsEnabled && tongue != null) tts.speak(tongue.sample, flush = true)
+                }
+            }
+            chips += chip
+            row.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48f)).apply { rightMargin = dp(8f) })
+        }
+        show()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = "The language you speak"
+                textSize = 16f
+                setTextColor(OrvimaColors.TEXT_2)
+                setPadding(dp(4f), dp(4f), 0, dp(8f))
+            })
+            addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
         }
     }
 
@@ -1343,7 +1463,7 @@ class MainActivity : Activity(), UnderSky {
                 val txt = chatInput.text.toString()
                 if (txt.isNotBlank() && !chatStreaming) {
                     chatInput.setText("")
-                    submit(txt)
+                    ask(txt)
                 }
             }
         }
@@ -1888,6 +2008,7 @@ class MainActivity : Activity(), UnderSky {
         segBox.choose(styles.indexOf(voiceStyle).coerceAtLeast(0))
         settingsWrap.addView(segBox)
 
+        settingsWrap.addView(tongueRow())
         settingsWrap.addView(VoiceRow.make(this, http))
         settingsWrap.addView(switchRow(0, 2, "Keep listening", "After each answer, without a tap", handsFreeEnabled) { on ->
             handsFreeEnabled = on
@@ -2069,6 +2190,7 @@ class MainActivity : Activity(), UnderSky {
         for ((key, label) in listOf(
             "chat" to "Chat",
             "voice" to "Voice",
+            "music" to "Music",
             "phone" to "Phone",
             "settings" to "Settings",
         )) {
@@ -2077,7 +2199,12 @@ class MainActivity : Activity(), UnderSky {
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, dp(62f), 1f)
                 contentDescription = label
-                setOnClickListener { selectTab(key) }
+                setOnClickListener {
+                    if (key != "music") selectTab(key) else {
+                        navIconRefs[key]?.let { Arrive.pop(it, .62f) }
+                        startActivity(Intent(this@MainActivity, MusicActivity::class.java))
+                    }
+                }
             }
             val pill = FrameLayout(this).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(26f), dp(24f)).apply { bottomMargin = dp(3f) }
@@ -2088,7 +2215,8 @@ class MainActivity : Activity(), UnderSky {
             pill.addView(ico)
             val txt = TextView(this).apply {
                 text = label
-                textSize = 14f
+                textSize = 13f
+                maxLines = 1
                 gravity = Gravity.CENTER
             }
             navIconRefs[key] = ico

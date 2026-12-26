@@ -157,9 +157,15 @@ class OrvimaMarkView(context: Context) : View(context) {
 
 class VectorIconView(
     context: Context,
-    private val kind: String,
+    kind: String,
     initialColor: Int = OrvimaColors.TEXT_2,
 ) : View(context) {
+    var kind = kind
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -228,6 +234,56 @@ class VectorIconView(
                         strokePaint,
                     )
                 }
+            }
+            "music" -> {
+                path.reset()
+                path.moveTo(x(9f), y(18f))
+                path.lineTo(x(9f), y(5.5f))
+                path.lineTo(x(20f), y(3.5f))
+                path.lineTo(x(20f), y(16f))
+                canvas.drawPath(path, strokePaint)
+                canvas.drawCircle(x(6.2f), y(18f), s * .115f, strokePaint)
+                canvas.drawCircle(x(17.2f), y(16f), s * .115f, strokePaint)
+            }
+            "heart", "hearton" -> {
+                path.reset()
+                path.moveTo(x(12f), y(20.5f))
+                path.cubicTo(x(4f), y(15f), x(2.5f), y(11f), x(3.2f), y(8f))
+                path.cubicTo(x(4.2f), y(3.8f), x(9.8f), y(3f), x(12f), y(7.2f))
+                path.cubicTo(x(14.2f), y(3f), x(19.8f), y(3.8f), x(20.8f), y(8f))
+                path.cubicTo(x(21.5f), y(11f), x(20f), y(15f), x(12f), y(20.5f))
+                path.close()
+                if (kind == "hearton") strokePaint.style = Paint.Style.FILL_AND_STROKE
+                canvas.drawPath(path, strokePaint)
+                strokePaint.style = Paint.Style.STROKE
+            }
+            "play", "pause", "skip", "before" -> {
+                strokePaint.style = Paint.Style.FILL_AND_STROKE
+                path.reset()
+                when (kind) {
+                    "pause" -> {
+                        path.addRect(x(7f), y(5.5f), x(9f), y(18.5f), Path.Direction.CW)
+                        path.addRect(x(15f), y(5.5f), x(17f), y(18.5f), Path.Direction.CW)
+                    }
+                    "play" -> {
+                        path.moveTo(x(8f), y(5f))
+                        path.lineTo(x(19f), y(12f))
+                        path.lineTo(x(8f), y(19f))
+                        path.close()
+                    }
+                    else -> {
+                        val left = kind == "before"
+                        fun side(v: Float) = x(if (left) 24f - v else v)
+                        path.moveTo(side(6f), y(6f))
+                        path.lineTo(side(15f), y(12f))
+                        path.lineTo(side(6f), y(18f))
+                        path.close()
+                        path.moveTo(side(18.5f), y(6f))
+                        path.lineTo(side(18.5f), y(18f))
+                    }
+                }
+                canvas.drawPath(path, strokePaint)
+                strokePaint.style = Paint.Style.STROKE
             }
             "plus" -> {
                 canvas.drawLine(x(12f), y(5f), x(12f), y(19f), strokePaint)

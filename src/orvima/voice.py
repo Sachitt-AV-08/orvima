@@ -94,6 +94,42 @@ _EDGE_VOICES = {
     "calm":     "en-US-AndrewNeural",    # male, gentle delivery
 }
 
+# The same speaker as Vision, in other languages. Heard and written down again on 26 December 2026, it was
+# understood as well as a native voice in these; Gujarati and Marathi were not, so they have a voice of their own.
+_VISION_ABROAD = "en-US-BrianMultilingualNeural"
+_NATIVE = {
+    "hi": "hi-IN-MadhurNeural", "te": "te-IN-MohanNeural", "ta": "ta-IN-ValluvarNeural", "kn": "kn-IN-GaganNeural",
+    "ml": "ml-IN-MidhunNeural", "bn": "bn-IN-BashkarNeural", "mr": "mr-IN-ManoharNeural", "gu": "gu-IN-NiranjanNeural",
+    "ur": "ur-IN-SalmanNeural",
+}
+_OWN_VOICE_FIRST = {"hi", "te", "ta", "kn", "ml", "bn"}
+_SCRIPTS = (
+    ("te", 0x0C00, 0x0C7F), ("ta", 0x0B80, 0x0BFF), ("kn", 0x0C80, 0x0CFF), ("ml", 0x0D00, 0x0D7F),
+    ("bn", 0x0980, 0x09FF), ("gu", 0x0A80, 0x0AFF), ("ur", 0x0600, 0x06FF), ("hi", 0x0900, 0x097F),
+)
+# Marathi is written with the letters of Hindi. These short words are only in Marathi.
+_MARATHI = {"आहे", "आहेत", "आणि", "नाही", "मी", "तुम्ही", "काय", "आहेस", "झाले", "केले"}
+
+
+def language_of(text: str) -> str:
+    """The language to read `text` in, told by its letters: "te", "hi" and so on, or "en"."""
+    count = {code: sum(low <= ord(c) <= high for c in text) for code, low, high in _SCRIPTS}
+    code = max(count, key=lambda c: count[c])
+    if not count[code]:
+        return "en"
+    if code == "hi" and sum(w.strip("।.,?! ") in _MARATHI for w in text.split()) >= 1 and "है" not in text:
+        return "mr"
+    return code
+
+
+def _voices_for(text: str, style: str) -> list[str]:
+    """The voices to try for `text`, the best first."""
+    code = language_of(text)
+    if code == "en":
+        return [_EDGE_VOICES.get(style, _EDGE_VOICES["vision"])]
+    return [_VISION_ABROAD, _NATIVE[code]] if code in _OWN_VOICE_FIRST else [_NATIVE[code]]
+
+
 # Default when a style name is not supplied.
 _EDGE_VOICE = _EDGE_VOICES["vision"]
 
@@ -342,14 +378,24 @@ def voice_say(text: str, style: str | None = None, play: bool = True,
     hushed = _hushed
 
     try:
-        voice_engine = _EDGE_VOICES.get(style, _EDGE_VOICES["vision"])
-        # The same words sound the same, so what was said lately is not asked for again.
-        kept = cache.name("said", text, voice_engine, rate)
-        audio_bytes = cache.get(kept)
-        if not audio_bytes:
-            audio_bytes = _generate_audio_bytes(text, voice_engine, rate, emotion=emotion)
+        audio_bytes = b""
+        trouble: Exception | None = None
+        for voice_engine in _voices_for(text, style):
+            # The same words sound the same, so what was said lately is not asked for again.
+            kept = cache.name("said", text, voice_engine, rate)
+            audio_bytes = cache.get(kept)
+            if audio_bytes:
+                break
+            try:
+                audio_bytes = _generate_audio_bytes(text, voice_engine, rate, emotion=emotion)
+            except Exception as exc:  # noqa: BLE001 - the next voice may know the language
+                trouble = exc
+                continue
             if audio_bytes:
                 cache.put(kept, audio_bytes, KEEP_SAID_SECONDS)
+                break
+        if not audio_bytes:
+            raise trouble or RuntimeError("the voice service sent no sound")
         # Save to temp file and read back as numpy
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
             f.write(audio_bytes)

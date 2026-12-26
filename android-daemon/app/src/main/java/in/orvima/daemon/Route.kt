@@ -2,7 +2,7 @@ package `in`.orvima.daemon
 
 /** Where a request goes. One place decides it, for what is typed and what is said. */
 enum class Route {
-    MAKER, LAPTOP, GUIDE, LINK, APP, JOB, ANSWER;
+    MAKER, LAPTOP, MUSIC, GUIDE, LINK, APP, JOB, ANSWER;
 
     companion object {
         /** A link that does the request, or its first part. */
@@ -14,6 +14,7 @@ enum class Route {
             return when {
                 About.answer(text) != null -> MAKER
                 Laptop.jobFor(text) != null -> LAPTOP
+                Tune.of(text) != null -> MUSIC
                 // A phone that takes the permission away does so the moment another app opens. So what a link can do, a link does.
                 Doing.wantsGuide(text) && (!touch || cutOff) -> GUIDE
                 link != null && (link.whole || !touch || cutOff) -> LINK

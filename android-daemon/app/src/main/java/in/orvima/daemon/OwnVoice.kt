@@ -252,6 +252,9 @@ object OwnVoice {
         main.postDelayed(rest, REST_MS)
     }
 
+    /** It was taught English and Hindi, and would only stumble over other Indian letters. */
+    fun knows(text: String) = Tongue.of(text).let { it == Tongue.ENGLISH || it == Tongue.HINDI }
+
     /** What the voice can read: plain letters, its own marks for the language, and an end to the sentence. */
     fun letters(text: String, known: IntArray): LongArray {
         val hindi = text.any { it in '\u0900'..'\u097F' }

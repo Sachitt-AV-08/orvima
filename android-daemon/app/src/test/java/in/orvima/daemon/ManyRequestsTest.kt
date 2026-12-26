@@ -34,7 +34,7 @@ class ManyRequestsTest {
 
     @Test fun `only the first part can be done by a link`() = none(
         all(Route.LINK, Route.JOB, listOf(
-            "Open YouTube and search for rick roll and play the first one", "search amazon for a phone stand and add it to the cart", "find despacito on spotify and play it", "play despacito", "play some calm music",
+            "Open YouTube and search for rick roll and play the first one", "search amazon for a phone stand and add it to the cart", "find despacito on spotify and play it", "play despacito",
         )),
     )
 

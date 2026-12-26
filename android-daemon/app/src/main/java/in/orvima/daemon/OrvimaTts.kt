@@ -7,6 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import android.widget.Toast
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -94,6 +96,8 @@ class OrvimaTts(
     private var tts: TextToSpeech? = null
     private var player: MediaPlayer? = null
     private var rate = USUAL_RATE
+    private var deep: Voice? = null
+    private var dressed = Tongue.ENGLISH
 
     /** Goes up when something new is said or it is stopped, so late sound from before is dropped. */
     @Volatile
@@ -150,6 +154,7 @@ class OrvimaTts(
             DEEP.firstNotNullOfOrNull { name -> here.firstOrNull { it.name == name } }?.let {
                 voice.voice = it
                 voice.setPitch(.93f)
+                deep = it
             }
         } catch (_: Exception) {
             // It keeps the engine's own choice.
@@ -171,6 +176,7 @@ class OrvimaTts(
 
     private fun move(on: Boolean) {
         speaking = on
+        MusicService.quieter(on)
         if (!on) finished = true
         onStateChanged()
     }
@@ -185,6 +191,7 @@ class OrvimaTts(
         if (!ready || clean.isEmpty()) return
         if (!flush && speaking) {
             lastPart = "orvima-$turn-more-${System.nanoTime()}"
+            tts?.let { dress(it, clean) }
             tts?.speak(clean, TextToSpeech.QUEUE_ADD, null, lastPart)
             return
         }
@@ -195,6 +202,7 @@ class OrvimaTts(
         val own = OwnVoice.ready(app)
         if (link == null && !own) return phone(Speech.parts(clean), now)
         speaking = true
+        MusicService.quieter(true)
         onStateChanged()
         val pace = rate / USUAL_RATE
         // The computer can go away in the middle: then this phone's own voice says the rest.
@@ -205,7 +213,35 @@ class OrvimaTts(
         val voice = tts ?: return move(false)
         // Named first: a very short text can be over before the call returns.
         lastPart = "orvima-$now-${parts.size - 1}"
-        parts.forEachIndexed { n, part -> voice.speak(part, if (n == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "orvima-$now-$n") }
+        parts.forEachIndexed { n, part ->
+            dress(voice, part)
+            voice.speak(part, if (n == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "orvima-$now-$n")
+        }
+    }
+
+    /** Gives the phone's speech engine the best voice it has for the language of [text]. Each part keeps the one it was given. */
+    private fun dress(voice: TextToSpeech, text: String) {
+        val tongue = Tongue.of(text)
+        if (tongue == dressed) return
+        dressed = tongue
+        try {
+            if (tongue == Tongue.ENGLISH) {
+                voice.language = Locale.US
+                deep?.let { voice.voice = it }
+                voice.setPitch(if (deep != null) .93f else 1f)
+                return
+            }
+            voice.setPitch(1f)
+            if (voice.setLanguage(Locale(tongue.code, "IN")) < TextToSpeech.LANG_AVAILABLE) {
+                main.post { Toast.makeText(app, "Your phone has no ${tongue.own} voice yet. Add it in Android's Settings, under Text-to-speech.", Toast.LENGTH_LONG).show() }
+                return
+            }
+            voice.voices.orEmpty().filter {
+                it.locale.language == tongue.code && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+            }.maxByOrNull { it.quality }?.let { if (it.quality > (voice.voice?.quality ?: 0)) voice.voice = it }
+        } catch (_: Exception) {
+            // It keeps the engine's own choice.
+        }
     }
 
     /** Each part is made while the one before is playing. What can't be made is said by the phone's usual voice. */
@@ -269,6 +305,7 @@ class OrvimaTts(
 
     private fun hush() {
         turn++
+        if (speaking) MusicService.quieter(false)
         speaking = false
         tts?.stop()
         synchronized(this) {
@@ -304,7 +341,7 @@ class OrvimaTts(
             fun known() = synchronized(kept) { kept[name] }
             known()?.let { return it }
             val made = ComputerVoice.link(app)?.let { ComputerVoice.say(it, part) }
-                ?: synchronized(OwnVoice) { known() ?: if (OwnVoice.ready(app)) OwnVoice.say(app, part, pace) else null }
+                ?: synchronized(OwnVoice) { known() ?: if (OwnVoice.knows(part) && OwnVoice.ready(app)) OwnVoice.say(app, part, pace) else null }
             if (made != null) synchronized(kept) { kept[name] = made }
             return made
         }
