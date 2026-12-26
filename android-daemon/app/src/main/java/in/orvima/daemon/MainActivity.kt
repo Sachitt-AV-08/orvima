@@ -389,7 +389,7 @@ class MainActivity : Activity(), UnderSky {
         OrvimaColors.use(isEvening())
         visible = true
         renderChatMessages()
-        OrvimaAccessibilityService.screenOpened()
+        OrvimaAccessibilityService.screenOpened(this)
         showAllowed(callNoticesRef, mayNotify())
         showAllowed(callScreenRef, OrvimaCalls.canFillScreen(this))
     }
@@ -1356,13 +1356,16 @@ class MainActivity : Activity(), UnderSky {
         phoneWrap.addView(devBanner)
 
         phoneWrap.addView(sectionLabel("Orvima's sun"))
-        val sunPlace = FrameLayout(this)
+        val sunPlace = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun sunRow() {
             sunPlace.removeAllViews()
-            sunPlace.addView(switchRow(0, 1, "Show the sun when I leave Orvima", "Tap it for the menu, hold it to talk, draw on any screen", prefs.getBoolean("sun_on", false)) { on ->
+            sunPlace.addView(switchRow(0, 2, "Show the sun when I leave Orvima", "Tap it for the menu, hold it to talk, draw on any screen", prefs.getBoolean("sun_on", false)) { on ->
                 prefs.edit().putBoolean("sun_on", on).apply()
                 renderChatMessages()
                 if (on && OrvimaAccessibilityService.instance == null) selectTab("settings")
+            })
+            sunPlace.addView(switchRow(1, 2, "Black hole", "When a task opens an app, Orvima falls into a small one and becomes the sun", prefs.getBoolean("hole_on", true)) { on ->
+                prefs.edit().putBoolean("hole_on", on).apply()
             })
         }
         sunRow()

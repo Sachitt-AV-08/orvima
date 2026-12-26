@@ -1,5 +1,11 @@
 package `in`.orvima.daemon
 
+import android.util.Log
+import android.os.SystemClock
+import java.lang.ref.WeakReference
+import android.view.PixelCopy
+import android.app.Activity
+import android.animation.ValueAnimator
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.Notification
@@ -122,9 +128,13 @@ class OrvimaAccessibilityService : AccessibilityService() {
             private set
         private var screensOpen = 0
 
+        /** The chat's own screen while it is open. A call or a meeting is not to be swallowed. */
+        private var chatScreen = WeakReference<Activity>(null)
+
         /** Orvima's own screens say when they come and go. The next one starts before the last one stops. */
-        fun screenOpened() {
+        fun screenOpened(chat: Activity? = null) {
             screensOpen++
+            chatScreen = WeakReference(chat)
             appInFront = true
             instance?.sun?.appOpened()
         }
@@ -1400,9 +1410,38 @@ class OrvimaAccessibilityService : AccessibilityService() {
         val launch = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
             ?: return JSONObject().put("ok", false).put("error", "cannot build launch intent")
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (match.activityInfo.packageName != packageName && makeRoom()) launch.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
         startActivity(launch)
         Thread.sleep(1200)
         return JSONObject().put("ok", true).put("package", match.activityInfo.packageName)
+    }
+
+    /** Orvima's own screen falls into a small black hole, over the app that is about to open. Not on the main thread. */
+    private fun makeRoom(): Boolean {
+        val screen = chatScreen.get()
+        if (!appInFront || screen == null || pendingGate != null || Looper.myLooper() == Looper.getMainLooper()) return false
+        if (!getSharedPreferences("orvima_daemon", MODE_PRIVATE).getBoolean("hole_on", true)) return false
+        if (ValueAnimator.getDurationScale() == 0f) return false // the person has turned movement off
+        val whole = screen.window.decorView
+        if (whole.width <= 0 || whole.height <= 0) return false
+        val shot = Bitmap.createBitmap(whole.width, whole.height, Bitmap.Config.ARGB_8888)
+        val taken = CountDownLatch(1)
+        var good = false
+        try {
+            PixelCopy.request(screen.window, shot, {
+                good = it == PixelCopy.SUCCESS
+                taken.countDown()
+            }, handler)
+        } catch (_: IllegalArgumentException) {
+            return false // the screen closed meanwhile
+        }
+        if (!taken.await(900, TimeUnit.MILLISECONDS) || !good) return false
+        val over = CountDownLatch(1)
+        handler.post {
+            if (appInFront && pendingGate == null) sun.swallow(shot) { over.countDown() } else over.countDown()
+        }
+        over.await(700, TimeUnit.MILLISECONDS) // or the app would flash up before the fall covers it
+        return true
     }
 
     private fun captureScreenshot(): JSONObject {

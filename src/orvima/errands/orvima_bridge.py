@@ -209,11 +209,13 @@ class GateApprover:
         the TTL was honoured locally even though the gate had already refused it,
         quietly resurrecting the exact bug the TTL exists to prevent.
         """
-        handled = self.gate.resolve(request_id, approved)
-        if handled is None:
-            # Expired, or already answered. Nothing to record.
-            return False
+        # Under the lock, because the gate drops the request before it returns: the
+        # waiter must not find it gone and the answer not yet written down.
         with self._lock:
+            handled = self.gate.resolve(request_id, approved)
+            if handled is None:
+                # Expired, or already answered. Nothing to record.
+                return False
             self._verdicts[request_id] = approved
         return approved
 
@@ -276,6 +278,9 @@ class GateApprover:
                 return False
             pending = any(r.id == request_id for r in self.gate.pending(self.session_id))
             if not pending:
+                with self._lock:  # answered since the first look?
+                    if request_id in self._verdicts:
+                        return self._verdicts.pop(request_id)
                 # Gone, and never answered through us: something resolved it
                 # behind the approver's back.
                 self._emit("approval_dropped", request_id, None)

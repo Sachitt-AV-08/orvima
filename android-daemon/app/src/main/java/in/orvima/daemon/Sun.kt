@@ -5,6 +5,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -129,6 +130,8 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
     private var menu: View? = null
     private var tucked = false
     private var glide: ValueAnimator? = null
+    private var falling: HoleView? = null
+    private var onlyForTask = false
     private var hearing: SpeechRecognizer? = null
     private var voice: OrvimaTts? = null
     val board = DrawLayer(service, this)
@@ -153,7 +156,42 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
 
     // Showing and hiding.
 
-    fun rise(greet: Boolean = false) {
+    /** Orvima's screen, which looks like [shot], falls into a small black hole and the sun is left in its place. [shown] once it covers the screen. */
+    fun swallow(shot: Bitmap, shown: () -> Unit) {
+        if (ball != null || falling != null) return shown()
+        val screen = screen()
+        val x = if (low) screen.width() / 2f else if (prefs.getBoolean("sun_left", false)) size / 2f else screen.width() - size / 2f
+        val y = if (low) lowY(screen) + size / 2f else screen.height() * prefs.getFloat("sun_height", .62f) + size / 2f
+        val view = HoleView(service, shot, x, y, size * SunBall.RADIUS, shown) { land() }
+        val at = panel(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
+            flags = flags or LayoutParams.FLAG_NOT_TOUCHABLE
+            title = "Orvima makes room"
+        }
+        onlyForTask = !switchedOn
+        if (add(view, at)) {
+            falling = view
+        } else {
+            shown()
+            rise()
+        }
+    }
+
+    /** The hole has become the sun, or, with [atOnce], something came up that must not be covered. */
+    private fun land(atOnce: Boolean = false) {
+        val view = falling ?: return
+        falling = null
+        rise(grow = false)
+        if (atOnce) return drop(view)
+        // The real sun needs a moment to be drawn, and without this there would be none for that moment.
+        view.animate().alpha(0f).setStartDelay(250).setDuration(200).withEndAction { drop(view) }.start()
+    }
+
+    private val low get() = prefs.getBoolean("sun_low", true)
+
+    private fun lowY(screen: Rect) = screen.height() - size - service.dp(64f)
+
+    fun rise(greet: Boolean = false, grow: Boolean = true) {
+        if (falling != null) return
         if (ball == null) {
             val screen = screen()
             val view = SunBall(service).apply {
@@ -165,16 +203,18 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
             }
             val at = panel(size, size).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = if (prefs.getBoolean("sun_left", false)) 0 else screen.width() - size
-                y = (screen.height() * prefs.getFloat("sun_height", .62f)).toInt()
+                x = if (low) (screen.width() - size) / 2 else if (prefs.getBoolean("sun_left", false)) 0 else screen.width() - size
+                y = if (low) lowY(screen) else (screen.height() * prefs.getFloat("sun_height", .62f)).toInt()
                 title = "Orvima's sun"
             }
             if (!add(view, at)) return
             ball = view
             spot = at
-            view.scaleX = .2f
-            view.scaleY = .2f
-            view.animate().scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(DecelerateInterpolator()).start()
+            if (grow) {
+                view.scaleX = .2f
+                view.scaleY = .2f
+                view.animate().scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(DecelerateInterpolator()).start()
+            }
         }
         tucked = false
         main.removeCallbacks(tuckAway)
@@ -188,6 +228,9 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
     fun set() {
         main.removeCallbacks(tuckAway)
         glide?.cancel()
+        falling?.let { drop(it) }
+        falling = null
+        onlyForTask = false
         dropBubble()
         hearing?.destroy()
         hearing = null
@@ -206,21 +249,29 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
 
     private fun tuck() {
         if (ball == null || busy) return
+        if (onlyForTask) return set() // it was only here to show how the task went
         dropBubble()
         tucked = true
         ball?.animate()?.alpha(.8f)?.setDuration(300)?.start()
         settle()
     }
 
-    /** Glides to the nearer edge; tucked, most of it is past the edge. */
-    private fun settle() {
+    /** Glides to the middle of the bottom or the nearer side; tucked, most of it is past the edge. */
+    private fun settle(dragged: Boolean = false) {
         val at = spot ?: return
         val screen = screen()
-        val left = at.x + size / 2 < screen.width() / 2
+        val middle = at.x + size / 2
+        val left = middle < screen.width() / 2
+        val low = if (dragged) at.y + size / 2 > screen.height() * .78f && kotlin.math.abs(middle - screen.width() / 2) < screen.width() * .2f else low
         val past = if (tucked) (size * .52f).toInt() else (size * .1f).toInt()
-        val toX = if (left) -past else screen.width() - size + past
-        val toY = at.y.coerceIn(service.dp(36f), screen.height() - size - service.dp(64f))
-        prefs.edit().putBoolean("sun_left", left).putFloat("sun_height", toY / screen.height().toFloat()).apply()
+        val toX = if (low) (screen.width() - size) / 2 else if (left) -past else screen.width() - size + past
+        val toY = when {
+            low && tucked -> screen.height() - size + past
+            low -> lowY(screen)
+            else -> at.y.coerceIn(service.dp(36f), lowY(screen))
+        }
+        prefs.edit().putBoolean("sun_low", low).apply()
+        if (!low) prefs.edit().putBoolean("sun_left", left).putFloat("sun_height", toY / screen.height().toFloat()).apply()
         val fromX = at.x
         val fromY = at.y
         glide?.cancel()
@@ -285,7 +336,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(hold)
                     when {
-                        dragging -> settle()
+                        dragging -> settle(dragged = true)
                         talking -> hearing?.stopListening()
                         e.actionMasked == MotionEvent.ACTION_UP -> v.performClick()
                     }
@@ -316,9 +367,15 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
         }
         val place = panel(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
             flags = flags or LayoutParams.FLAG_NOT_TOUCHABLE
-            gravity = Gravity.TOP or if (left) Gravity.START else Gravity.END
-            x = (size * .92f).toInt()
-            y = at.y + service.dp(14f)
+            if (low) { // above it, or a long line would run off the side
+                words.measure(View.MeasureSpec.makeMeasureSpec(words.maxWidth, View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = at.y - words.measuredHeight + service.dp(4f)
+            } else {
+                gravity = Gravity.TOP or if (left) Gravity.START else Gravity.END
+                x = (size * .92f).toInt()
+                y = at.y + service.dp(14f)
+            }
             title = "Orvima says"
         }
         if (add(words, place)) bubble = words
@@ -363,6 +420,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
     }
 
     fun taskWaits() {
+        land(atOnce = true)
         dropBubble()
         dropMenu()
         ball?.mood = SunMood.WAITING
@@ -578,6 +636,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
     fun unseen(hide: Boolean) {
         val to = if (hide) 0f else 1f
         ball?.alpha = if (hide) 0f else if (tucked) .8f else 1f
+        falling?.alpha = to
         bubble?.alpha = to
         board.unseen(hide)
     }
