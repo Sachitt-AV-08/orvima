@@ -101,6 +101,7 @@ def test_media_capabilities_and_worker_offload(monkeypatch) -> None:
         raise AssertionError(f"unexpected url {u}")
 
     monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    monkeypatch.setattr(media, "nobody_there", lambda url: False)
     assert media._resolve_media_worker("http://127.0.0.1:8766") == "http://127.0.0.1:8766"
     caps = media.media_capabilities("http://127.0.0.1:8766")
     assert caps["ok"] is True

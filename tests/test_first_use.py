@@ -209,3 +209,23 @@ def test_no_microphone_is_said_in_words(monkeypatch):
     monkeypatch.setattr(voice_call, "_AUDIO_AVAILABLE", True)
     monkeypatch.setattr(voice_call, "sd", SimpleNamespace(rec=none, InputStream=none, play=none), raising=False)
     assert "No microphone could be used" in voice_call.voice_call_record(0.1)["error"]
+
+
+def test_nobody_waits_for_a_program_that_is_not_running(monkeypatch):
+    # Windows takes two seconds to say that nothing listens. That was four seconds on every chat message.
+    from orvima import browser_helpers
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        closed = free.getsockname()[1]
+    monkeypatch.setenv("ORVIMA_BHAASM_URL", f"http://127.0.0.1:{closed}")
+    monkeypatch.setattr(browser_helpers, "_DEFAULT_DEBUG_PORTS", (closed,) * 5)
+    started = time.monotonic()
+    assert planner._bhaasm_available()[0] == f"http://127.0.0.1:{closed}/v1"  # chosen by hand, so it is kept
+    assert browser_helpers._auto_detach_url() is None
+    assert time.monotonic() - started < 2.5
+    with socket.socket() as open_one:
+        open_one.bind(("127.0.0.1", 0))
+        open_one.listen(1)
+        assert not browser_helpers.nobody_there(f"http://127.0.0.1:{open_one.getsockname()[1]}/x")
+    assert not browser_helpers.nobody_there("http://192.0.2.1:8765")  # another computer: not judged here
