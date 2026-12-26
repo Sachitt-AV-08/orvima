@@ -280,7 +280,9 @@ class MainActivity : Activity(), UnderSky {
                     return
                 }
                 setVoiceUi(VoiceOrbState.THINKING, "Thinking", "Working on it", "You", "\"$spoken\"")
-                sendMobileChat(spoken, chatApiInput.text.toString(), brainKeyInput.text.toString(), fromVoice = true)
+                if (Doing.isJob(spoken) || Doing.needsToday(spoken)) doByVoice(spoken) else {
+                    sendMobileChat(spoken, chatApiInput.text.toString(), brainKeyInput.text.toString(), fromVoice = true)
+                }
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
@@ -699,19 +701,30 @@ class MainActivity : Activity(), UnderSky {
     }
 
     /** Sends what was typed to the phone, or to the chat. */
-    private fun submit(text: String) {
+    private fun submit(text: String, aloud: Boolean = false) {
         val svc = OrvimaAccessibilityService.instance
-        if (!onPhone) return sendMobileChat(text, chatApiInput.text.toString(), brainKeyInput.text.toString())
+        if (!onPhone && !aloud && !Doing.needsToday(text)) return sendMobileChat(text, chatApiInput.text.toString(), brainKeyInput.text.toString())
         if (chatStreaming) return
         val now = System.currentTimeMillis()
         chatHistory.add(MobileChatMsg("u-$now", "user", text))
         val answer = MobileChatMsg("a-$now", "assistant", "")
         chatHistory.add(answer)
-        if (svc == null) {
-            answer.content = "Your phone has switched off my permission to use it. Turn on “See the screen and press things”, then ask me " +
-                "again. Or pick “Answer” below, to only get an answer."
-            openSetup(1)
-        } else if (!Brain.ready(brainKeyInput.text.toString(), brainUrlInput.text.toString()) && Brain.appToOpen(text) == null) {
+        val direct = Direct.of(text) ?: if (Doing.needsToday(text) && !Doing.wantsGuide(text)) Direct.web(text) else null
+        val app = Brain.appToOpen(text)
+        if (direct != null && (direct.whole || svc == null)) {
+            // An ordinary link does it: quicker, and no permission or AI is needed.
+            answer.content = when {
+                !Apps.link(this, direct.url) -> "I couldn't open that on this phone."
+                direct.whole -> direct.words
+                else -> "${direct.words} The rest needs “See the screen and press things”, which is off on this phone now."
+            }
+        } else if (svc == null && app != null) {
+            answer.content = if (Apps.open(this, app)) "Opened $app." else "I couldn't find an app called $app on this phone."
+        } else if (svc == null) {
+            answer.content = (if (OrvimaAccessibilityService.cutOff) "Your phone's own security switched off my permission to use other apps. " else "") +
+                "This job needs “See the screen and press things”. Without it I can still open apps, search in them, show the way and answer you."
+            if (!OrvimaAccessibilityService.cutOff) openSetup(1)
+        } else if (!Brain.ready(brainKeyInput.text.toString(), brainUrlInput.text.toString()) && app == null) {
             answer.content = Brain.why(Brain.NotSet())
             openSetup(0)
         } else if (svc.taskRunning) {
@@ -729,6 +742,14 @@ class MainActivity : Activity(), UnderSky {
             )
         }
         renderChatMessages()
+    }
+
+    /** Something to do, said aloud. It is done like a typed job, and how it went is spoken. */
+    private fun doByVoice(spoken: String) {
+        submit(spoken, aloud = true)
+        val said = chatHistory.lastOrNull()?.content.orEmpty()
+        setVoiceUi(VoiceOrbState.SPEAKING, "Orvima", "Tap the sun to interrupt", "Orvima", said)
+        tts.speak(said, flush = true)
     }
 
     private fun sendMobileChat(prompt: String, apiBase: String, providerKey: String, fromVoice: Boolean = false) {
@@ -770,8 +791,10 @@ class MainActivity : Activity(), UnderSky {
                     sb.append(
                         Brain.ask(
                             http, providerKey, "", brainModelInput.text.toString(),
-                            "You are Orvima, a calm and capable assistant on the person's phone. Answer the person's last message " +
-                                "in plain words, shortly, with no headings. You can only talk here; to do jobs in apps they choose “Do it”.",
+                            "Now it is ${java.text.SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.US).format(java.util.Date())}. You are Orvima, " +
+                                "a calm and capable assistant on the person's phone. Answer the person's last message in plain words, shortly, " +
+                                "with no headings. You can only talk here; to do jobs in apps they choose “Do it”. You can't look " +
+                                "anything up: never guess a score, a price or news.",
                             before, "", asJson = false,
                         ).trim().removePrefix("Orvima:").trim(),
                     )
@@ -1755,6 +1778,7 @@ class MainActivity : Activity(), UnderSky {
         segBox.choose(styles.indexOf(voiceStyle).coerceAtLeast(0))
         settingsWrap.addView(segBox)
 
+        settingsWrap.addView(VoiceRow.make(this, http))
         settingsWrap.addView(switchRow(0, 2, "Keep listening", "After each answer, without a tap", handsFreeEnabled) { on ->
             handsFreeEnabled = on
             prefs.edit().putBoolean("hands_free", on).apply()

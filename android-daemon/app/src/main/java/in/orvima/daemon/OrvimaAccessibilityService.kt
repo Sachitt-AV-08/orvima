@@ -120,6 +120,12 @@ class OrvimaAccessibilityService : AccessibilityService() {
         /** What a linked PC may not do while a question is on the screen: it could press Allow itself. */
         private val TOUCHING = setOf("tap_xy", "long_press", "swipe", "scroll", "type", "key", "open_app", "open_settings", "open_url")
 
+        const val CUT_OFF = "Your phone's own security switched off my permission while I was working, so I had to stop. The job is not finished."
+
+        /** The phone took the permission away during a job, since Orvima was opened. */
+        @Volatile
+        var cutOff = false
+
         const val ACTION_STOP_BRAIN = "in.orvima.daemon.ACTION_STOP_BRAIN"
         const val ACTION_SHOW_SUN = "in.orvima.daemon.ACTION_SHOW_SUN"
 
@@ -201,6 +207,15 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         running.set(false)
+        // The phone's own security can switch the permission off in the middle of a job. Say so, whichever app is in front.
+        if (brainRunning.get() && !brainStopRequested.get()) {
+            val told = onTaskEnd
+            onTaskEnd = null
+            cutOff = true
+            lastBrainStatus = CUT_OFF
+            Handler(Looper.getMainLooper()).post { told?.invoke(CUT_OFF) }
+            updateNotification("Your phone switched Orvima off in the middle of a job")
+        }
         brainStopRequested.set(true)
         gateLatch?.countDown()
         handler.removeCallbacksAndMessages(null)
@@ -1352,25 +1367,15 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
     private fun openApp(packageOrName: String): JSONObject {
         val q = packageOrName.trim()
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val infos = packageManager.queryIntentActivities(intent, 0)
-        val match = infos.firstOrNull { it.activityInfo.packageName.equals(q, ignoreCase = true) }
-            ?: infos.firstOrNull { it.loadLabel(packageManager).toString().trim().equals(q, ignoreCase = true) }
-            ?: infos.firstOrNull { it.activityInfo.packageName.substringAfterLast('.').equals(q, ignoreCase = true) }
-            ?: infos
-                .filter {
-                    val label = it.loadLabel(packageManager).toString()
-                    it.activityInfo.packageName.contains(q, ignoreCase = true) || label.contains(q, ignoreCase = true)
-                }
-                .minByOrNull { it.loadLabel(packageManager).toString().length }
+        val match = Apps.find(this, q)
             ?: return JSONObject().put("ok", false).put("error", "no launchable app matched '$q'")
-        val launch = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
+        val launch = packageManager.getLaunchIntentForPackage(match)
             ?: return JSONObject().put("ok", false).put("error", "cannot build launch intent")
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (match.activityInfo.packageName != packageName && makeRoom()) launch.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        if (match != packageName && makeRoom()) launch.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
         startActivity(launch)
         Thread.sleep(1200)
-        return JSONObject().put("ok", true).put("package", match.activityInfo.packageName)
+        return JSONObject().put("ok", true).put("package", match)
     }
 
     /** Orvima's own screen falls into a small black hole, over the app that is about to open. Not on the main thread. */

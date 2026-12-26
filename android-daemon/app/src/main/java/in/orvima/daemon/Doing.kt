@@ -11,6 +11,24 @@ object Doing {
     /** The person wants to be shown on their own screen, and to press things themself. */
     fun wantsGuide(text: String) = guide.containsMatchIn(text.trim())
 
+    private val job = Regex(
+        "^(?:(?:hey|ok|okay)\\s+)?(?:orvima[, ]+)?(?:can you |could you |will you |please |now )*(?:open|launch|start|play|pause|search|look up|find me|google|" +
+            "turn (?:on|off|up|down)|switch (?:on|off)|set|send|message|text|call|share|post|upload|book|order|navigate|directions|take me to|" +
+            "scroll|tap|press|type|go (?:to|back)|close|mute|unmute|install|read my|check my|clear my|change my|take a)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+    private val today = Regex(
+        "\\b((?:the|latest|live|cricket|football|match|current) scores?|scorecard|who(?: is|'s)? winning|who won|weather|forecast|(?:latest|today's|top|the) news|" +
+            "price of|exchange rate|share price|traffic (?:on|in|to|now))\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Something to do on the phone, not something to talk about. */
+    fun isJob(text: String) = wantsGuide(text) || job.containsMatchIn(text.trim())
+
+    /** A question only today's web can answer. Orvima opens it there, because an AI would have to guess. */
+    fun needsToday(text: String) = today.containsMatchIn(text)
+
     /** How often an AI that says it is finished without having done anything is sent back. */
     const val SENT_BACK = 2
 

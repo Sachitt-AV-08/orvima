@@ -71,7 +71,10 @@ private object ComputerVoice {
     }.also { if (it == null) restUntil = System.currentTimeMillis() + 60_000L }
 }
 
-/** Speaks with Orvima's own voice when a computer is linked, and with the best deep voice on this phone when not. */
+/**
+ * Speaks with Orvima's own voice: from the linked computer, or made on this phone once it has been fetched. Until then
+ * with the best deep voice the phone has.
+ */
 class OrvimaTts(
     context: Context,
     private val attributes: AudioAttributes? = null,
@@ -81,7 +84,7 @@ class OrvimaTts(
     private val main = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var player: MediaPlayer? = null
-    private var rate = 1.02f
+    private var rate = USUAL_RATE
 
     /** Goes up when something new is said or it is stopped, so late sound from before is dropped. */
     @Volatile
@@ -179,27 +182,35 @@ class OrvimaTts(
         hush()
         finished = false
         val now = turn
-        val link = ComputerVoice.link(app) ?: return phone(Speech.parts(clean), now)
+        val link = ComputerVoice.link(app)
+        val own = OwnVoice.ready(app)
+        if (link == null && !own) return phone(Speech.parts(clean), now)
         speaking = true
         onStateChanged()
-        thread { fromComputer(link, Speech.parts(clean), now) }
+        val pace = rate / USUAL_RATE
+        // The computer can go away in the middle: then this phone's own voice says the rest.
+        thread {
+            made(Speech.parts(clean), now) { part ->
+                link?.let { ComputerVoice.say(it, part) } ?: if (own) OwnVoice.say(app, part, pace) else null
+            }
+        }
     }
 
     private fun phone(parts: List<String>, now: Int) {
-        val voice = tts ?: return
+        val voice = tts ?: return move(false)
         // Named first: a very short text can be over before the call returns.
         lastPart = "orvima-$now-${parts.size - 1}"
         parts.forEachIndexed { n, part -> voice.speak(part, if (n == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "orvima-$now-$n") }
     }
 
-    /** Each part is fetched while the one before is playing. If the computer goes away, the phone says the rest. */
-    private fun fromComputer(link: Pair<String, String>, parts: List<String>, now: Int) {
+    /** Each part is made while the one before is playing. What can't be made is said by the phone's usual voice. */
+    private fun made(parts: List<String>, now: Int, make: (String) -> ByteArray?) {
         val got = LinkedBlockingQueue<Pair<Int, ByteArray>>()
         val none = ByteArray(0)
         thread {
             for ((n, part) in parts.withIndex()) {
                 if (turn != now) return@thread
-                val sound = ComputerVoice.say(link, part)
+                val sound = make(part)
                 got.put(n to (sound ?: none))
                 if (sound == null) return@thread
             }
@@ -277,6 +288,7 @@ class OrvimaTts(
     }
 
     private companion object {
+        const val USUAL_RATE = 1.02f
         const val GOOGLE = "com.google.android.tts"
 
         /** Google's deep American voices, the calmest first. The ones on the phone answer at once. */

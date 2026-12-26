@@ -293,6 +293,7 @@ class SetupActivity : Activity(), UnderSky {
             hello?.release()
             hello = MediaPlayer.create(this, R.raw.hello)?.apply { start() }
         })
+        card.addView(VoiceRow.make(this, http))
         card.addView(allow("Use the microphone", "So you can talk to it", { granted(Manifest.permission.RECORD_AUDIO) }) { ask(Manifest.permission.RECORD_AUDIO) })
         card.addView(allow("Show notifications", "For calls, and reports you missed", { NotificationManagerCompat.from(this).areNotificationsEnabled() }) {
             if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS) && !asked) {
