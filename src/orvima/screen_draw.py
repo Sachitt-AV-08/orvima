@@ -28,16 +28,25 @@ _LOCAL = ("", "local", "local:desktop")
 
 def screen_point(
     text: str = "", x: float | None = None, y: float | None = None, width: float = 0, height: float = 0,
-    shape: str = "circle", label: str = "", say: str = "", seconds: float = 8, peer_id: str = "local:desktop",
+    shape: str = "circle", label: str = "", say: str = "", seconds: float = 8, window: str = "",
+    peer_id: str = "local:desktop",
 ) -> dict[str, Any]:
     """Show the person where something is on their screen: draw round it, with a few words beside it.
 
     It only shows. It never clicks. Give `text`, the words of a button, field or heading in the window in front, or
     the place: `x`, `y` is its middle in screen pixels, as desktop_click takes them, with its `width` and `height`.
     `shape` is circle, underline, arrow or words (the label alone). `label` is a short plain note. `say` is a line
-    spoken in Orvima's voice. It fades after `seconds`, from 2 to 60.
+    spoken in Orvima's voice. It fades after `seconds`, from 2 to 60. Give `window`, part of a window's title, to have
+    nothing drawn unless that window is in front: the person may have clicked on another one.
     """
     def show() -> dict[str, Any]:
+        front = front_window.front_window()
+        title = plain(front.title, 80) if front else ""
+        if plain(window) and plain(window).casefold() not in title.casefold():
+            raise overlay.Refused(
+                f"Nothing was drawn: \u201c{title or 'another window'}\u201d is in front, "
+                f"not \u201c{plain(window, 60)}\u201d."
+            )
         if shape not in SHAPES:
             raise overlay.Refused(f"shape is one of {', '.join(SHAPES)}")
         note, found = "", ""
@@ -54,7 +63,7 @@ def screen_point(
             raise overlay.Refused("with shape words there has to be a label")
         _put(overlay.Mark(shape, box, words, seconds=_seconds(seconds)))
         what = f"{shape} at \u201c{plain(found, 60)}\u201d" if found else shape
-        return {"shown": what, **({"note": note} if note else {})}
+        return {"shown": what, "window": title, **({"note": note} if note else {})}
 
     return _do(show, say, peer_id)
 

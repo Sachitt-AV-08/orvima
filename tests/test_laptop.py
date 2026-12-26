@@ -61,9 +61,10 @@ def test_the_ai_is_kept_off_the_chat_that_takes_a_yes(monkeypatch):
     assert not front_window.approval_page_in_front()
 
 
-def test_the_chat_ships_whole_and_no_other_site_can_frame_it():
+@pytest.mark.parametrize("where", ["/chat/", "/ide/"])
+def test_the_pages_ship_whole_and_no_other_site_can_frame_them(where):
     client = TestClient(create_app())
-    page = client.get("/chat/")
+    page = client.get(where)
     assert page.status_code == 200 and "Orvima" in page.text
     assert page.headers["content-security-policy"] == "frame-ancestors 'none'"
     parts = set(re.findall(r'(?:src|href)="(/(?:_next|glass)/[^"]+|/icon\.svg)"', page.text)) | {"/glass/sky.js"}

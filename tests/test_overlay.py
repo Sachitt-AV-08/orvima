@@ -531,8 +531,16 @@ def quiet(monkeypatch, tmp_path):
     return said
 
 
+def test_nothing_is_drawn_on_a_window_that_was_not_meant(stage, quiet, monkeypatch):
+    monkeypatch.setattr(front_window, "front_window", lambda: front_window.Window(1, -1, "Notes - Brave"))
+    done = screen_draw.screen_point(x=300, y=200, window="Settings", say="Press here")
+    assert not done["ok"] and "Notes - Brave" in done["error"] and not stage.marks and not quiet
+    assert screen_draw.screen_point(x=300, y=200, window="notes")["window"] == "Notes - Brave"
+
+
 def test_pointing_at_a_place(stage, quiet):
     done = screen_draw.screen_point(x=500, y=400, width=80, height=20, label="Press\nhere\u202e", say="This one.")
+    done.pop("window")
     assert done == {"ok": True, "shown": "circle", "said": True}
     mark = stage.marks[0]
     assert mark.words == "Press here" and mark.target == (460, 390, 540, 410)

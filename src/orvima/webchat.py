@@ -1,4 +1,4 @@
-"""Orvima Chat, served by Orvima itself.
+"""Orvima Chat and the IDE, served by Orvima itself.
 
 The pages are built from ``web/`` and kept in ``chat_page/`` (``python scripts/build_chat.py``), so any install has
 them. Nothing here adds authority: every button calls a route that checks who is asking.
@@ -37,8 +37,8 @@ class _Pages(StaticFiles):
 def mount(app: FastAPI) -> None:
     if not (FOLDER / "chat" / "index.html").is_file():
         return
-    for part in ("chat", "_next", "glass"):
-        app.mount(f"/{part}", _Pages(directory=FOLDER / part, html=part == "chat"), name=f"chat-{part}")
+    for part in ("chat", "ide", "_next", "glass"):
+        app.mount(f"/{part}", _Pages(directory=FOLDER / part, html=part in ("chat", "ide")), name=f"chat-{part}")
 
     @app.get("/icon.svg", include_in_schema=False)
     def icon() -> FileResponse:
