@@ -32,6 +32,6 @@
     "postcss": "^8",
     "shadcn": "^4.24.1",
     "tailwindcss": "^3.4.1",
-    "typescript": "^5"
+    "typescript": "^7"
   }
 }
