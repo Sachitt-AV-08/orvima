@@ -28,6 +28,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.view.animation.DecelerateInterpolator
@@ -58,7 +59,6 @@ open class SunBall(context: Context) : View(context) {
     }
     private val round = Path()
     private val wave = Path()
-    private val still = ValueAnimator.getDurationScale() == 0f
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         val c = w / 2f
@@ -72,6 +72,7 @@ open class SunBall(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val c = width / 2f
+        val still = !Movement.on(context)
         val t = if (still) 0f else SystemClock.uptimeMillis() % 100_000L / 1000f
         val talking = speaking()
         val swell = when {
@@ -128,6 +129,10 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
     private var spot: LayoutParams? = null
     private var bubble: View? = null
     private var menu: View? = null
+    private var opening: Play? = null
+    private var leaving: Play? = null
+    private var unfolded = 0f
+    private val press = Press()
     private var tucked = false
     private var glide: ValueAnimator? = null
     private var falling: HoleView? = null
@@ -241,7 +246,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
 
     fun close() {
         set()
-        dropMenu()
+        dropMenu(atOnce = true)
         board.close()
         voice?.shutdown()
         voice = null
@@ -422,7 +427,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
     fun taskWaits() {
         land(atOnce = true)
         dropBubble()
-        dropMenu()
+        dropMenu(atOnce = true)
         ball?.mood = SunMood.WAITING
     }
 
@@ -502,6 +507,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
         if (menu != null) return dropMenu()
         if (OrvimaAccessibilityService.pendingGate != null) return
         main.removeCallbacks(tuckAway)
+        leaving?.finish()
         dropBubble()
         tucked = false
         ball?.alpha = 1f
@@ -573,6 +579,8 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
             title = "Orvima's menu"
         }
         val frame = object : LinearLayout(service) {
+            override fun dispatchTouchEvent(e: MotionEvent) = super.dispatchTouchEvent(e).also { press.touched(this, e) }
+
             override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
                 if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
                     if (event.action == android.view.KeyEvent.ACTION_UP) dropMenu()
@@ -590,9 +598,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
         }
         if (add(frame, at)) {
             menu = frame
-            box.alpha = 0f
-            box.translationY = -service.dpF(16f)
-            box.animate().alpha(1f).translationY(0f).setDuration(200).start()
+            opening = Movement.play(service, MoveLogic.OPEN_MS) { unfold(box, MoveLogic.spring(it)) }
         }
     }
 
@@ -633,6 +639,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
         val to = if (hide) 0f else 1f
         ball?.alpha = if (hide) 0f else if (tucked) .8f else 1f
         falling?.alpha = to
+        if (hide) leaving?.finish()
         bubble?.alpha = to
         board.unseen(hide)
     }
@@ -643,9 +650,32 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
         bubble = null
     }
 
-    fun dropMenu() {
-        menu?.let { drop(it) }
+    /** [atOnce] when something is coming up in its place. */
+    fun dropMenu(atOnce: Boolean = false) {
+        if (atOnce) leaving?.finish()
+        val old = menu ?: return
         menu = null
+        opening?.drop()
+        if (atOnce || !Movement.on(service)) {
+            drop(old)
+            return
+        }
+        // It lets every touch and key through from now on; only its picture is still leaving.
+        (old.layoutParams as? LayoutParams)?.let {
+            it.flags = it.flags or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE
+            update(old, it)
+        }
+        val box = (old as ViewGroup).getChildAt(0)
+        val from = unfolded
+        leaving = Movement.play(service, MoveLogic.CLOSE_MS, { drop(old) }) { unfold(box, from * (1f - it * it)) }
+    }
+
+    private fun unfold(box: View, open: Float) {
+        unfolded = open
+        box.alpha = open.coerceIn(0f, 1f)
+        box.translationY = -service.dpF(16f) * (1f - open)
+        box.scaleX = .94f + .06f * open
+        box.scaleY = box.scaleX
     }
 
     fun screen(): Rect = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
