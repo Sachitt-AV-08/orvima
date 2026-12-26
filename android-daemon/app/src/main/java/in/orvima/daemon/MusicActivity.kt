@@ -464,10 +464,13 @@ class MusicActivity : Activity(), UnderSky {
         soon(now) {
             if (isFinishing || now !== stage) return@soon
             val at = middle(sun)
-            oldSun.alpha = 0f
-            sun.alpha = 0f
             val water = SunWave(this, at[0], at[1], sun.radius, now, oldParts, parts())
             root.addView(water, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            soon(water) { // not before the water is there to draw the sun itself
+                if (wave == null) return@soon
+                oldSun.alpha = 0f
+                sun.alpha = 0f
+            }
             wave = Movement.play(this, SunWave.ALL_MS, {
                 wave = null
                 water.settle()
