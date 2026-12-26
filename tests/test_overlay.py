@@ -368,6 +368,21 @@ def test_a_sign_of_our_own_that_takes_no_focus_does_not_stop_the_fall(stage, win
     assert asks() == [False]
 
 
+@pytest.mark.parametrize("motion", [True, False])
+def test_the_sun_goes_back_to_its_own_screen_next_time(risen, motion):
+    main = risen.screens[0]
+    beside = tuple(v + (main.area[2] if i % 2 == 0 else 0) for i, v in enumerate(main.area))
+    risen.screens = [main, main._replace(name="beside", area=beside, work=beside, main=False)]
+    risen.do(risen.sun.set)
+    risen.motion = motion
+    risen.sun.place = {"screen": main.name, "bottom": True}
+    risen.do(lambda: risen.sun.swallow(_shot(at=(beside[0] + 100, 100))))
+    assert risen.sun.screen.name == "beside"  # where the window was
+    risen.do(risen.sun.set)
+    risen.do(risen.sun.rise)
+    assert risen.sun.screen.name == main.name  # where the person put it
+
+
 def test_without_movement_the_sun_simply_rises(risen):
     risen.do(risen.sun.set)
     risen.do(lambda: risen.sun.swallow(_shot()))

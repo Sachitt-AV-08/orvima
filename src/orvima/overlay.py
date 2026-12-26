@@ -1000,11 +1000,18 @@ class Sun:
         """Rise out of a small black hole that Orvima's window, which looks like this, falls into."""
         if self.up:
             return
+        high, wide = shot.picture.shape[:2]
+        screen = monitor_at(shot.at[0] + wide / 2, shot.at[1] + high / 2, self.stage.screens)
+        chosen, self.place = self.place, {**self.place, "screen": screen.name}
+        try:
+            self._swallow(shot, screen)
+        finally:
+            self.place = chosen  # where the window was, for this time only
+
+    def _swallow(self, shot: Shot, screen: Monitor) -> None:
         from . import hole  # noqa: PLC0415
 
         high, wide = shot.picture.shape[:2]
-        screen = monitor_at(shot.at[0] + wide / 2, shot.at[1] + high / 2, self.stage.screens)
-        self.place = {**self.place, "screen": screen.name}  # where the window was, for this time
         self.settle(glide=False)
         box = (*shot.at, shot.at[0] + wide, shot.at[1] + high)
         if not self.stage.motion or any(not _inside(spot, box) for spot in approval_spots(stack())):

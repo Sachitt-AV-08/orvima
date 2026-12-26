@@ -35,7 +35,35 @@ object AskFirst {
         "supprimer", "envoyer", "acheter", "payer", "confirmer", "accepter", "publier",
         "löschen", "senden", "kaufen", "bezahlen", "bestätigen", "akzeptieren",
         "excluir", "apagar", "aceitar", "elimina", "invia", "acquista", "paga", "conferma", "accetta",
+        "trash", "terminate", "unfriend", "bid", "upgrade",
+        "pedir", "commander", "valider", "bestellen", "abonnieren", "kündigen", "stornieren", "ordina",
+        "удалить", "отправить", "купить", "оплатить", "подтвердить", "заказать",
+        "حذف", "إرسال", "شراء", "دفع", "تأكيد", "بھیجیں", "خریدیں", "מחק", "שלח", "קנה", "שלם",
+        "verwijderen", "verzenden", "kopen", "betalen", "bevestigen", "usuń", "wyślij", "kup", "zapłać", "potwierdź",
+        "sil", "gönder", "öde", "onayla", "xóa", "gửi", "mua", "hapus", "kirim", "beli", "bayar", "poista", "lähetä", "osta", "maksa",
+        "skicka", "köp", "betala", "bort", "slet", "διαγραφή", "αποστολή", "αγορά", "πληρωμή",
     )
+
+    /** Orders that take more than one word: "cancel" alone only closes a box. */
+    private val phrase = Regex(
+        "\\bcancel (\\w+ )?(subscription|order|booking|plan|membership|account|reservation|appointment|contract|renewal)|" +
+            "\\b(complete|make|proceed to|continue to|go to) (\\w+ )?(payment|purchase|checkout)\\b|\\bclose (\\w+ )?account\\b|" +
+            "^(proceed to |continue to )?check out( now| securely)?$|^apply( now)?$|" +
+            "\\bcancelar (\\w+ )?(suscripci|pedido|reserva|assinatura|cuenta)|\\b(realizar|finalizar) (\\w+ )?(pedido|compra)|" +
+            "\\bannuler (\\w+\\W)?(abonnement|commande)|\\bpasser (\\w+ )?commande\\b|satın al|thanh toán|" +
+            "^hold to say yes$", // Orvima's own
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** How a long button starts when it is an answer or an order, and not a headline. */
+    private val answers = setOf("yes", "ok", "okay", "sure", "i", "click", "tap", "press", "please", "proceed", "continue")
+
+    /** For scripts without spaces between words, common enough inside longer text that only a short label counts. */
+    private val shortFragments = (
+        "刪除|發送|傳送|購買|付款|下单|下單|结账|結帳|转账|轉帳|发布|發佈|注文|投稿する|전송|주문하기|확인|हटा|भेजो|भेजना|भुगतान कर|डिलीट|" +
+            "पुष्टि कर|ऑर्डर कर|पाठवा|हटवा|મોકલો|পাঠান|মুছুন|কিনুন|அனுப்பு|நீக்கு|வாங்கு|పంపు|తొలగించు|" +
+            "ಕಳುಹಿಸಿ|ಅಳಿಸಿ|അയയ്ക്കുക|ഇല്ലാതാക്കുക|ਭੇਜੋ|ਮਿਟਾਓ|ลบ|ส่ง|ซื้อ|ชำระเงิน"
+        ).split("|")
     private val fragments = listOf(
         "删除", "削除", "发送", "送信", "购买", "購入", "支付", "支払", "确认", "確認", "提交", "삭제", "구매", "결제", "보내기",
         "हटाएं", "भेजें", "खरीदें",
@@ -59,10 +87,17 @@ object AskFirst {
         val text = label.trim().replace(Regex("\\s+"), " ")
         if (text.isEmpty() || harmless.containsMatchIn(text)) return false
         if (fragments.any { it in text } || sensitive.any { it in text.lowercase() }) return true
+        if (text.length <= 24 && shortFragments.any { it in text }) return true
         val found = words(text)
         // A long label is a headline or a message, where only a leading verb is an order.
-        return (if (isCodeName || found.size <= 4) found else found.take(1)).any { it in verbs }
+        val allCount = isCodeName || found.size <= 4 || found.first() in answers
+        if ((allCount || found.size <= 8) && phrase.containsMatchIn(text)) return true
+        return (if (allCount) found else found.take(1)).any { it in verbs }
     }
+
+    /** True for a swipe that hardly moves: it presses whatever is under the finger, so it is not a swipe. */
+    fun staysInPlace(x1: Double, y1: Double, x2: Double, y2: Double): Boolean =
+        !(maxOf(kotlin.math.abs(x2 - x1), kotlin.math.abs(y2 - y1)) >= 60)
 
     private fun isSearch(item: ScreenItem?) = item != null && searchBox.containsMatchIn(item.label.replace('_', ' '))
 

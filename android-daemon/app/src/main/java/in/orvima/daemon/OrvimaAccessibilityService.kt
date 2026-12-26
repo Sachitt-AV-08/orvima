@@ -363,6 +363,14 @@ class OrvimaAccessibilityService : AccessibilityService() {
                         continue
                     }
                     handler.post { sun.board.forgetPointing() }
+                    if (tool.removePrefix("android_") == "swipe" && AskFirst.staysInPlace(
+                            args.optDouble("x1", 540.0), args.optDouble("y1", 1600.0), args.optDouble("x2", 540.0), args.optDouble("y2", 600.0),
+                        )
+                    ) {
+                        // It would press what is under it, past the question a tap has to ask.
+                        history.put(JSONObject().put("step", step).put("tool", tool).put("ok", false).put("note", "not done: a swipe has to move. Use tap to press something."))
+                        continue
+                    }
                     val riskReason = AskFirst.reason(
                         tool, aim,
                         target = args.optString("target", ""),

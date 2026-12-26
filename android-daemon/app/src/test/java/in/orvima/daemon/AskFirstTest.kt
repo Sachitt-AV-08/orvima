@@ -22,6 +22,24 @@ class AskFirstTest {
     }
 
     @Test
+    fun knowsTheSameOrdersAsTheLaptop() {
+        for (label in listOf(
+            "Cancel subscription", "Cancel my order", "Proceed to payment", "Check out", "Close account", "Apply now", "Hold to say yes",
+            "Yes, I am sure I want to delete it", "Отправить", "إرسال", "அனுப்பு", "ส่ง", "Satın al", "Kündigen", "Upgrade",
+        )) assertNotNull(label, tap(item(label)))
+        for (label in listOf("Cancel", "Close", "Apply filters", "Yes", "OK", "Go to settings", "Plan your week")) assertNull(label, tap(item(label)))
+    }
+
+    @Test
+    fun aSwipeThatStaysInPlaceIsAPress() {
+        assertTrue(AskFirst.staysInPlace(500.0, 900.0, 500.0, 900.0))
+        assertTrue(AskFirst.staysInPlace(500.0, 900.0, 520.0, 940.0))
+        assertTrue("no real number", AskFirst.staysInPlace(500.0, Double.NaN, 500.0, 200.0))
+        assertFalse(AskFirst.staysInPlace(540.0, 1600.0, 540.0, 600.0))
+        assertFalse(AskFirst.staysInPlace(900.0, 800.0, 100.0, 800.0))
+    }
+
+    @Test
     fun ordinaryButtonsGoAhead() {
         for (label in listOf("Battery", "Wi-Fi", "Back", "Next", "Order history", "Sign in", "Clear filters", "See the message Meera asked me to send on")) {
             assertNull(label, tap(item(label)))
