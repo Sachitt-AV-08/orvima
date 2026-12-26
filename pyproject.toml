@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "orvima"
-version = "0.3.0"
+version = "0.4.0"
 description = "An agent-operated browser with a human-grade UI. Any AI tool gets eyes and hands on the web, on your machine."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -43,7 +43,15 @@ voice = [
   "sounddevice>=0.4",
   "soundfile>=0.12",
   "faster-whisper>=1.0",
-  "openai-whisper>=20231117",
+  # faster-whisper 1.2 cannot open files with a newer one.
+  "av>=11,<18",
+]
+image = [
+  "torch>=2.4",
+  "diffusers>=0.30",
+  "transformers>=4.44",
+  "accelerate>=0.33",
+  "safetensors>=0.4",
 ]
 saas = ["psutil>=5.9"]
 dev = [

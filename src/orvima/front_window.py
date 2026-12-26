@@ -30,6 +30,16 @@ TRIES = 5
 OPEN_SECONDS = 8.0
 
 
+#: The pages a person says yes on: their titles start like this in every browser.
+_APPROVAL_TITLES = ("orvima \u00b7 approvals", "orvima \u00b7 control", "orvima \u00b7 hud")
+
+
+def approval_page_in_front() -> bool:
+    """Whether a click or key now would land on Orvima's own approval page."""
+    now = front_window()
+    return now is not None and _plain(now.title).lower().startswith(_APPROVAL_TITLES)
+
+
 class Window(NamedTuple):
     handle: int
     owner: int  # process id: handles are reused
@@ -125,7 +135,11 @@ def open_and_wait(start: Callable[[], Any], name: str = "") -> tuple[Window | No
         # Already in front, and it opened a page or tab in itself.
         if now and first and name and name in now.title.lower() and now.title != first.title:
             return now, True
-        new = [w for h, w in _windows().items() if h not in before]
+        # Or an app that was open behind the others, and opened a page or tab in itself.
+        new = [
+            w for h, w in _windows().items()
+            if h not in before or (name and name in w.title.lower() and _plain(w.title) != _plain(before[h].title))
+        ]
         new.sort(key=lambda w: name not in w.title.lower())
         if new:
             try:

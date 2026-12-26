@@ -21,6 +21,61 @@ from .api_schemas import (
     _require_token,
 )
 
+#: Stands for the worker inside this server; nothing listens there.
+OWN_WORKER = "http://orvima.internal"
+
+NO_AI = (
+    "No AI is set up yet. Add a free key in Settings, run `orvima keys add gemini` on the Orvima computer, "
+    "or start Ollama."
+)
+
+
+def _worker_is_up(port: int = 8766) -> bool:
+    import socket  # noqa: PLC0415
+
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            return True
+    except OSError:
+        return False
+
+
+def _why(answer: Any) -> str:
+    """The reason inside a worker's error, without the JSON around it."""
+    try:
+        return str(answer.json()["detail"])
+    except (ValueError, KeyError, TypeError):
+        return str(answer.text)[:300]
+
+
+def _own_worker_extras(request: Request, worker: str, provider: str, api_key: str) -> dict[str, str]:
+    """Which AI may answer. Only for the worker inside this server: a key goes nowhere else."""
+    if worker != OWN_WORKER:
+        return {}
+    return {
+        "provider": provider,
+        "api_key": api_key or request.headers.get("X-Provider-Key", "").strip(),
+        "saved_keys": "yes" if is_owner(request) else "",
+    }
+
+
+def _saved_keys_pool(request: Request, provider: str, provider_key: str) -> Any:
+    """The owner's saved free AI keys, for the owner's own chat when nothing else is set up."""
+    if provider_key or not is_owner(request) or (provider or "auto").strip().lower() not in ("auto", "bhaasm", "pool"):
+        return None
+    from .pool import shared_pool  # noqa: PLC0415
+
+    return shared_pool() or None
+
+
+def _ask_pool(pool: Any, msgs: list[dict[str, str]]) -> str:
+    system = "\n".join(m["content"] for m in msgs if m["role"] == "system") or "You are Orvima, a helpful assistant."
+    talk = [m for m in msgs if m["role"] != "system"]
+    if len(talk) == 1:
+        return str(pool.ask(system, talk[0]["content"])).strip()
+    said = "\n\n".join(f"{'User' if m['role'] == 'user' else 'You'}: {m['content']}" for m in talk)
+    return str(pool.ask(system, f"The conversation so far:\n\n{said}\n\nWrite your next reply, and only that.")).strip()
+
 
 def register_voice_and_chat_routes(app: FastAPI) -> None:
     """Register voice, media, users, and chat routes."""
@@ -45,29 +100,46 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
             prefer=body.prefer,
         )
 
-    def _resolve_media_worker_url() -> str:
-        return (os.environ.get("ORVIMA_MEDIA_WORKER_URL") or "http://127.0.0.1:8766").strip().rstrip("/")
+    def _voice_client(request: Request, timeout: float, *, listening: bool = True) -> tuple[Any, str]:
+        """An HTTP client for the voice worker, and its address.
+
+        A worker that is configured or already running is used. Otherwise the
+        one inside this server answers, without going over the network. That one
+        works this computer hard, so it hears nobody but the owner.
+        """
+        import httpx  # noqa: PLC0415
+
+        configured = os.environ.get("ORVIMA_MEDIA_WORKER_URL", "").strip().rstrip("/")
+        if configured or _worker_is_up():
+            return httpx.AsyncClient(timeout=timeout), configured or "http://127.0.0.1:8766"
+        if listening and not is_owner(request):
+            raise HTTPException(status_code=403, detail="Voice on this computer needs the owner's token.")
+        if not hasattr(app.state, "voice_worker"):
+            from .voice_worker import make_app  # noqa: PLC0415
+
+            app.state.voice_worker = make_app()
+        return httpx.AsyncClient(timeout=timeout, transport=httpx.ASGITransport(app=app.state.voice_worker)), OWN_WORKER
 
     @app.post("/api/voice/transcribe", dependencies=[Depends(_require_token)])
     async def voice_transcribe_proxy(
+        request: Request,
         file: UploadFile = File(...),  # noqa: B008
         language: str = Form("en"),
     ) -> dict:
-        import httpx  # noqa: PLC0415
 
-        worker = _resolve_media_worker_url()
+        http, worker = _voice_client(request, 120.0)
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="empty audio upload")
         try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
+            async with http as client:
                 resp = await client.post(
                     f"{worker}/voice/transcribe",
                     files={"file": (file.filename or "audio.webm", raw, file.content_type or "audio/webm")},
                     data={"language": language},
                 )
             if resp.status_code >= 400:
-                raise HTTPException(status_code=resp.status_code, detail=resp.text)
+                raise HTTPException(status_code=resp.status_code, detail=_why(resp))
             return resp.json()
         except HTTPException:
             raise
@@ -88,9 +160,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
     ) -> StreamingResponse:
         import io  # noqa: PLC0415
 
-        import httpx  # noqa: PLC0415
 
-        worker = _resolve_media_worker_url()
+        http, worker = _voice_client(request, 120.0)
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="empty audio upload")
@@ -135,7 +206,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 yield json.dumps({"type": "done", "tts_ms": res_dict.get("tts_ms", 0.0)}) + "\n"
                 return
 
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with http as client:
                 # If Chat mode has a spoken device command or PDF request, delegate cleanly
                 stt_probe = await client.post(
                     f"{worker}/voice/transcribe",
@@ -199,6 +270,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                         "bhaasm_url": bhaasm_url,
                         "speaker_profile": speaker_profile,
                         "history": history,
+                        **_own_worker_extras(request, worker, provider, api_key),
                     },
                 ) as resp:
                     if resp.status_code >= 400:
@@ -235,9 +307,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         import asyncio  # noqa: PLC0415
         import re  # noqa: PLC0415
 
-        import httpx  # noqa: PLC0415
 
-        worker = _resolve_media_worker_url()
+        http, worker = _voice_client(request, 120.0)
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="empty audio upload")
@@ -246,14 +317,14 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         ctype = file.content_type or "audio/webm"
 
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with http as client:
                 stt_resp = await client.post(
                     f"{worker}/voice/transcribe",
                     files={"file": (fname, raw, ctype)},
                     data={"language": language},
                 )
                 if stt_resp.status_code >= 400:
-                    raise HTTPException(status_code=stt_resp.status_code, detail=stt_resp.text)
+                    raise HTTPException(status_code=stt_resp.status_code, detail=_why(stt_resp))
                 stt_data = stt_resp.json()
                 transcript = (stt_data.get("text") or "").strip()
                 stt_ms = float(stt_data.get("latency_ms") or 0.0)
@@ -345,20 +416,45 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                         "llm_ms": round(llm_ms, 1),
                         "tts_ms": round(float(tts_data.get("tts_ms") or 0.0), 1),
                     }
+
+                # An ordinary question. The page asks here when it cannot read a stream.
+                said = await client.post(
+                    f"{worker}/voice/converse/stream",
+                    files={"file": (fname, raw, ctype)},
+                    data={
+                        "language": language,
+                        "bhaasm_url": os.environ.get("ORVIMA_VOICE_LLM_URL") or "",
+                        "speaker_profile": speaker_profile,
+                        "history": history,
+                        **_own_worker_extras(request, worker, provider, api_key),
+                    },
+                )
+                if said.status_code >= 400:
+                    raise HTTPException(status_code=said.status_code, detail=said.text[:300])
+                out: dict[str, Any] = {"ok": True, "transcript": transcript, "reply": "", "audio_url": None}
+                for row in said.text.splitlines():
+                    event = json.loads(row) if row.strip() else {}
+                    if event.get("type") == "error":
+                        raise HTTPException(status_code=502, detail=str(event.get("detail")))
+                    out.update({k: v for k, v in event.items() if k not in ("type", "index", "audio_url")})
+                    out["audio_url"] = out["audio_url"] or event.get("audio_url")
+                for key in ("audio_url", "artifact_url", "artifact_html_url"):
+                    if str(out.get(key) or "").startswith("/artifacts/"):
+                        out[key] = f"/api/voice/artifacts/{out[key].split('/artifacts/', 1)[1]}"
+                return out
         except HTTPException:
             raise
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
 
     @app.get("/api/voice/artifacts/{filename}")
-    async def voice_artifact_proxy(filename: str, download: int = 0) -> Response:
-        import httpx  # noqa: PLC0415
+    async def voice_artifact_proxy(request: Request, filename: str, download: int = 0) -> Response:
 
         if "/" in filename or "\\" in filename or ".." in filename:
             raise HTTPException(status_code=400, detail="invalid filename")
-        worker = _resolve_media_worker_url()
+        http, worker = _voice_client(request, 30.0, listening=False)
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with http as client:
                 resp = await client.get(f"{worker}/artifacts/{filename}")
             if resp.status_code >= 400:
                 raise HTTPException(status_code=resp.status_code, detail="artifact not found")
@@ -505,7 +601,20 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
             base_url=body.base_url,
         )
         if not base:
-            raise HTTPException(status_code=503, detail="No Bhaasm, Ollama, or provider key configured.")
+            pool = _saved_keys_pool(request, body.provider, provider_key)
+            if pool is None:
+                raise HTTPException(status_code=503, detail=NO_AI)
+            t0 = time.monotonic()
+            try:
+                reply = _ask_pool(pool, _build_chat_messages(body))
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"no free model answered: {exc}") from exc
+            return {
+                "ok": True, "provider": "pool", "model": "your free keys", "backend": "saved keys",
+                "latency_ms": round((time.monotonic() - t0) * 1000), "reply": reply,
+            }
 
         msgs = _build_chat_messages(body)
         t0 = time.monotonic()
@@ -620,7 +729,9 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
             base_url=body.base_url,
         )
         if not base:
-            raise HTTPException(status_code=503, detail="No Bhaasm, Ollama, or provider key configured.")
+            if _saved_keys_pool(request, body.provider, provider_key) is None:
+                raise HTTPException(status_code=503, detail=NO_AI)
+            model_name, base = "your free keys", "saved keys"
         msgs = _build_chat_messages(body)
 
         def _sse():

@@ -4,15 +4,17 @@ Uses Edge TTS (free, no API key) as the base voice, then applies a modulation
 pipeline (pitch shift, reverb, metallic EQ) to create Orvima's distinctive
 "Ultron" voice — deep, resonant, slightly metallic.
 
-STT uses Whisper (local, free) when available, falling back to a clear error.
+STT uses faster-whisper, which runs on this computer.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import tempfile
 import threading
+from fractions import Fraction
 
 import numpy as np
 
@@ -35,15 +37,8 @@ try:
 except ImportError:
     _SCIPY_AVAILABLE = False
 
-try:
-    import nest_asyncio as _nest_asyncio
-    _NEST_ASYNCIO_AVAILABLE = True
-except ImportError:
-    _nest_asyncio = None
-    _NEST_ASYNCIO_AVAILABLE = False
-
 # Ultron style parameters
-# Emotion vocabulary accepted by Edge's SSML <mstts:express-as style=...>.
+# Each of these changes the pitch, speed and tone of the voice (_EMOTION_TWEAKS).
 _EMOTIONS = ("neutral", "cheerful", "sad", "excited", "friendly", "angry", "hopeful", "calm", "whispering")
 
 _STYLES = {
@@ -70,6 +65,7 @@ _STYLES = {
 }
 
 _CURRENT_STYLE = "vision"
+_CURRENT_EMOTION = "neutral"
 
 def _cleanup_orphan_wavs(max_age_hours: float = 1.0):
     """Drop orphaned _orvima.wav files older than max_age_hours (W8 fix)."""
@@ -93,11 +89,11 @@ _EDGE_VOICES = {
     "neutral":  "en-US-RogerNeural",     # male, balanced (newsreader)
     "vision":   "en-US-BrianNeural",      # male, warm persona (was female Ava)
     "crisp":    "en-US-SteffanNeural",   # male, clear/crisp
-    "calm":     "en-US-JasonNeural",      # male, gentle delivery
+    "calm":     "en-US-AndrewNeural",    # male, gentle delivery
 }
 
 # Default when a style name is not supplied.
-_EDGE_VOICE = _EDGE_VOICES["ultron"]
+_EDGE_VOICE = _EDGE_VOICES["vision"]
 
 
 _EMOTION_TWEAKS = {
@@ -112,9 +108,9 @@ _EMOTION_TWEAKS = {
 }
 
 
-def _modulate(audio: np.ndarray, sr: int, style: str, emotion: str | None = None) -> np.ndarray:
-    """Apply Orvima-style modulation (deeper + sharper + humane) to raw audio."""
-    params = dict(_STYLES.get(style, _STYLES["ultron"]))
+def _voice_params(style: str, emotion: str | None) -> dict:
+    """The style's settings with the emotion laid over them."""
+    params = dict(_STYLES.get(style, _STYLES["vision"]))
     # emotion overlays scale the base params
     tweak = _EMOTION_TWEAKS.get(emotion or "", {})
     if tweak:
@@ -128,23 +124,34 @@ def _modulate(audio: np.ndarray, sr: int, style: str, emotion: str | None = None
         metallic_boost = tweak.get("sharpness", 1.0)
         params["metallic"] = metallic_boost > 1.1 or original_metallic
         params["_metallic_gain"] = metallic_boost
+    return params
+
+
+def _pitch_factor(params: dict) -> float:
+    return 2 ** (params["pitch_shift"] / 12.0) if _SCIPY_AVAILABLE else 1.0
+
+
+def _speaking_rate(params: dict) -> str:
+    """The rate to ask the speech service for.
+
+    Lowering the pitch also stretches the words. Asking for them that much
+    faster brings the result back to the wanted speed, with nothing cut off.
+    """
+    return f"{round((params['speed'] / _pitch_factor(params) - 1) * 100):+d}%"
+
+
+def _modulate(audio: np.ndarray, sr: int, style: str, emotion: str | None = None) -> np.ndarray:
+    """Apply Orvima-style modulation (deeper + sharper + humane) to raw audio."""
+    params = _voice_params(style, emotion)
 
     if audio is None or (hasattr(audio, "size") and audio.size == 0):
         return np.asarray(audio, dtype=np.float32).reshape(-1) if audio is not None else np.zeros(0, dtype=np.float32)
     out = audio.copy()
 
-    # Pitch shift via resampling
+    # Pitch shift via resampling. The length changes with it: see _speaking_rate.
     if params["pitch_shift"] != 0 and _SCIPY_AVAILABLE:
-        factor = 2 ** (params["pitch_shift"] / 12.0)
-        # Simple pitch shift: resample then trim/pad
-        new_len = int(len(out) / factor)
-        if new_len > 0:
-            out = signal.resample(out, new_len)
-            # Pad or trim to original length
-            if len(out) < len(audio):
-                out = np.pad(out, (0, len(audio) - len(out)))
-            elif len(out) > len(audio):
-                out = out[:len(audio)]
+        ratio = Fraction(1 / _pitch_factor(params)).limit_denominator(100)
+        out = signal.resample_poly(out, ratio.numerator, ratio.denominator)
 
     # Warmth: boost 250-500 Hz low-mids ("more humane", away from the
     # metallic high-band). Applied with a gentle bandpass approach.
@@ -183,10 +190,10 @@ def _modulate(audio: np.ndarray, sr: int, style: str, emotion: str | None = None
         if delay_samples < len(out):
             reverb = np.zeros_like(out)
             reverb[delay_samples:] = out[:-delay_samples] * params["reverb"]
-            # feedback tail
-            for i in range(delay_samples + 1, len(out)):
-                if i - delay_samples >= 0:
-                    reverb[i] += reverb[i - delay_samples] * 0.4
+            # feedback tail, one delay's worth at a time
+            for i in range(delay_samples, len(out), delay_samples):
+                part = reverb[i:i + delay_samples]
+                part += reverb[i - delay_samples:i][:len(part)] * 0.4
             out = out + reverb * 0.35
 
     # Normalize
@@ -199,42 +206,11 @@ def _modulate(audio: np.ndarray, sr: int, style: str, emotion: str | None = None
     return out.astype(np.float32)
 
 
-_EMOTION_MAP = {
-    "neutral": None,
-    "cheerful": "cheerful",
-    "sad": "sad",
-    "excited": "excited",
-    "friendly": "friendly",
-    "angry": "angry",
-    "hopeful": "hopeful",
-    "calm": "calm",
-    "whispering": "whispering",
-}
-
-
-def _build_ssml(text: str, voice: str, emotion: str | None,
-                rate: str = "+0%", pitch: str = "+0Hz") -> str:
-    """Build Edge-compatible SSML, adding <mstts:express-as style=...> when
-    an emotion is requested (emotion None → plain text pass).
-    """
-    if not emotion or emotion == "neutral":
-        return text
-    style = _EMOTION_MAP.get(emotion)
-    if not style:
-        return text
-    return (
-        '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis"'
-        ' xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="en-US">'
-        f'<voice name="{voice}">'
-        f'<mstts:express-as style="{style}">{text}</mstts:express-as>'
-        '</voice></speak>'
-    )
-
-
 async def _edge_tts_generate(text: str, voice: str, rate: str = "+0%",
-                            pitch: str = "+0Hz", emotion: str | None = None) -> bytes:
-    """Generate speech using Edge TTS. Uses plain text (no SSML) so short
-    phrases stay short even with an explicit emotion.
+                             pitch: str = "+0Hz", emotion: str | None = None) -> bytes:
+    """Generate speech using Edge TTS, from plain text.
+
+    The free service takes no emotion of its own; _modulate adds it.
     """
     communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
     audio_data = b""
@@ -254,6 +230,8 @@ def _threaded_if_running_loop(func):
     testable call path.
     """
 
+    # wraps() keeps the parameters: without it the MCP tool had none to fill in.
+    @functools.wraps(func)
     def wrapper(*args, **kwargs):
         try:
             asyncio.get_running_loop()
@@ -275,24 +253,15 @@ def _threaded_if_running_loop(func):
             raise box["error"]
         return box["result"]
 
-    wrapper.__name__ = getattr(func, "__name__", wrapper.__name__)
-    wrapper.__doc__ = func.__doc__
     return wrapper
 
 
 def _generate_audio_bytes(text: str, voice: str, rate: str, emotion: str | None = None) -> bytes:
     """Run Edge TTS to completion, even when called inside a running event loop."""
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(_edge_tts_generate(text, voice, rate, emotion=emotion))
-
-    if _NEST_ASYNCIO_AVAILABLE and _nest_asyncio is not None:
-        try:
-            _nest_asyncio.apply(loop)
-            return loop.run_until_complete(_edge_tts_generate(text, voice, rate, emotion=emotion))
-        except Exception:
-            pass
 
     result: dict = {}
 
@@ -310,14 +279,42 @@ def _generate_audio_bytes(text: str, voice: str, rate: str, emotion: str | None 
     return result["value"]
 
 
+#: Counts the calls to `hush`. Words prepared before the last one are not spoken.
+_hushed = 0
+_playing = False
+_speaker = threading.Lock()
+
+
+def _play(sound, rate: int, hushed: int) -> None:
+    global _playing
+    with _speaker:
+        if hushed != _hushed:
+            return
+        sd.play(sound, rate)
+        _playing = True
+    try:
+        sd.wait()
+    finally:
+        _playing = False
+
+
+def hush() -> None:
+    """Stop speaking now, and do not speak what is still being prepared."""
+    global _hushed
+    with _speaker:
+        _hushed += 1
+        if _playing:
+            sd.stop()
+
+
 def voice_say(text: str, style: str | None = None, play: bool = True,
               emotion: str | None = None) -> dict:
     """Speak text using Orvima's voice.
 
-    style: one of ultron / vision / crisp / calm / neutral
+    style: one of vision (the default) / ultron / crisp / calm / neutral
     play: if True, plays audio through speakers
     emotion: cheerful, sad, excited, friendly, angry, hopeful, calm,
-             whispering, or neutral. When set, uses Edge TTS <mstts:express-as>.
+             whispering, or neutral. Default: the one set by voice_set_emotion.
     Returns {"ok": True, "audio_path": ...} or error.
     """
     if not _EDGE_AVAILABLE:
@@ -331,16 +328,17 @@ def voice_say(text: str, style: str | None = None, play: bool = True,
         style = _CURRENT_STYLE
     if style not in _STYLES:
         return {"ok": False, "error": f"unknown style {style!r}; choose from {list(_STYLES)}"}
-    if emotion is not None and emotion not in _EMOTIONS:
+    if emotion is None:
+        emotion = _CURRENT_EMOTION
+    if emotion not in _EMOTIONS:
         return {"ok": False, "error": f"unknown emotion {emotion!r}; choose from {_EMOTIONS}"}
-    params = _STYLES.get(style, _STYLES["ultron"])
-    rate = f"{int((params['speed'] - 1) * 100):+d}%"
-    f"{0:+d}Hz"
+    rate = _speaking_rate(_voice_params(style, emotion))
 
     _cleanup_orphan_wavs()
+    hushed = _hushed
 
     try:
-        voice_engine = _EDGE_VOICES.get(style, _EDGE_VOICES["ultron"])
+        voice_engine = _EDGE_VOICES.get(style, _EDGE_VOICES["vision"])
         audio_bytes = _generate_audio_bytes(text, voice_engine, rate, emotion=emotion)
         # Save to temp file and read back as numpy
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
@@ -361,14 +359,7 @@ def voice_say(text: str, style: str | None = None, play: bool = True,
 
         # Play
         if play:
-            sd.play(modulated, sr)
-            sd.wait()
-            # The WAV is no longer needed once it has been played; drop it so
-            # repeated calls do not accumulate files in the temp directory.
-            try:
-                os.unlink(out_path)
-            except OSError:
-                pass
+            _play(modulated, sr, hushed)
 
         # Cleanup the intermediate MP3 regardless of whether we played.
         try:
@@ -376,41 +367,29 @@ def voice_say(text: str, style: str | None = None, play: bool = True,
         except OSError:
             pass
 
-        return {"ok": True, "audio_path": out_path, "style": style, "text": text}
+        return {"ok": True, "audio_path": out_path, "style": style, "emotion": emotion, "text": text}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
 
-def voice_listen(duration: float = 5.0) -> dict:
-    """Listen for speech and transcribe using Whisper (local).
+def voice_listen(duration: float = 5.0, language: str = "") -> dict:
+    """Listen to the microphone for `duration` seconds and write down what was said.
 
-    Records `duration` seconds of audio, then transcribes.
+    Runs on this computer (faster-whisper). `language` is a code such as "en" or
+    "hi"; leave it empty to have it recognised.
     """
-    try:
-        import whisper
-    except ImportError:
-        return {"ok": False, "error": "whisper not installed: pip install openai-whisper"}
+    if not isinstance(duration, (int, float)) or not 0 < duration <= 300:
+        return {"ok": False, "error": "duration must be between 0 and 300 seconds"}
+    from .voice_call import voice_call_listen  # noqa: PLC0415 - it imports this module too
 
-    if not _AUDIO_AVAILABLE:
-        return {"ok": False, "error": "sounddevice not installed"}
-    if not isinstance(duration, (int, float)) or duration <= 0:
-        return {"ok": False, "error": "duration must be a positive number"}
-
-    try:
-        sr = 16000
-        recording = sd.rec(int(duration * sr), samplerate=sr, channels=1, dtype="float32")
-        sd.wait()
-        audio = recording.flatten()
-
-        model = whisper.load_model("base")
-        result = model.transcribe(audio, fp16=False)
-        return {"ok": True, "text": result["text"].strip(), "language": result.get("language", "en")}
-    except Exception as exc:
-        return {"ok": False, "error": str(exc)}
+    heard = voice_call_listen(duration=duration, language=language)
+    if not heard.get("ok"):
+        return heard
+    return {"ok": True, "text": heard["transcript"], "language": heard.get("language", ""), "silent": heard["silent"]}
 
 
 def voice_set_style(style: str) -> dict:
-    """Set the current voice style: 'ultron', 'neutral', or 'calm'."""
+    """Set the voice style for later voice_say calls: vision, ultron, neutral, crisp or calm."""
     global _CURRENT_STYLE
     if style not in _STYLES:
         return {"ok": False, "error": f"unknown style {style!r}; choose from {list(_STYLES)}"}
@@ -425,19 +404,21 @@ def voice_list_styles() -> dict:
 
 def voice_set_emotion(emotion: str) -> dict:
     """Set the current emotion used by subsequent voice_say calls."""
+    global _CURRENT_EMOTION
     if emotion not in _EMOTIONS:
         return {"ok": False, "error": f"unknown emotion {emotion!r}; choose from {_EMOTIONS}"}
-    # Emotion is handled via audio file; voice_say uses SSML express-as.
+    _CURRENT_EMOTION = emotion
     return {"ok": True, "emotion": emotion}
 
 
 def voice_list_emotions() -> dict:
-    """List supported Edge TTS emotions via SSML <mstts:express-as>."""
-    return {"ok": True, "emotions": list(_EMOTIONS)}
+    """List the emotions voice_say can take on."""
+    return {"ok": True, "emotions": list(_EMOTIONS), "current": _CURRENT_EMOTION}
 
 
-def voice_sample(text: str, out_path: str, style: str = "ultron",
+def voice_sample(text: str, out_path: str, style: str = "vision",
                 emotion: str | None = None, play: bool = False) -> dict:
+    """Save `text` spoken in a style and emotion as a WAV file at `out_path`."""
     result = voice_say(text, style=style, play=play, emotion=emotion)
     if not result.get("ok"):
         return result

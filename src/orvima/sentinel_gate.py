@@ -278,7 +278,13 @@ _HARMLESS_LABEL = re.compile(
     r"(share|leave|report|release) (history|notes?|details)|release notes)\b",
     re.I,
 )
-_CLICK_TOOLS = frozenset({"browse_click", "android_tap", "android_long_press", "desktop_click"})
+#: Keys that press whatever has the focus, or send the form it sits in.
+_PRESSING_KEYS = frozenset({"enter", "return", "numpadenter", "space", " ", "\n", "\r"})
+#: Stands in the place of a button's words when Enter may send something and the page does not say what.
+UNSURE = "(Enter may send this)"
+#: The same for typed text that ends in Enter, once the page has shown that Enter sends nothing there.
+NOTHING_SENT = "(Enter sends nothing here)"
+_CLICK_TOOLS = frozenset({"browse_click", "browse_download", "android_tap", "android_long_press", "desktop_click"})
 
 
 def _label_commits(label: str, *, is_selector: bool = False) -> bool:
@@ -304,7 +310,9 @@ def _browser_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] 
         scheme = re.match(r"([a-z][a-z0-9+.-]*):(?!\d)", url)
         if scheme and scheme.group(1) not in ("http", "https", "about", "data"):
             return "outward", f"a {scheme.group(1)}: address can run code or open files on this computer"
-    if tool == "browse_type" and re.search(r"[\r\n]", str(a.get("text") or "")):
+    if tool == "browse_type" and re.search(r"[\r\n]", str(a.get("text") or "")) and not (
+        a.get("target_label") == NOTHING_SENT and _presses_enter(tool, a)
+    ):
         return "outward", "this types and presses Enter, which can send, pay or run something"
     return None
 
@@ -433,8 +441,12 @@ class SentinelGate:
         args: Mapping[str, Any] | None = None,
         approved_risk: str = "",
         plan: str = "",
+        approved_args: Mapping[str, Any] | None = None,
     ) -> GateResult:
         """Check whether an already-granted approval still applies.
+
+        `args` describe the action as the page is now, `approved_args` as the
+        person saw it, when a label was read from the page.
 
         A queued approval can sit unanswered for minutes, and the page moves in
         that time. Without this, a human reviews "Checkout" and the click lands
@@ -444,8 +456,9 @@ class SentinelGate:
         still risky, that is why it was queued. It asks the narrower question:
         **has anything changed that this approval was not a decision about?**
 
-        Two things invalidate it:
+        Three things invalidate it:
 
+        * the button says something else than what was approved;
         * the element a ref points at has changed, so the human reviewed a
           different control than the one that will be clicked;
         * the action is now *more* dangerous than when it was approved, e.g. a
@@ -456,7 +469,17 @@ class SentinelGate:
         """
         # The caller is about to act on its approval, so it must not also be
         # left behind to wave through a second identical action.
-        self._take_approval(session_id, tool, args)
+        self._take_approval(session_id, tool, args if approved_args is None else approved_args)
+        if approved_args is not None and (now_says := (args or {}).get("target_label")) != approved_args.get(
+            "target_label"
+        ):
+            return GateResult(
+                allowed=False,
+                risk="outward",
+                reason=f"approval no longer applies: the button now says {str(now_says)[:60]!r}",
+                confidence=1.0,
+                probability=0.0,
+            )
         current = self.check(
             tool, args, session_id=session_id, revalidate=True, plan=plan
         )
@@ -628,7 +651,13 @@ class SentinelGate:
                 allowed=False, risk=device[0], reason=device[1], confidence=1.0, probability=0.3, degraded=False
             )
 
-        if result.allowed and tool in _CLICK_TOOLS:
+        reads_words = tool in _CLICK_TOOLS or (tool == "browse_press" and (args or {}).get("target_label"))
+        if result.allowed and reads_words and (args or {}).get("target_label") == UNSURE:
+            result = GateResult(
+                allowed=False, risk="outward", confidence=1.0, probability=0.3,
+                reason="Enter may send something here, and the page does not say what",
+            )
+        if result.allowed and reads_words:
             says = self._committing_label(args)
             if says:
                 result = GateResult(
@@ -948,6 +977,51 @@ def _human_detail(
                 }
                 break
     return detail
+
+
+def with_label(browser: Any, tool: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    """`args` plus the words on what this step would press, read from the page itself.
+
+    A selector such as `#b2` says nothing about the button behind it, so a click
+    on Send went through unasked. Pressing Enter in a form, or in a chat box, is
+    the same click by another name.
+    """
+    known = dict(args or {})
+    if tool.startswith("browse_"):
+        known.pop("target_label", None)  # the page says what a button is called, not the AI
+    clicks = tool in ("browse_click", "browse_download") and bool(known.get("selector"))
+    if not clicks and not _presses_enter(tool, known):
+        return known
+    try:
+        read = getattr(browser, "words_on_target", None)
+    except Exception:  # noqa: BLE001 - no browser could be opened, so there is nothing to press
+        return known
+    if not callable(read):
+        return known
+    try:
+        words = read(str(known["selector"])) if clicks else read()
+    except Exception:  # noqa: BLE001 - the browser itself refuses a click on what it could not read
+        words = None
+    said = [w for w in words if isinstance(w, str) and w.strip()] if isinstance(words, (list, tuple)) else []
+    label = next((w for w in said if _label_commits(w)), "")
+    if clicks:
+        label = label or next(iter(said), "")
+    elif not label:
+        label = UNSURE if words is None or UNSURE in said else NOTHING_SENT if tool == "browse_type" else ""
+    if label:
+        known["target_label"] = label[:200]
+    return known
+
+
+def _presses_enter(tool: str, args: Mapping[str, Any]) -> bool:
+    """Does this step press Enter, or Space, on whatever has the keyboard?"""
+    if tool == "browse_press":
+        key = str(args.get("key") or "")
+        return key.lower() in _PRESSING_KEYS or key.split("+")[-1].lower() in _PRESSING_KEYS
+    # Only one Enter, at the end: what a second one would press cannot be read yet.
+    return tool == "browse_type" and not args.get("selector") and not args.get("ref") and bool(
+        re.fullmatch(r"[^\r\n]*(\r\n|\r|\n)", str(args.get("text") or ""))
+    )
 
 
 def make_gate(**kwargs: Any) -> SentinelGate:

@@ -8,8 +8,11 @@ the tests skip cleanly when it is absent.
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -56,6 +59,19 @@ if _sentinel is not None and str(_sentinel) not in sys.path:
 _TEST_PROFILE = Path(os.environ.get("TEMP", ".")) / "orvima-test-profile"
 os.environ.setdefault("ORVIMA_PROFILE", str(_TEST_PROFILE))
 os.environ.setdefault("ORVIMA_BROWSER", "chromium")
+# Nor anything else in the developer's ~/.orvima: runs, downloads, songs and pictures were left there.
+# A new home folder for the whole run, before orvima is imported, and for the programs that tests start.
+_HOME = Path.home()
+for _name, _folder in (
+    ("PLAYWRIGHT_BROWSERS_PATH", ".cache/ms-playwright"),
+    ("PLAYWRIGHT_BROWSERS_PATH", "Library/Caches/ms-playwright"),
+    ("HF_HOME", ".cache/huggingface"),
+):
+    if (_HOME / _folder).is_dir():
+        os.environ.setdefault(_name, str(_HOME / _folder))
+_TEST_HOME = tempfile.mkdtemp(prefix="orvima-test-home-")
+atexit.register(shutil.rmtree, _TEST_HOME, ignore_errors=True)
+os.environ["HOME"] = os.environ["USERPROFILE"] = _TEST_HOME
 # Never the developer's own saved keys: a test must not spend them.
 os.environ["ORVIMA_KEYS_DIR"] = str(_TEST_PROFILE / "no-keys")
 
@@ -68,16 +84,44 @@ os.environ["ORVIMA_KEYS_DIR"] = str(_TEST_PROFILE / "no-keys")
 # before Windows instead. Tests can read what would have been sent.
 @pytest.fixture(autouse=True)
 def desktop_events(monkeypatch):
-    from orvima import front_window, remote_desktop
+    from orvima import front_window, remote_desktop, window_only
 
     # Nor pull windows to the front while the developer is working.
     monkeypatch.setattr(front_window, "front_window", lambda: front_window.Window(1, 1, "App"))
     monkeypatch.setattr(front_window, "_raise_window", lambda handle: None)
     monkeypatch.setattr(front_window, "_windows", dict)
     monkeypatch.setattr(front_window, "OPEN_SECONDS", 0)
+    monkeypatch.setattr(remote_desktop, "NOTE_SECONDS", 0)
+    monkeypatch.setattr(window_only, "layers", lambda _w: [window_only.Layer((0, 0, 9999, 9999), True)])
     events: list[tuple] = []
     for name in ("_win32_move_cursor", "_win32_click", "_win32_scroll", "_win32_type_text", "_win32_hotkey"):
         monkeypatch.setattr(remote_desktop, name, lambda *a, _n=name[7:], **k: events.append((_n, *a)))
     monkeypatch.setattr(remote_desktop, "_win32_box_text", lambda: None)
     monkeypatch.setattr("os.startfile", lambda target: events.append(("open", target)), raising=False)
     return events
+
+
+# --- nor the microphone, the speakers, a browser window or a phone -------------
+#
+# The voice tests used to record the room, talk out loud and open a page on the
+# developer's screen, and `adb` finds whatever phone is plugged in. Each of these
+# is now a stand-in that fails, so a test has to bring its own.
+@pytest.fixture(autouse=True)
+def no_real_devices(monkeypatch):
+    import webbrowser
+
+    from orvima import android, voice, voice_call
+
+    class _Refuses:
+        def __getattr__(self, name):
+            raise AssertionError(f"a test reached the real sound hardware ({name})")
+
+    def _no_phone():
+        raise android.AdbError("adb is blocked in tests")
+
+    opened: list[str] = []
+    for module in (voice, voice_call):
+        monkeypatch.setattr(module, "sd", _Refuses(), raising=False)
+    monkeypatch.setattr(webbrowser, "open", lambda url, *_a, **_k: opened.append(url) or True)
+    monkeypatch.setattr(android, "find_adb", _no_phone)
+    return opened

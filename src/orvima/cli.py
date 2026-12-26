@@ -16,6 +16,7 @@ import socket
 import sys
 import time
 import urllib.request
+from collections.abc import Iterator
 
 from . import __version__
 from .browser import DEFAULT_PROFILE, bundled_chromium_path, detect_channel
@@ -104,6 +105,13 @@ def check_bind(host: str) -> str | None:
     )
 
 
+def _keep_jobs(app) -> None:
+    """Standing jobs run for as long as this server does."""
+    from .standing import start_keeper  # noqa: PLC0415
+
+    start_keeper(app)
+
+
 def cmd_serve(host: str, port: int, mode: str) -> int:
     import uvicorn  # noqa: PLC0415
 
@@ -119,6 +127,7 @@ def cmd_serve(host: str, port: int, mode: str) -> int:
     from .api import create_app  # noqa: PLC0415 - lazy so --version stays light
 
     app = create_app(host)
+    _keep_jobs(app)
     print(f"orvima API listening on http://{host}:{port}  (docs at /docs)")
     print("new session -> POST /api/sessions  |  watch -> GET /api/sessions/{id}/events")
     if mode == "demo":
@@ -216,6 +225,7 @@ def cmd_jarvis(host: str = "127.0.0.1", port: int = 8301, mode: str = "real") ->
     from .api import create_app  # noqa: PLC0415
 
     app = create_app(host)
+    _keep_jobs(app)
     threading.Thread(
         target=lambda: uvicorn.run(app, host=host, port=port, log_level="warning"),
         daemon=True,
@@ -267,6 +277,7 @@ def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_
     from .api import create_app  # noqa: PLC0415
 
     app = create_app(host)
+    _keep_jobs(app)
     url = f"http://{host}:{port}/"
     threading.Thread(
         target=lambda: (time.sleep(0.7), _open_app_window(url)),
@@ -285,13 +296,33 @@ def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_
     return 0
 
 
-def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
+def _phone_said(outcome: str) -> None:
+    print(f"\nphone: {outcome}", file=sys.stderr)
+
+
+def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False, call: bool = False) -> int:
+    from .task_call import for_owner  # noqa: PLC0415
+
+    caller = for_owner(goal, asked=call, tell=_phone_said)
+    try:
+        return _run_here(goal, mode, max_steps, notify, caller)
+    finally:
+        if caller is not None:
+            caller.wait()
+
+
+def _run_here(goal: str, mode: str, max_steps: int, notify: bool, caller) -> int:
     from .agent import AgentLoop, SessionStore  # noqa: PLC0415
 
     store = SessionStore()
-    sess = store.create(mode=mode)
     try:
-        result = AgentLoop(sess, max_steps=max_steps).run(goal)
+        sess = store.create(mode=mode)
+    except Exception as exc:
+        if caller is not None:
+            caller.finished({"ok": False, "error": str(exc)}, [])
+        raise
+    try:
+        result = AgentLoop(sess, max_steps=max_steps, caller=caller).run(goal)
         if not result.get("ok"):
             _out(result)
             return 1
@@ -318,6 +349,23 @@ def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
         return 0
     finally:
         sess.close()
+
+
+def cmd_media(action: str) -> int:
+    """Fetch the models that make pictures on this computer, or say what is missing."""
+    from . import media, picture_engine  # noqa: PLC0415
+
+    host = media.media_capabilities()["host"]
+    if not host.get("has_diffusers"):
+        print("the picture engine is not installed. Run: pip install orvima[image]")
+        return 1
+    if action == "setup" and not picture_engine.ready():
+        print("downloading the free picture models, about 4.5 GB. This happens once.")
+        picture_engine.download()
+    done = picture_engine.ready()
+    print("models: " + ("on this computer" if done else "not downloaded. Run: orvima media setup"))
+    print("graphics card: " + (host.get("gpu_name") or "no NVIDIA card found"))
+    return 0 if done and host.get("cuda_available") else 1
 
 
 def cmd_keys(action: str, service: str) -> int:
@@ -366,18 +414,20 @@ def _test_keys() -> int:
     return 0 if any(ok for ok, _ in results) else 1
 
 
-def cmd_crew(goal: str, plan_only: bool = False) -> int:
+def cmd_crew(goal: str, plan_only: bool = False, call: bool = False) -> int:
     """Run a split request here, asking in this terminal before anything risky."""
     from . import api, device_approvals  # noqa: PLC0415
     from .crew import Crew  # noqa: PLC0415
     from .pool import shared_pool  # noqa: PLC0415
+    from .task_call import for_owner  # noqa: PLC0415
 
     pool = shared_pool()
     if not pool:
         print("no AI keys saved. Add one with: orvima keys add gemini")
         return 2
+    caller = None if plan_only else for_owner(goal, asked=call, tell=_phone_said)
     try:
-        crew = Crew(goal, pool=pool, store=api.store, gate=api.get_gate(), judge=api.judge_session)
+        crew = Crew(goal, pool=pool, store=api.store, gate=api.get_gate(), judge=api.judge_session, caller=caller)
     except ValueError as exc:
         print(exc)
         return 2
@@ -424,7 +474,147 @@ def cmd_crew(goal: str, plan_only: bool = False) -> int:
             print(f"\n{t.goal}\n  {t.result}")
     why = f": {crew.error}" if crew.error else ""
     print(f"\n{crew.status.replace('_', ' ')} in {crew.public()['seconds']}s{why}")
+    if caller is not None:
+        caller.wait()
     return 0 if crew.status == "done" else 1
+
+
+def _typed_lines() -> Iterator[str]:
+    """What is typed or piped in, line by line.
+
+    On Windows, a read that is waiting on a pipe holds up every library that loads meanwhile, and the
+    picture code loads after the job starts. So on a pipe, look for words first and read only what is there.
+    """
+    if os.name == "nt":
+        import ctypes  # noqa: PLC0415
+        import msvcrt  # noqa: PLC0415
+        from ctypes import wintypes  # noqa: PLC0415
+
+        try:
+            fd = sys.stdin.fileno()
+            pipe, ready, had = wintypes.HANDLE(msvcrt.get_osfhandle(fd)), wintypes.DWORD(), b""
+        except (AttributeError, OSError, ValueError):
+            yield from sys.stdin
+            return
+        # Fails at once for a terminal or a file, which are safe to wait on, and for a pipe that was closed.
+        while ctypes.windll.kernel32.PeekNamedPipe(pipe, None, 0, None, ctypes.byref(ready), None):
+            if not ready.value:
+                time.sleep(0.05)
+                continue
+            *lines, had = (had + os.read(fd, ready.value)).split(b"\n")
+            yield from (line.decode("utf-8", "replace") for line in lines)
+        if had:
+            yield had.decode("utf-8", "replace")
+    yield from sys.stdin
+
+
+def cmd_live(goal: str, voice: bool = False) -> int:
+    """Work on this PC while the user steers from this terminal, or by voice."""
+    import threading  # noqa: PLC0415
+
+    from . import api, front_window, live  # noqa: PLC0415
+
+    try:
+        run = live.start(goal, gate=api.get_gate(), home=front_window.front_window())
+    except ValueError as exc:
+        print(exc)
+        return 2
+    # The mouse and Esc can only be watched on Windows.
+    take_over = "Moving the mouse takes over; Esc twice stops." if os.name == "nt" else "Ctrl+C here stops it."
+    print(f"Type to change what it does. wait, go on and stop work too. {take_over}")
+
+    def read() -> None:
+        for line in _typed_lines():
+            run.say(line)
+
+    threading.Thread(target=read, daemon=True, name="live-typing").start()
+    if voice:
+        print('Listening: start with "Orvima", or just say wait or stop. Yes has to be typed.')
+        threading.Thread(target=live.listen, args=(run,), daemon=True, name="live-voice").start()
+    shown = 1  # the goal, which the user just typed
+    try:
+        while True:
+            now = run.public()
+            for row in now["log"][shown:]:
+                if row["who"] == "orvima":
+                    print(f"  {row['text']}" + ("  Type yes or no." if row["text"].startswith("Needs your OK") else ""))
+            shown = len(now["log"])
+            if now["status"] in ("done", "failed", "stopped"):
+                return 0 if now["status"] == "done" else 1
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        run.stop()
+        print("\nstopped")
+        return 1
+
+
+def _at(moment: float) -> str:
+    return time.strftime("%a %d %b %H:%M", time.localtime(moment))
+
+
+def cmd_every(when: str, goal: str, uses: list[str]) -> int:
+    from . import standing  # noqa: PLC0415
+
+    try:
+        job = standing.add_job(when, goal, uses)
+    except ValueError as exc:
+        print(exc)
+        return 2
+    print(f"job {job['id']}: first run {_at(job['next_at'])}, while Orvima is running (orvima serve)")
+    for name in job["uses"]:
+        print(f"  it {standing.EXTRAS[name]}")
+    return 0
+
+
+def cmd_jobs(action: str, job_id: int) -> int:
+    from . import standing  # noqa: PLC0415
+
+    if action == "list":
+        for j in standing.jobs():
+            state = "paused" if j["paused"] else "running now" if j["running"] else f"next {_at(j['next_at'])}"
+            print(f"{j['id']:4}  {j['when']:16} {state:24} {j['goal']}")
+        return 0
+    do = {
+        "remove": standing.remove_job, "run": standing.run_soon,
+        "pause": lambda i: standing.pause_job(i, True), "resume": lambda i: standing.pause_job(i, False),
+    }[action]
+    done = do(job_id)
+    print("ok" if done else f"there is no job {job_id} to {action}")
+    return 0 if done else 1
+
+
+def cmd_inbox(everything: bool = False) -> int:
+    from . import standing  # noqa: PLC0415
+
+    rows = standing.news(everything=everything)
+    for row in reversed(rows):
+        print(f"{_at(row['at'])}  {row['title']}")
+        if row["body"]:
+            print("  " + row["body"].replace("\n", "\n  "))
+    if not rows:
+        print("nothing new")
+    if not everything:
+        for row in rows:  # only what was shown: there can be more, or something new
+            standing.mark_read(row["id"])
+    return 0
+
+
+def cmd_memory(text: str = "", forget: int = 0) -> int:
+    from . import standing  # noqa: PLC0415
+
+    if forget:
+        gone = standing.forget(forget)
+        print("forgotten" if gone else f"there is no {forget}")
+        return 0 if gone else 1
+    if text:
+        try:
+            standing.remember(text)
+        except ValueError as exc:
+            print(exc)
+            return 2
+    for fact in standing.facts():
+        print(f"{fact['id']:4}  {fact['text']}")
+    return 0
 
 
 def _brief(data: dict) -> str:
@@ -808,19 +998,48 @@ def main(argv: list[str] | None = None) -> int:
     p_learn.add_argument("--out", default=None, help="destination .json path")
     p_learn.add_argument("--trigger", action="append", dest="triggers", help="trigger phrase (repeatable)")
 
+    call_help = "ring your linked phone when it ends or needs you (always: ORVIMA_CALL_WHEN_DONE=1)"
     p_run = sub.add_parser("run", help="run a goal as a headless agent loop")
     p_run.add_argument("goal")
     p_run.add_argument("--mode", default=None, choices=["demo", "real"])
     p_run.add_argument("--max-steps", type=int, default=20, help="cap on actions before giving up")
     p_run.add_argument("--notify", action="store_true", help="speak a local voice summary when done")
 
+    p_run.add_argument("--call", action="store_true", help=call_help)
+
     p_crew = sub.add_parser("crew", help="split one request into tasks and run them side by side")
     p_crew.add_argument("goal")
     p_crew.add_argument("--plan", action="store_true", help="show the split and stop")
+    p_crew.add_argument("--call", action="store_true", help=call_help)
+
+    p_live = sub.add_parser("live", help="work on this PC while you watch, talk to it and take over")
+    p_live.add_argument("goal")
+    p_live.add_argument("--voice", action="store_true", help="also listen to the microphone")
+
+    p_every = sub.add_parser("every", help='a standing job: orvima every "weekdays 08:00" "..."')
+    p_every.add_argument("when", help='"every 2 hours", "daily 18:30", "weekdays 8am", "monday 09:00"')
+    p_every.add_argument("goal")
+    p_every.add_argument("--mail", action="store_true", help="let it read your mail (sent to the free AI services)")
+    p_every.add_argument("--browser", dest="own_browser", action="store_true", help="let it use your signed-in browser")
+
+    p_jobs = sub.add_parser("jobs", help="see, pause, run or remove standing jobs")
+    p_jobs.add_argument("action", nargs="?", default="list", choices=["list", "pause", "resume", "run", "remove"])
+    p_jobs.add_argument("id", nargs="?", type=int, default=0)
+
+    p_inbox = sub.add_parser("inbox", help="what the standing jobs have to tell you")
+    p_inbox.add_argument("--all", action="store_true", help="also what you have read, and runs with nothing to tell")
+
+    p_remember = sub.add_parser("remember", help="tell Orvima something to keep in mind, or list what it knows")
+    p_remember.add_argument("text", nargs="?", default="")
+    p_forget = sub.add_parser("forget", help="remove one thing it remembers")
+    p_forget.add_argument("id", type=int)
 
     p_keys = sub.add_parser("keys", help="save free AI keys for the model pool, or check them")
     p_keys.add_argument("action", nargs="?", default="list", choices=["list", "add", "test"])
     p_keys.add_argument("service", nargs="?", default="", help="gemini, openrouter, nvidia or kilo")
+
+    p_media = sub.add_parser("media", help="fetch the free picture and clip models (4.5 GB, once), or check them")
+    p_media.add_argument("action", choices=("setup", "status"))
 
     p_bench = sub.add_parser("bench", help="measure agent-loop task pass rate (no browser needed)")
     p_bench.add_argument("--json", action="store_true", help="machine-readable summary")
@@ -896,10 +1115,26 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_learn(args.trace_file, name=args.name, out=args.out, triggers=args.triggers)
         if args.command == "run":
             return cmd_run(
-                args.goal, mode, args.max_steps, notify=(args.notify or os.environ.get("ORVIMA_VOICE_NOTIFY") == "1")
+                args.goal, mode, args.max_steps, notify=(args.notify or os.environ.get("ORVIMA_VOICE_NOTIFY") == "1"),
+                call=args.call,
             )
         if args.command == "crew":
-            return cmd_crew(args.goal, plan_only=args.plan)
+            return cmd_crew(args.goal, plan_only=args.plan, call=args.call)
+        if args.command == "media":
+            return cmd_media(args.action)
+        if args.command == "live":
+            return cmd_live(args.goal, voice=args.voice)
+        if args.command == "every":
+            uses = [name for name, on in (("mail", args.mail), ("browser", args.own_browser)) if on]
+            return cmd_every(args.when, args.goal, uses)
+        if args.command == "jobs":
+            return cmd_jobs(args.action, args.id)
+        if args.command == "inbox":
+            return cmd_inbox(everything=args.all)
+        if args.command == "remember":
+            return cmd_memory(args.text)
+        if args.command == "forget":
+            return cmd_memory(forget=args.id)
         if args.command == "keys":
             return cmd_keys(args.action, args.service)
         if args.command == "bench":

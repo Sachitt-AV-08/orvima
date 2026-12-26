@@ -17,9 +17,14 @@ code. Environment fallback (per-call args override):
 from __future__ import annotations
 
 import email
+import html
 import imaplib
 import os
+import re
 import smtplib
+import ssl
+import time
+from email.header import decode_header, make_header
 from email.message import EmailMessage
 from email.utils import formatdate
 
@@ -67,28 +72,57 @@ def _need_creds(cfg: dict) -> dict | None:
     return None
 
 
-def _extract_body(msg) -> str:
+def _header(msg, name: str) -> str:
+    """A header as a person reads it. Any subject that is not plain English arrives encoded."""
+    raw = str(msg.get(name, "") or "")
     try:
-        if msg.is_multipart():
-            for part in msg.walk():
-                if part.get_content_type() == "text/plain":
-                    payload = part.get_payload(decode=True)
-                    if payload is None:
-                        return (part.get_payload() or "")
-                    charset = part.get_content_charset() or "utf-8"
-                    try:
-                        return payload.decode(charset, errors="replace")
-                    except (LookupError, UnicodeError):
-                        return payload.decode("utf-8", errors="replace")
-            return ""
-        payload = msg.get_payload(decode=True)
-        if payload is None:
-            return msg.get_payload() or "" if isinstance(msg.get_payload(), str) else ""
-        charset = msg.get_content_charset() or "utf-8"
-        try:
-            return payload.decode(charset, errors="replace")
-        except (LookupError, UnicodeError):
-            return payload.decode("utf-8", errors="replace")
+        return str(make_header(decode_header(raw)))
+    except Exception:  # noqa: BLE001 - a broken header is still worth showing
+        return raw
+
+
+def _plain(page: str) -> str:
+    """The words of an HTML mail, without its markup."""
+    page = re.sub(r"(?is)<(style|script|head)\b.*?</\1>", " ", page)
+    page = re.sub(r"(?i)<(br|/p|/div|/tr|/li|/h\d)\b[^>]*>", "\n", page)
+    page = html.unescape(re.sub(r"(?s)<[^>]+>", "", page))
+    return re.sub(r"\s*\n\s*", "\n", re.sub(r"[ \t\xa0\u200c]+", " ", page)).strip()
+
+
+def _imap(cfg: dict) -> imaplib.IMAP4:
+    if cfg["use_ssl"]:
+        box = imaplib.IMAP4_SSL(cfg["host"], cfg["port"], timeout=30, ssl_context=ssl.create_default_context())
+    else:
+        box = imaplib.IMAP4(cfg["host"], cfg["port"], timeout=30)
+    box.login(cfg["user"], cfg["password"])
+    return box
+
+
+def _part_text(part) -> str:
+    payload = part.get_payload(decode=True)
+    if payload is None:
+        raw = part.get_payload()
+        return raw if isinstance(raw, str) else ""
+    try:
+        text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+    except (LookupError, UnicodeError):
+        text = payload.decode("utf-8", errors="replace")
+    return _plain(text) if part.get_content_type() == "text/html" else text
+
+
+def _extract_body(msg) -> str:
+    """The words of a mail: its plain text, or its HTML when the plain part is missing or blank. Not attachments."""
+    try:
+        if not msg.is_multipart():
+            return _part_text(msg)
+        parts = [p for p in msg.walk() if not p.is_multipart() and not p.get_filename()
+                 and p.get_content_disposition() != "attachment"]
+        for kind in ("text/plain", "text/html"):
+            for part in parts:
+                text = _part_text(part) if part.get_content_type() == kind else ""
+                if text.strip():
+                    return text
+        return ""
     except Exception:
         return ""
 
@@ -127,11 +161,12 @@ def mail_send(
 
         if cfg["use_tls"]:
             with smtplib.SMTP(cfg["host"], cfg["port"], timeout=30) as smtp:
-                smtp.starttls()
+                # Check the certificate: without this, anyone in between could read the password.
+                smtp.starttls(context=ssl.create_default_context())
                 smtp.login(cfg["user"], cfg["password"])
                 smtp.send_message(msg)
         else:
-            with smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=30) as smtp:
+            with smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=30, context=ssl.create_default_context()) as smtp:
                 smtp.login(cfg["user"], cfg["password"])
                 smtp.send_message(msg)
 
@@ -169,12 +204,9 @@ def mail_read(
             n = 10
         n = max(1, n)
 
-        if cfg["use_ssl"]:
-            m = imaplib.IMAP4_SSL(cfg["host"], cfg["port"], timeout=30)
-        else:
-            m = imaplib.IMAP4(cfg["host"], cfg["port"], timeout=30)
-        m.login(cfg["user"], cfg["password"])
-        m.select("INBOX")
+        m = _imap(cfg)
+        # Read-only, and PEEK below: looking at a mail must not mark it as read.
+        m.select("INBOX", readonly=True)
         _, data = m.search(None, "ALL")
         all_uids = data[0].split() if data and data[0] else []
         # Clamp count to available messages
@@ -188,7 +220,7 @@ def mail_read(
             return {"ok": True, "messages": []}
         messages = []
         for uid in uids:
-            _, fetch_data = m.fetch(uid, "(RFC822)")
+            _, fetch_data = m.fetch(uid, "(BODY.PEEK[])")
             for response_part in fetch_data:
                 if isinstance(response_part, tuple):
                     raw = response_part[1]
@@ -198,8 +230,8 @@ def mail_read(
                         body = _extract_body(msg)
                         messages.append({
                             "uid": uid.decode() if isinstance(uid, bytes) else str(uid),
-                            "subject": str(msg.get("Subject", "") or ""),
-                            "from": str(msg.get("From", "") or ""),
+                            "subject": _header(msg, "Subject"),
+                            "from": _header(msg, "From"),
                             "date": str(msg.get("Date", "") or ""),
                             "preview": body[:300],
                         })
@@ -209,7 +241,53 @@ def mail_read(
         return {"ok": False, "error": str(exc)}
 
 
+def _drafts_folder(box: imaplib.IMAP4) -> str:
+    """The mailbox's own drafts folder; its name depends on the provider and the language."""
+    _, lines = box.list()
+    for line in lines or []:
+        text = line.decode(errors="replace") if isinstance(line, bytes) else str(line)
+        if "\\drafts" in text.lower():
+            quoted = re.search(r'"([^"]*)"\s*$', text)
+            return quoted.group(1) if quoted else text.split()[-1]
+    return "Drafts"
+
+
+def mail_draft(
+    to: str,
+    subject: str,
+    body: str,
+    host: str | None = None,
+    port: int | None = None,
+    user: str | None = None,
+    password: str | None = None,
+    use_ssl: bool | None = None,
+) -> dict:
+    """Save an email in your own Drafts folder, unsent, so you can read it and send it yourself.
+
+    Uses the same ORVIMA_MAIL_* settings as mail_read.
+    """
+    cfg = _imap_config({"host": host, "port": port, "user": user, "password": password, "use_ssl": use_ssl})
+    problem = _need_creds(cfg)
+    if problem:
+        return problem
+    try:
+        msg = EmailMessage()
+        msg["From"], msg["To"], msg["Subject"] = cfg["user"], to, subject
+        msg["Date"] = formatdate(localtime=True)
+        msg.set_content(body)
+        box = _imap(cfg)
+        folder = _drafts_folder(box)
+        status, detail = box.append(f'"{folder}"', "\\Draft", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+        box.logout()
+        if status != "OK":
+            return {"ok": False, "error": f"the mail server refused the draft: {detail}"}
+        return {"ok": True, "to": to, "subject": subject, "folder": folder, "sent": False}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 MAIL_TOOLS = (
     mail_send,
     mail_read,
+    mail_draft,
 )

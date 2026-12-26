@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import inspect
 import os
+import socket
 import sys
 import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, get_type_hints
 
 from . import (
@@ -30,6 +33,7 @@ from . import (
     prompts,
     remote_desktop,
     router,
+    task_call,
     tool_annotations,
     tools,
     vision,
@@ -37,7 +41,9 @@ from . import (
     voice_call,
     whatsapp,
 )
-from .agent import LazyBrowser, SessionStore
+from .agent import LazyBrowser, Session, SessionStore
+from .api_access import configured_token, open_approvals, without_token
+from .browser import BrowserError
 from .mcp_guard import McpGuard
 
 HIDDEN = ("session", "browser", "_args", "_kw")
@@ -59,6 +65,7 @@ ALL_PACKS = frozenset(
         "vision",
         "android",
         "remote",
+        "task_call",
     }
 )
 
@@ -182,15 +189,16 @@ def _bind_callable(
         body = f"def the_tool({callsig}):\n    return __guard.execute_tool(__tool_name, __fn{extra})\n"
     else:
         body = (
-            f"def the_tool({callsig}):\n    return __fn({arglist})\n"
+            f"def the_tool({callsig}):\n    return __clean(__fn({arglist}))\n"
             if arglist
-            else f"def the_tool({callsig}):\n    return __fn()\n"
+            else f"def the_tool({callsig}):\n    return __clean(__fn())\n"
         )
 
     ns: dict[str, Any] = {
         "__fn": fn,
         "__browser": browser,
         "__guard": guard,
+        "__clean": without_token,
         "__tool_name": exposed_name,
         "__defaults": {p.name: p.default for p in params if p.default is not inspect._empty},
     }
@@ -292,6 +300,20 @@ def register_prompts(server: Any) -> bool:
     return True
 
 
+def _listen(port: int) -> socket.socket | None:
+    """A socket listening on this port of this computer, or None if another program has it."""
+    listener = socket.socket()
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows otherwise lets two programs share a port
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        listener.bind(("127.0.0.1", port))
+        listener.listen(64)
+        return listener
+    except OSError:
+        listener.close()
+        return None
+
+
 def _start_watch_dashboard(sess: Any, guard: McpGuard, port: int = 8301) -> None:
     """Start the local dashboard + /phone approval UI in a daemon thread."""
     import uvicorn  # noqa: PLC0415
@@ -308,12 +330,21 @@ def _start_watch_dashboard(sess: Any, guard: McpGuard, port: int = 8301) -> None
         )
 
     app = api.create_app("127.0.0.1")
-
-    def _run_api() -> None:
-        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
-
-    threading.Thread(target=_run_api, daemon=True, name="orvima-mcp-watch").start()
-    print(f"orvima: live viewport + phone approvals at http://127.0.0.1:{port} (session {sess.id})", file=sys.stderr)
+    # Take the port before giving out a link to it. A second AI app gets the next free one.
+    listener = _listen(port) or _listen(0)
+    taken, port = port, listener.getsockname()[1]
+    link = open_approvals(port)
+    guard.approval_page = f"http://127.0.0.1:{port}/phone"
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    threading.Thread(
+        target=server.run, kwargs={"sockets": [listener]}, daemon=True, name="orvima-mcp-watch"
+    ).start()
+    if port != taken:
+        print(f"orvima: port {taken} is in use, so this run has its own approval page.", file=sys.stderr)
+    # Only here, never on stdout or in a tool result: whoever has the link can say yes, and the AI must not.
+    print(f"orvima: approve what Orvima asks about at {link}", file=sys.stderr)
+    if configured_token():
+        print("orvima: the page asks once for your ORVIMA_API_TOKEN.", file=sys.stderr)
 
 
 def run(
@@ -326,7 +357,13 @@ def run(
     watch_port: int = 8301,
 ) -> int:
     """Build a session + guarded MCP server and serve on stdio. Blocks until stdin closes."""
-    sess = SessionStore().create(mode="demo" if demo else "real")
+    try:
+        sess = SessionStore().create(mode="demo" if demo else "real")
+    except BrowserError as exc:
+        # Maths, mail, pictures, phone and PC tools need no browser. LazyBrowser
+        # tries again the first time a browse_ tool is called.
+        print(f"orvima: starting without a browser. {exc}", file=sys.stderr)
+        sess = Session(id=str(uuid.uuid4()), mode="real", browser=None)
     guard: McpGuard | None = McpGuard(sess) if gated else None
     selected = parse_packs(packs)
     server = _server_class()(name)
@@ -360,6 +397,8 @@ def run(
         ("vision", vision.VISION_TOOLS_SIMPLE, True),
         ("android", android.ANDROID_TOOLS, True),
         ("remote", remote_desktop.REMOTE_TOOLS, True),
+        # Not guarded: it rings the owner's own phone and nobody else's.
+        ("task_call", task_call.TASK_CALL_TOOLS, True),
     ]
     for mod_name, mod_tools, available in _module_groups:
         if mod_name not in selected:
@@ -394,13 +433,6 @@ def run(
 
     import asyncio  # noqa: PLC0415
 
-    try:
-        import nest_asyncio  # noqa: PLC0415
-
-        nest_asyncio.apply()
-    except ImportError:
-        pass
-
     async def _serve() -> None:
         if hasattr(server, "create_initialization_options"):
             from mcp.server.stdio import stdio_server  # noqa: PLC0415
@@ -410,20 +442,14 @@ def run(
         else:
             await server.run_stdio_async()
 
-    loop = asyncio.get_event_loop_policy().get_event_loop()
-    if loop.is_running():
-        future = asyncio.ensure_future(_serve(), loop=loop)
-        try:
-            loop.run_until_complete(future)
-        except RuntimeError:
-            import time
-
-            while not future.done():
-                time.sleep(0.1)
-            if future.exception():
-                raise future.exception() from None
-    else:
-        loop.run_until_complete(_serve())
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(_serve())
+        return 0
+    # The caller is inside an event loop of its own (a notebook, an async program): serve beside it.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="orvima-mcp") as beside:
+        beside.submit(asyncio.run, _serve()).result()
     return 0
 
 

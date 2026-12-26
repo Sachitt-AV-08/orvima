@@ -18,8 +18,10 @@ Design constraints that are load-bearing rather than stylistic:
 - **Nothing is rendered from page text via innerHTML.** The page text being
   judged is attacker-controlled by definition - that is the prompt-injection
   case orvima exists to survive - so every value goes in via textContent.
-- **The token is never in the URL.** Not as a query parameter, not in a
-  fragment. URLs end up in logs and in browser history.
+- **The token does not stay in the URL.** `orvima mcp --watch` prints a link that
+  carries it after the `#`, which no server is ever sent. The page stores it and
+  takes it out of the address before anything else, and it is worth nothing once
+  that run ends. A token of your own is never put in a link.
 - **The decision buttons are absent when there is no token.** Not disabled:
   absent. A disabled button still renders whatever the page knows.
 """
@@ -27,6 +29,13 @@ Design constraints that are load-bearing rather than stylistic:
 from __future__ import annotations
 
 from fastapi.responses import HTMLResponse
+
+#: For every page with an Approve button: never inside another page, where it could be clicked unseen.
+PAGE_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "Referrer-Policy": "no-referrer",
+}
 
 PAGE = """<!doctype html>
 <html lang="en">
@@ -115,9 +124,10 @@ PAGE = """<!doctype html>
 </form>
 
 <p class="locked" id="locked" hidden>
-  This server has no API token, so it is on loopback only. Nothing here can
-  approve anything &mdash; which is the correct state for a machine-reachable
-  port.
+  This page has no API token, so it can only show what is waiting. To answer
+  from here, open the link that Orvima printed when it started
+  (<code>orvima mcp --watch</code> makes a new one every time), or enter your
+  own API token above. Without one, nobody can say yes.
 </p>
 
 <div id="queue"></div>
@@ -134,6 +144,15 @@ PAGE = """<!doctype html>
   const TOKEN_KEY = "orvima.token";
   const el = (id) => document.getElementById(id);
   const token = () => localStorage.getItem(TOKEN_KEY) || "";
+
+  function takeToken() {
+    const given = /^#token=([\\w-]+)$/.exec(location.hash);
+    if (!given) return;
+    localStorage.setItem(TOKEN_KEY, given[1]);
+    history.replaceState(null, "", location.pathname);
+  }
+  takeToken();
+  addEventListener("hashchange", () => { takeToken(); poll(); });
 
   // Gate health from the last poll, so a card can work out its own deadline.
   let ttl = null;
@@ -174,7 +193,11 @@ PAGE = """<!doctype html>
 
   async function api(path, options = {}) {
     const res = await fetch(path, { ...options, headers: { ...headers(), ...(options.headers || {}) } });
-    if (res.status === 401) { render({ error: "token rejected" }); throw new Error("unauthorised"); }
+    if (res.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      render({ error: "token rejected" });
+      throw new Error("unauthorised");
+    }
     if (!res.ok) throw new Error(await res.text());
     return res.json();
   }
@@ -311,4 +334,4 @@ def phone_page() -> HTMLResponse:
     Served from orvima so the whole thing is one file on the machine it governs,
     with no third-party request in the path of a purchase decision.
     """
-    return HTMLResponse(PAGE)
+    return HTMLResponse(PAGE, headers=PAGE_HEADERS)

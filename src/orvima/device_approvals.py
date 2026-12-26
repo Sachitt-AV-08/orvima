@@ -90,15 +90,32 @@ def answer(approval_id: str, approved: bool) -> dict[str, Any] | None:
     return held.resume()
 
 
-def wait(approval_id: str, stopped: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+def wait(
+    approval_id: str,
+    stopped: Callable[[], bool] = lambda: False,
+    answered: Callable[[bool | None], None] | None = None,
+) -> dict[str, Any]:
     """Wait for a human's answer, then carry the run on in the calling thread.
 
     Whoever answers gets a reply at once instead of waiting for the whole run.
+    `answered` is told the answer before the run goes on, or None if there was none.
     """
+    held, ended = _wait_for_answer(approval_id, stopped)
+    if answered is not None:
+        answered(None if ended else held.approved)
+    if ended:
+        return ended
+    if not held.approved:
+        return {"ok": False, "denied": True, "tool": held.tool, "error": "Denied. Nothing was done."}
+    return held.resume()
+
+
+def _wait_for_answer(approval_id: str, stopped: Callable[[], bool]) -> tuple[Any, dict[str, Any] | None]:
+    """(the held action, None) once a human has answered, else (it, what to report instead)."""
     with _LOCK:
         held = _HELD.get(approval_id)
         if held is None:
-            return {"ok": False, "denied": True, "error": "The approval expired. Nothing was done."}
+            return None, {"ok": False, "denied": True, "error": "The approval expired. Nothing was done."}
         held.answered = threading.Event()
     while not held.answered.wait(0.1):
         with _LOCK:
@@ -108,9 +125,7 @@ def wait(approval_id: str, stopped: Callable[[], bool] = lambda: False) -> dict[
             if stopped():
                 _HELD.pop(approval_id, None)
         if stopped():
-            return {"ok": False, "cancelled": True, "error": "Cancelled. Nothing was done."}
+            return held, {"ok": False, "cancelled": True, "error": "Cancelled. Nothing was done."}
         if gone:
-            return {"ok": False, "denied": True, "error": "Nobody answered in time. Nothing was done."}
-    if not held.approved:
-        return {"ok": False, "denied": True, "tool": held.tool, "error": "Denied. Nothing was done."}
-    return held.resume()
+            return held, {"ok": False, "denied": True, "error": "Nobody answered in time. Nothing was done."}
+    return held, None

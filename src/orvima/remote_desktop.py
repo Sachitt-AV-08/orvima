@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import ctypes
 import io
 import os
@@ -31,10 +32,22 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
-from . import device_approvals, front_window
+from . import device_approvals, front_window, window_only
+from .api_access import APPROVAL_PAGE_REFUSED
+
+#: The window the user talks to a live run from. The brain is never shown it.
+TALKING_FROM: contextvars.ContextVar[Any] = contextvars.ContextVar("orvima_talking_from", default=None)
+#: Whether the user has stepped in. A long text stops at the next letter.
+STEPPED_IN: contextvars.ContextVar[Callable[[], bool]] = contextvars.ContextVar(
+    "orvima_stepped_in", default=lambda: False
+)
 
 #: Between two typed letters.
 TYPE_SECONDS = 0.012
+#: How long one letter may take to show up in a box that can be read.
+LETTER_SECONDS = 0.3
+#: How long Notepad may take to show what was in it, and to start an empty note.
+NOTE_SECONDS = 2.0
 
 # Win32 SendInput structures (clean, dependency-free on Windows)
 _VK_MAP = {
@@ -96,7 +109,9 @@ _DESKTOP_BRAIN_PROMPT = (
     "or open websites (https://www.youtube.com, https://google.com). "
     "Once desktop_open returns ok=true (or a single-step action succeeds and no further action is needed), "
     "immediately return {\"done\": true, \"summary\": \"...\"} without repeating the same tool call. "
-    "Keys go to the window named as in front. If that is not the app you mean, click it or open it first. "
+    "The screenshot shows only the window in front; the rest of the screen is black on purpose. "
+    "Keys go to that window. If it is not the app you mean, use desktop_open. "
+    "desktop_open('notepad') starts an empty note; notes from before are in its other tabs. "
     "Set submit to true on desktop_type only when the goal needs Enter pressed. "
     "Every desktop_click must include target_label: the exact visible text of the control at x,y "
     "(or a short description of an icon). Never guess it; clicks without it wait for a human. "
@@ -105,6 +120,15 @@ _DESKTOP_BRAIN_PROMPT = (
     "shows that it did, for example a confirmation. If nothing changed, the click missed: aim again. "
     "Other tools (desktop_click, desktop_type, desktop_hotkey, desktop_scroll) operate on the current screen."
 )
+
+#: Fewer looks for steps that are already certain, which is most of filling in a form.
+_LIVE_PROMPT = _DESKTOP_BRAIN_PROMPT + (
+    " When the next few steps are certain from this screenshot, for example filling in several boxes you can "
+    'already see, add them in order: {"tool": ..., "args": {...}, "then": [{"tool": ..., "args": {...}}, ...]}, '
+    "at most 4. Stop before anything that opens, closes or changes the page, and before sending or saving."
+)
+#: What a click or key press needs before the next one can rely on it.
+BETWEEN_STEPS_SECONDS = 0.15
 
 
 def desktop_screen_size() -> tuple[int, int]:
@@ -136,12 +160,22 @@ def capture_desktop_frame(
     quality: int = 72,
     max_width: int = 1280,
     fmt: str = "jpeg",
+    only_window: bool = False,
 ) -> dict[str, Any]:
-    """Capture desktop screen and return bytes + base64 + scaled/physical dimensions."""
+    """Capture desktop screen and return bytes + base64 + scaled/physical dimensions.
+
+    `only_window` blacks out everything but the window in front. Every picture an
+    AI gets is taken that way, unless the user asked for the whole screen.
+    """
     try:
         from PIL import ImageGrab
 
-        img = ImageGrab.grab(all_screens=False)
+        only_window = only_window and not window_only.whole_screen_allowed()
+        empty = ""
+        if only_window:
+            img, empty = window_only.grab(lambda: ImageGrab.grab(all_screens=False), hide=TALKING_FROM.get())
+        else:
+            img = ImageGrab.grab(all_screens=False)
         phys_w, phys_h = img.size
         send_img = img
         if max_width > 0 and phys_w > max_width:
@@ -167,6 +201,8 @@ def capture_desktop_frame(
             "stream_height": send_img.size[1],
             "bytes": raw,
             "b64": base64.b64encode(raw).decode("ascii"),
+            "for_ai": only_window or window_only.whole_screen_allowed(),
+            "empty": empty,
         }
     except Exception as exc:
         return {"ok": False, "error": f"desktop capture failed: {exc}"}
@@ -201,7 +237,13 @@ def _win32_scroll(delta: int, x: int | None = None, y: int | None = None) -> Non
     u32.mouse_event(0x0800, 0, 0, int(delta) * 120, 0)
 
 
-def _win32_type_text(text: str) -> None:
+def _win32_type_text(text: str, shown: Callable[[], int | None] = lambda: None) -> None:
+    """Type it. `shown` gives how much is in the box now, or None where that cannot be read.
+
+    Windows keeps one typed letter at a time for the app to pick up. An app that is
+    still opening picks up late and gets a later letter instead: "from" came out as
+    "rrom". So where the box can be read, each letter waits for the one before.
+    """
     # Use SendInput KEYEVENTF_UNICODE with full MOUSEINPUT/KEYBDINPUT union (40 bytes on 64-bit Windows)
     class _MOUSEINPUT(ctypes.Structure):
         _fields_ = [
@@ -239,10 +281,13 @@ def _win32_type_text(text: str) -> None:
     KEYEVENTF_UNICODE = 0x0004
     VK_RETURN = 0x0D
     u32 = ctypes.windll.user32
-    front = u32.GetForegroundWindow()
+    front, stepped_in = u32.GetForegroundWindow(), STEPPED_IN.get()
+    length, late = shown(), 0
     for done, ch in enumerate(text.replace("\r\n", "\n").replace("\r", "\n")):
         if u32.GetForegroundWindow() != front:
             raise RuntimeError(f"another window came to the front, so typing stopped after {done} characters")
+        if stepped_in():
+            raise RuntimeError(f"you stepped in, so typing stopped after {done} characters")
         if ch == "\n":
             keys = [(VK_RETURN, 0x1C, 0), (VK_RETURN, 0x1C, KEYEVENTF_KEYUP)]
         else:
@@ -254,10 +299,19 @@ def _win32_type_text(text: str) -> None:
             raise RuntimeError(f"Windows refused the keys after {done} characters")
         # All at once, Windows 11 Notepad reads the last letter over and over.
         time.sleep(TYPE_SECONDS)
+        if length is None or late >= 3:  # three in a row: this box does not count like that
+            continue
+        end = time.monotonic() + LETTER_SECONDS
+        while (now := shown()) in (None, length) and time.monotonic() < end:
+            time.sleep(0.004)
+        if now in (None, length):
+            late += 1
+        else:
+            length, late = now, 0
 
 
-def _win32_box_text() -> str | None:
-    """What is in the text box with the keyboard, or None where that cannot be read (web pages, most apps)."""
+def _win32_focused() -> int | None:
+    """The box with the keyboard."""
     from ctypes import wintypes  # noqa: PLC0415
 
     class _GUITHREADINFO(ctypes.Structure):
@@ -272,7 +326,19 @@ def _win32_box_text() -> str | None:
     info = _GUITHREADINFO(cbSize=ctypes.sizeof(_GUITHREADINFO))
     if not u32.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.focus:
         return None
-    return _win32_read_box(info.focus)
+    return int(info.focus)
+
+
+def _win32_box_text() -> str | None:
+    """What is in the text box with the keyboard, or None where that cannot be read (web pages, most apps)."""
+    box = _win32_focused()
+    return _win32_read_box(box) if box else None
+
+
+def _win32_box_length() -> int | None:
+    box = _win32_focused()
+    text = _win32_read_box(box) if box else None
+    return None if text is None else len(text)
 
 
 def _win32_read_box(handle: int) -> str | None:
@@ -304,7 +370,7 @@ def _type_and_check(text: str) -> bool | None:
         return (value or "").replace("\r\n", "\n").replace("\r", "\n")
 
     before, wanted = _win32_box_text(), plain(text)
-    _win32_type_text(text)
+    _win32_type_text(text, (lambda: None) if before is None else _win32_box_length)
     if before is None or not wanted:
         return None
     end = time.monotonic() + 1.5
@@ -317,6 +383,33 @@ def _type_and_check(text: str) -> bool | None:
         if time.monotonic() >= end:
             return False
         time.sleep(0.1)
+
+
+def _on_an_empty_note(notepad: front_window.Window) -> bool | None:
+    """Notepad reopens what was in it. Start an empty note, so typing never lands in one of the user's.
+
+    None means it cannot be told what is in the box.
+    """
+    if os.name != "nt":
+        return None
+    text, end = _win32_box_text(), time.monotonic() + NOTE_SECONDS
+    while time.monotonic() < end:  # until it has put back what it had
+        time.sleep(NOTE_SECONDS / 8)
+        last, text = text, _win32_box_text()
+        if text is not None and text == last:
+            break
+    if not text:
+        return None if text is None else True
+    now = front_window.front_window()
+    if now is None or now.handle != notepad.handle:
+        return False
+    _win32_hotkey(["ctrl", "n"])
+    end = time.monotonic() + NOTE_SECONDS
+    while _win32_box_text() != "":
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 def _win32_hotkey(keys: list[str]) -> None:
@@ -579,15 +672,23 @@ def list_all_peers() -> list[dict[str, Any]]:
     return [local_entry, *remote_desktops, *phones]
 
 
-def peer_frame(peer_id: str = "local:desktop", *, quality: int = 72, max_width: int = 1280) -> dict[str, Any]:
-    """Grab one live frame from a local desktop, remote PC relay, or Android phone."""
+def peer_frame(
+    peer_id: str = "local:desktop", *, quality: int = 72, max_width: int = 1280, only_window: bool = False
+) -> dict[str, Any]:
+    """Grab one live frame from a local desktop, remote PC relay, or Android phone.
+
+    The owner watching a PC sees all of it. An AI gets `only_window`.
+    """
     from .android import android_screenshot
 
     pid = (peer_id or "local:desktop").strip()
     if pid in ("local", "local:desktop"):
-        return capture_desktop_frame(quality=quality, max_width=max_width, fmt="jpeg")
+        return capture_desktop_frame(quality=quality, max_width=max_width, fmt="jpeg", only_window=only_window)
     if pid.startswith("peer:") or REMOTE_HUB.has_peer(pid):
-        res = REMOTE_HUB.call(pid, "frame", {"quality": quality, "max_width": max_width})
+        res = REMOTE_HUB.call(pid, "frame", {"quality": quality, "max_width": max_width, "only_window": only_window})
+        if only_window and res.get("ok") and not res.get("for_ai"):
+            old = "The Orvima on that PC is older and would show the AI its whole screen. Update it there first."
+            return {"ok": False, "error": old}
         if res.get("ok") and res.get("b64"):
             res["bytes"] = base64.b64decode(res["b64"])
         return res
@@ -633,8 +734,8 @@ def peer_input(peer_id: str, action: str, params: dict[str, Any] | None = None) 
 
 
 def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
-    """Capture desktop screenshot + OCR text (using vision module if available)."""
-    frame = peer_frame(peer_id, max_width=1280)
+    """Capture the window in front and read its text. The rest of the screen is black."""
+    frame = peer_frame(peer_id, max_width=1280, only_window=True)
     if not frame.get("ok"):
         return frame
     ocr_text = ""
@@ -663,7 +764,7 @@ def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
         "scale_x": (w / sw) if sw > 0 else 1.0,
         "scale_y": (h / sh) if sh > 0 else 1.0,
         "items": [f"screen {w}x{h}"],
-        "screen_text": ocr_text or "Desktop frame ready.",
+        "screen_text": frame.get("empty") or ocr_text or "Desktop frame ready.",
         "screenshot_b64": frame.get("b64", ""),
     }
 
@@ -741,8 +842,11 @@ def desktop_open(
     try:
         front, came = front_window.open_and_wait(start, "" if "://" in resolved else resolved)
         opened = {"ok": True, "opened": resolved, "peer_id": pid}
-        if front:
+        if came and front:
             opened["window_in_front"] = front.title
+            if resolved == "notepad.exe" and _on_an_empty_note(front) is False:
+                wrong = "Notepad shows a note from before and would not start an empty one, so do not type there."
+                return {"ok": False, "error": wrong}
         if not came:
             opened["note"] = "Its window may not be in front. Check the next screenshot before typing or clicking."
         return opened
@@ -764,8 +868,10 @@ REMOTE_TOOL_NAMES = frozenset(fn.__name__ for fn in REMOTE_TOOLS)
 class _UserInterruptMonitor:
     """Detect Esc-twice kill-switch or unexpected mouse movement by the user."""
 
-    def __init__(self, move_threshold_px: int = 28) -> None:
+    def __init__(self, move_threshold_px: int = 28, *, watch_keys: bool = False) -> None:
         self.move_threshold_px = move_threshold_px
+        self.watch_keys = watch_keys
+        self.last_ai_input: int | None = None
         self.last_ai_pos: tuple[int, int] | None = None
         self._esc_down_prev = False
         self._esc_press_times: list[float] = []
@@ -794,6 +900,34 @@ class _UserInterruptMonitor:
         except Exception:
             return False
 
+    @staticmethod
+    def _last_input() -> int | None:
+        """When Windows last got any input, from a person or from us."""
+        if os.name != "nt":
+            return None
+        try:
+            class _LII(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+            info = _LII(ctypes.sizeof(_LII), 0)
+            return int(info.dwTime) if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)) else None
+        except Exception:
+            return None
+
+    def mouse_moved_since(self, start: tuple[int, int] | None) -> bool:
+        """For steps that never move the mouse themselves."""
+        now = self._read_cursor_pos()
+        return bool(start and now) and max(abs(now[0] - start[0]), abs(now[1] - start[1])) > self.move_threshold_px
+
+    def record_ai_input(self) -> None:
+        """After our own step: whatever input comes later is the user's."""
+        self.record_ai_cursor()
+        self.last_ai_input = self._last_input()
+
+    def forget(self) -> None:
+        """The user has had the mouse; do not hold where they left it against them."""
+        self.last_ai_pos = self.last_ai_input = None
+
     def record_ai_cursor(self, x: int | None = None, y: int | None = None) -> None:
         if x is not None and y is not None:
             self.last_ai_pos = (int(x), int(y))
@@ -818,6 +952,12 @@ class _UserInterruptMonitor:
                 dy = abs(cur[1] - self.last_ai_pos[1])
                 if dx > self.move_threshold_px or dy > self.move_threshold_px:
                     return "Paused: user moved the mouse."
+                if self.watch_keys and self.last_ai_input is not None:
+                    latest = self._last_input()
+                    if latest is not None and latest != self.last_ai_input:
+                        if max(dx, dy) <= 3:
+                            return "Paused: you used the keyboard or mouse."
+                        self.last_ai_input = latest  # a nudge of the desk, not a hand on the mouse
         return None
 
 
@@ -891,6 +1031,25 @@ def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _title(front: front_window.Window | None) -> str:
+    """What the brain is told is in front. Not the window the user talks to it from."""
+    home = TALKING_FROM.get()
+    return "" if front is None or (home and home.handle == front.handle) else front.title
+
+
+def _glance(pid: str) -> dict[str, Any]:
+    """The screen as it is now, without the slow reading of its text."""
+    return {"screenshot_b64": peer_frame(pid, max_width=1280, only_window=True).get("b64", "")}
+
+
+def _types_into_own_window(control: Any, looked_at: front_window.Window | None, tool: str) -> bool:
+    """Whether keys would go into the window the user is talking to us from."""
+    home = getattr(control, "home", None)
+    return bool(
+        home and looked_at and home.handle == looked_at.handle and tool in ("desktop_type", "desktop_hotkey")
+    )
+
+
 def _front_changed(looked_at: front_window.Window | None) -> bool:
     """Whether another window is in front than the one in the last screenshot."""
     now = front_window.front_window()
@@ -902,7 +1061,7 @@ def _look(pid: str, history: list[dict[str, Any]]) -> tuple[dict[str, Any], fron
     front = front_window.front_window() if pid in ("local", "local:desktop") else None
     snap = desktop_snapshot(pid)
     if snap.get("ok"):
-        snap["front_title"] = front.title if front else ""
+        snap["front_title"] = _title(front)
         look = {"tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": _brain_view(snap)}
         history.append({"kind": "tool", **look})
     return snap, front
@@ -920,9 +1079,14 @@ def run_remote_brain_goal(
     gate: Any = None,
     planner: Any = None,
     dry_run: bool = False,
+    control: Any = None,
     _state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Let Orvima's own Brain drive either an Android peer OR a Desktop PC behind SentinelGate."""
+    """Let Orvima's own Brain drive either an Android peer OR a Desktop PC behind SentinelGate.
+
+    With `control` (a `live.LiveRun`) the user can speak, pause and take over while
+    it works, and a held step waits here for the answer instead of ending the run.
+    """
     pid = (peer_id or "local:desktop").strip()
     is_desktop = pid in ("local", "local:desktop") or pid.startswith("peer:") or REMOTE_HUB.has_peer(pid)
     if not is_desktop:
@@ -942,7 +1106,7 @@ def run_remote_brain_goal(
         )
 
     fn_map = {fn.__name__: fn for fn in REMOTE_TOOLS}
-    interrupt = _UserInterruptMonitor()
+    interrupt = _UserInterruptMonitor(watch_keys=control is not None)
     drives_this_pc = pid in ("local", "local:desktop")
 
     # ~1ms instant command grammar (bypasses LLM for deterministic desktop actions)
@@ -1009,7 +1173,7 @@ def run_remote_brain_goal(
     first_step = _state["step"] if _state else 1
     looked_at = front_window.front_window() if drives_this_pc else None
     snap = desktop_snapshot(pid)
-    snap["front_title"] = looked_at.title if looked_at else ""
+    snap["front_title"] = _title(looked_at)
     if _state:
         if approved["tool"] == "desktop_click" and _screen_moved(_state["snap"], snap, approved.get("args") or {}):
             return {
@@ -1041,9 +1205,10 @@ def run_remote_brain_goal(
         look = {"tool": "desktop_snapshot", "args": {"peer_id": pid}, "result": _brain_view(snap)}
         history.append({"kind": "tool", **look})
 
+    queued: list[dict[str, Any]] = []  # steps the brain was already sure of
     for step in range(first_step, max_steps + 1):
         reason = interrupt.check_interrupted() if drives_this_pc else None
-        if reason:
+        if reason and control is None:
             return {
                 "ok": False,
                 "aborted_by_user": True,
@@ -1052,13 +1217,36 @@ def run_remote_brain_goal(
                 "steps": step - 1,
                 "history": steps_log,
             }
+        if control is not None:
+            if reason:
+                control.pause(f"{reason} It is yours. Say go on when you want me to carry on.")
+            look_again = control.until_clear()
+            if control.stopped:
+                return {
+                    "ok": False, "cancelled": True, "peer_id": pid, "error": "Stopped by you.",
+                    "steps": step - 1, "history": steps_log,
+                }
+            if look_again:
+                # They may have been anywhere since, for one in the window they talk to us from.
+                if drives_this_pc and looked_at is not None:
+                    front_window.go_back_to(looked_at)
+                interrupt.forget()
+                queued = []
+                snap, looked_at = _look(pid, history)
+            goal = control.whole_goal()
         img_b64 = snap.get("screenshot_b64") or None
+        from_queue = bool(queued)
         try:
             try:
-                decision = approved or active_planner.decide(goal, history, image_b64=img_b64)
+                decision = (
+                    approved or (queued.pop(0) if queued else None)
+                    or active_planner.decide(goal, history, image_b64=img_b64)
+                )
             except TypeError:
                 decision = active_planner.decide(goal, history)
         except Exception as exc:
+            if control is not None and control.interrupted():
+                continue
             return {
                 "ok": False,
                 "peer_id": pid,
@@ -1066,6 +1254,11 @@ def run_remote_brain_goal(
                 "steps": step - 1,
                 "history": steps_log,
             }
+
+        if control is not None and control.interrupted():
+            continue  # decided before it heard you
+        if not from_queue:
+            queued = list(decision.get("then") or []) if control is not None else []
 
         if decision.get("done"):
             return {
@@ -1086,17 +1279,52 @@ def run_remote_brain_goal(
             entry = {"step": step, "tool": tool_name, "args": args, "result": missed}
             steps_log.append(entry)
             history.append({"kind": "tool", **entry})
+            queued = []
             snap, looked_at = _look(pid, history)
+            continue
+        elif drives_this_pc and tool_name in front_window.AIMED_TOOLS and front_window.approval_page_in_front():
+            return {"ok": False, "error": APPROVAL_PAGE_REFUSED, "steps": step, "history": steps_log}
+        elif from_queue and tool_name == "desktop_click" and _screen_moved(snap, _glance(pid), args):
+            # The step before changed what is there, so this click has lost its target.
+            queued = []
+            snap, looked_at = _look(pid, history)
+            continue
+        elif control is not None and _types_into_own_window(control, looked_at, tool_name):
+            why = "That is the window the user talks to you from. Open or click the app first."
+            missed = {"ok": False, "error": why}
+            history.append({"kind": "tool", "tool": tool_name, "args": args, "result": missed})
+            queued = []
             continue
         elif gate is not None:
             verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
-            if not getattr(verdict, "allowed", True):
+            if not getattr(verdict, "allowed", True) and control is not None:
+                queued = []
+                held = _hold(tool_name, args, verdict, lambda: {"ok": True}, this_pc=drives_this_pc)
+                answer = control.ask(held)
+                if answer.get("cancelled"):
+                    continue
+                if not answer.get("ok"):
+                    history.append(
+                        {"kind": "tool", "tool": tool_name, "args": args,
+                         "result": {"ok": False, "error": "Not done: the user did not allow this step."}}
+                    )
+                    control.pause(f"{answer.get('error') or 'Not done.'} Tell me what to do instead, or say stop.")
+                    continue
+                interrupt.forget()  # they may have used the mouse to say yes
+                if tool_name == "desktop_click" and _screen_moved(snap, _glance(pid), args):
+                    history.append(
+                        {"kind": "tool", "tool": tool_name, "args": args,
+                         "result": {"ok": False, "error": "The screen changed, so nothing was clicked. Look again."}}
+                    )
+                    snap, looked_at = _look(pid, history)
+                    continue
+            elif not getattr(verdict, "allowed", True):
                 state = {"decision": decision, "history": history, "steps_log": steps_log, "step": step, "snap": snap}
                 held = _hold(
                     tool_name,
                     args,
                     verdict,
-                    lambda state=state: run_remote_brain_goal(
+                    lambda state=state, goal=goal: run_remote_brain_goal(
                         pid, goal, max_steps=max_steps, gate=gate, planner=active_planner, dry_run=dry_run, _state=state
                     ),
                     this_pc=drives_this_pc,
@@ -1137,11 +1365,27 @@ def run_remote_brain_goal(
                 "would_run": {"tool": tool_name, "args": clean_args},
                 "history": steps_log,
             }
+        if control is not None and control.interrupted():
+            queued = []
+            continue  # said while the step was being checked, or while its window was brought back
+        # Thinking takes seconds. Someone who took the mouse meanwhile keeps it.
+        if drives_this_pc and control is not None and (reason := interrupt.check_interrupted()):
+            control.pause(f"{reason} It is yours. Say go on when you want me to carry on.")
+            continue
+        typing = control is not None and drives_this_pc and tool_name == "desktop_type"
+        if typing:
+            cursor = interrupt._read_cursor_pos()
+            STEPPED_IN.set(lambda cursor=cursor: control.interrupted() or interrupt.mouse_moved_since(cursor))
         try:
             res = fn(**clean_args)
         except Exception as exc:
             res = {"ok": False, "error": f"{tool_name} failed: {exc}"}
-        if tool_name in ("desktop_click", "desktop_scroll") and res.get("ok"):
+        if control is not None:
+            if typing and interrupt.mouse_moved_since(cursor):
+                control.pause("Paused: user moved the mouse. It is yours. Say go on when you want me to carry on.")
+            time.sleep(BETWEEN_STEPS_SECONDS)
+            interrupt.record_ai_input()
+        elif tool_name in ("desktop_click", "desktop_scroll") and res.get("ok"):
             # Where the cursor really is: a click near an edge or on a scaled
             # display does not land on exactly the coordinates asked for.
             interrupt.record_ai_cursor()
@@ -1149,6 +1393,8 @@ def run_remote_brain_goal(
         steps_log.append(entry)
         shown = {k: v for k, v in res.items() if k not in ("x", "y")}
         history.append({"kind": "tool", "tool": tool_name, "args": as_said, "result": shown})
+        if control is not None:
+            control.did(entry)
         if tool_name == "desktop_open" and res.get("ok") and _only_opens(goal):
             return {
                 "ok": True,
@@ -1157,6 +1403,9 @@ def run_remote_brain_goal(
                 "summary": f"Opened {res.get('opened', 'target')}.",
                 "history": steps_log,
             }
+        if queued and res.get("ok"):
+            continue  # already sure of the next one
+        queued = []
         snap, looked_at = _look(pid, history)
 
     return {
@@ -1238,6 +1487,7 @@ def run_remote_node(
                             quality=int(params.get("quality", 72)),
                             max_width=int(params.get("max_width", 1280)),
                             fmt="jpeg",
+                            only_window=bool(params.get("only_window")),
                         )
                         res.pop("bytes", None)
                     elif action == "input":

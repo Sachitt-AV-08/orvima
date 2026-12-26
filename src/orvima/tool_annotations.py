@@ -140,6 +140,10 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
         True, False, True, True,
         "reads mailbox contents via IMAP; no state changes, safe to repeat",
     ),
+    "mail_draft": ToolBehaviour(
+        False, False, False, True,
+        "saves an unsent email in the user's own drafts folder; repeating saves another",
+    ),
     # WhatsApp tools (parley-backed, local WhatsApp Desktop)
     "whatsapp_status": ToolBehaviour(True, False, True, False, "reads WhatsApp attach health; no remote system"),
     "whatsapp_list_chats": ToolBehaviour(True, False, True, False, "reads chat list; no state changes"),
@@ -240,8 +244,14 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     "android_clipboard": ToolBehaviour(False, False, True, False, "reads or writes Android clipboard"),
     "android_open_settings": ToolBehaviour(False, False, True, False, "opens an Android system Settings panel"),
     "android_open_url": ToolBehaviour(False, True, False, True, "opens a URL or deep link intent on Android"),
+    # Ringing the owner's linked phone
+    "call_owner": ToolBehaviour(
+        False, False, False, False,
+        "rings only the owner's own linked phone with a report; nothing is deleted, spent or sent to anyone else, "
+        "but calling again rings again",
+    ),
     # Remote Desktop (AnyDesk-style) tools
-    "desktop_snapshot": ToolBehaviour(True, False, True, False, "captures desktop screenshot and OCR text; read-only"),
+    "desktop_snapshot": ToolBehaviour(True, False, True, False, "shows the window in front, with its text; read-only"),
     "desktop_click": ToolBehaviour(False, True, False, False, "clicks desktop coordinates; changes OS state"),
     "desktop_type": ToolBehaviour(False, True, False, False, "types text into focused desktop window; changes state"),
     "desktop_open": ToolBehaviour(

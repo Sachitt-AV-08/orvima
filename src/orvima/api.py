@@ -17,6 +17,7 @@ from .agent import AgentLoop, SessionStore  # noqa: F401
 from .api_access import RemoteAccessMiddleware
 from .api_crew import register_crew_routes
 from .api_device import register_device_routes
+from .api_live import register_live_routes
 from .api_schemas import (  # noqa: F401
     AUTH_PARAM,
     DEFAULT_HOST,
@@ -41,6 +42,7 @@ from .api_schemas import (  # noqa: F401
 )
 from .api_voice_chat import register_voice_and_chat_routes
 from .errors import OrvimaError
+from .task_call import for_owner
 from .tools import TOOL_NAMES, call_tool
 
 _gate_lock = threading.Lock()
@@ -291,7 +293,9 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         if not body.goal:
             raise HTTPException(status_code=422, detail="goal is required")
 
-        loop = AgentLoop(sess, gate=get_gate())
+        # Only the owner gets this far, so a call about it is a call about their own task.
+        caller = for_owner(body.goal, tell=lambda said: sess.log("phone_call", outcome=said))
+        loop = AgentLoop(sess, gate=get_gate(), caller=caller)
         sess._loop = loop
         result: dict = {}
         done = threading.Event()
@@ -651,6 +655,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     register_voice_and_chat_routes(app)
     register_device_routes(app)
     register_crew_routes(app, store, judge_session)
+    register_live_routes(app)
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

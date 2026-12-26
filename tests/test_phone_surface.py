@@ -111,8 +111,10 @@ class TestTheSecretStaysOutOfTheUrl:
             "history"
         )
 
-    def test_the_token_is_not_read_from_the_fragment(self, page):
-        assert "location.hash" not in page
+    def test_a_token_after_the_hash_is_taken_out_of_the_address_at_once(self, page):
+        """`orvima mcp --watch` prints such a link. A real browser follows it in test_approval_page_link.py."""
+        script = page[page.index("<script>"):]
+        assert script.index("history.replaceState(") < script.index("fetch(")
 
     def test_it_is_sent_as_a_header(self, page):
         assert "X-Orvima-Token" in page
