@@ -1,5 +1,5 @@
 # The laptop app: Orvima.exe (a window) and orvima-cli.exe (the same commands as `orvima`), sharing one folder.
-#   pip install ".[app,mcp,voice]" yt-dlp pyinstaller && python packaging/laptop/build.py
+#   pip install ".[app,mcp,voice,cache]" yt-dlp pyinstaller && python packaging/laptop/build.py
 import sys
 from pathlib import Path
 
@@ -17,7 +17,7 @@ for name in ("call_room.html", "meeting.html", "picture_engine.py"):  # the last
 for name in ("playwright", "yt_dlp", "faster_whisper"):
     more = collect_all(name)
     datas += more[0]; binaries += more[1]; hidden += more[2]
-hidden += collect_submodules("uvicorn") + collect_submodules("mcp.server") + ["edge_tts", "sounddevice", "soundfile"]
+hidden += collect_submodules("uvicorn") + collect_submodules("mcp.server") + ["edge_tts", "sounddevice", "soundfile", "redis"]
 for name in ("orvima", "mcp"):
     datas += copy_metadata(name)
 

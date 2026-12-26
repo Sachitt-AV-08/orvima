@@ -138,7 +138,7 @@ Orvima in a window of its own, with an icon by the clock. It needs no Python and
 There is no download yet. To build the installer you need [Inno Setup](https://jrsoftware.org/isinfo.php):
 
 ```bash
-pip install ".[app,mcp,voice]" yt-dlp pyinstaller
+pip install ".[app,mcp,voice,cache]" yt-dlp pyinstaller
 python packaging/laptop/build.py
 ```
 
