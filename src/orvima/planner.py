@@ -20,6 +20,7 @@ from typing import Any
 
 from . import tools
 from .agent import _redact_sensitive
+from .browser_helpers import nobody_there
 from .context import render_transcript
 from .errors import NoAnswerError, ai_trouble
 
@@ -145,6 +146,8 @@ def _ollama_models() -> list[str]:
     import httpx
 
     try:
+        if nobody_there("http://127.0.0.1:11434"):
+            return []
         r = httpx.get("http://127.0.0.1:11434/api/tags", timeout=2.0)
         if r.status_code == 200:
             tags = r.json().get("models", [])
@@ -180,6 +183,8 @@ def _bhaasm_available() -> tuple[str, str]:
         else:
             v1_url = base_clean
         try:
+            if nobody_there(v1_url):
+                raise ConnectionError(v1_url)
             r = httpx.get(f"{v1_url}/models", timeout=1.5)
             if r.status_code == 200:
                 data = r.json().get("data", [])

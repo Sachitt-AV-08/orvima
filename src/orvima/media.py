@@ -16,6 +16,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .browser_helpers import nobody_there
+
 
 def _yt_trouble(done: subprocess.CompletedProcess) -> str:
     """What went wrong, without the advice about versions that yt-dlp prints first."""
@@ -229,6 +231,8 @@ def _resolve_media_worker(worker_url: str = "") -> str:
     candidates = [explicit] if explicit else ["http://127.0.0.1:8766"]
     for url in candidates:
         try:
+            if nobody_there(url):
+                continue
             with urllib.request.urlopen(f"{url}/health", timeout=1.5) as r:  # noqa: S310
                 data = json.loads(r.read().decode())
                 if data.get("ok"):
