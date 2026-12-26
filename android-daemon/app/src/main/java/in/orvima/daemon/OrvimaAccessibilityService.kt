@@ -33,7 +33,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Base64
-import android.util.DisplayMetrics
 import android.view.Display
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -44,8 +43,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -56,7 +53,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 data class PendingGateDecision(
     val tool: String,
@@ -72,16 +68,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
         .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
-    private val wsClient = OkHttpClient.Builder()
-        .pingInterval(20, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .build()
-
     private val handler = Handler(Looper.getMainLooper())
-    private var webSocket: WebSocket? = null
-    private val running = AtomicBoolean(false)
-    private val reconnectQueued = AtomicBoolean(false)
-    private val linkNumber = AtomicInteger()
     private val brainStopRequested = AtomicBoolean(false)
     private val brainRunning = AtomicBoolean(false)
     private val lastRefs = ConcurrentHashMap<String, Pair<Int, Int>>()
@@ -157,9 +144,6 @@ class OrvimaAccessibilityService : AccessibilityService() {
         var instance: OrvimaAccessibilityService? = null
 
         @Volatile
-        var connectionState: String = "disconnected"
-
-        @Volatile
         var lastBrainStatus: String = "idle"
 
         /** The question is already over the screen, so Orvima's own card would say it twice. */
@@ -193,20 +177,16 @@ class OrvimaAccessibilityService : AccessibilityService() {
             registerReceiver(stopBrainReceiver, filter)
         }
         updateNotification("Ready when you are")
-        running.set(true)
-        connectSocket()
+        PcLink.start(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Snapshots pulled on demand for zero-idle battery overhead
     }
 
-    override fun onInterrupt() {
-        connectionState = "interrupted"
-    }
+    override fun onInterrupt() = Unit
 
     override fun onDestroy() {
-        running.set(false)
         // The phone's own security can switch the permission off in the middle of a job. Say so, whichever app is in front.
         if (brainRunning.get() && !brainStopRequested.get()) {
             val told = onTaskEnd
@@ -225,20 +205,13 @@ class OrvimaAccessibilityService : AccessibilityService() {
             unregisterReceiver(stopBrainReceiver)
         } catch (_: Exception) {
         }
-        webSocket?.close(1000, "service stopped")
-        instance = null
-        connectionState = "stopped"
+        instance = null // The link to the computer goes on without this, so it can still ring.
         super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         sun.screenTurned()
-    }
-
-    fun reconnect() {
-        webSocket?.cancel()
-        connectSocket()
     }
 
     fun stopOnDeviceBrain() {
@@ -892,91 +865,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
             .build()
     }
 
-    private fun connectSocket() {
-        if (!running.get()) return
-        reconnectQueued.set(false)
-        // Closing the old link reports a failure too. Without this it would queue another reconnect, which
-        // closed the new link, and so on every four seconds.
-        val link = linkNumber.incrementAndGet()
-        webSocket?.cancel()
-        val prefs = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
-        val isEmu = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") || Build.MODEL.contains("sdk_gphone")
-        val defaultWs = if (isEmu) "ws://10.0.2.2:8301" else ""
-        val rawServer = prefs.getString("server_url", defaultWs)!!.trim().trimEnd('/')
-        if (rawServer.isEmpty()) {
-            // Never a guess: what is on this phone's screen would go to whatever answers there.
-            connectionState = "not linked"
-            return
-        }
-        val wsBase = when {
-            rawServer.startsWith("https://") -> "wss://" + rawServer.removePrefix("https://")
-            rawServer.startsWith("http://") -> "ws://" + rawServer.removePrefix("http://")
-            rawServer.startsWith("ws://") || rawServer.startsWith("wss://") -> rawServer
-            else -> "ws://$rawServer"
-        }
-        val deviceId = prefs.getString("device_id", Build.MODEL.replace(" ", "_"))!!.trim().ifEmpty { "android-phone" }
-        val apiKey = prefs.getString("api_key", "")!!.trim()
-        val url = "$wsBase/ws/android/$deviceId"
-
-        connectionState = "connecting..."
-        val reqBuilder = Request.Builder().url(url)
-        if (apiKey.isNotEmpty()) {
-            reqBuilder.header("X-API-Key", apiKey)
-        }
-        val req = reqBuilder.build()
-        webSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
-                connectionState = "connected ($deviceId)"
-                val dm: DisplayMetrics = resources.displayMetrics
-                val hello = JSONObject()
-                    .put("type", "register")
-                    .put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
-                    .put("android_version", Build.VERSION.RELEASE ?: "")
-                    .put("sdk", Build.VERSION.SDK_INT)
-                    .put("screen_width", dm.widthPixels)
-                    .put("screen_height", dm.heightPixels)
-                ws.send(hello.toString())
-            }
-
-            override fun onMessage(ws: WebSocket, text: String) {
-                try {
-                    val msg = JSONObject(text)
-                    val reqId = msg.optString("id", "")
-                    val action = msg.optString("action", "")
-                    val params = msg.optJSONObject("params") ?: JSONObject()
-                    if (reqId.isNotEmpty() && action.isNotEmpty()) {
-                        Thread {
-                            val result = handleAction(action, params)
-                            val reply = JSONObject().put("id", reqId).put("result", result)
-                            ws.send(reply.toString())
-                        }.start()
-                    }
-                } catch (_: Exception) {
-                }
-            }
-
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                if (link != linkNumber.get()) return
-                connectionState = "retrying (${t.javaClass.simpleName})"
-                scheduleReconnect()
-            }
-
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                if (link != linkNumber.get()) return
-                connectionState = "closed ($code)"
-                if (code != 4401) scheduleReconnect()
-            }
-        })
-    }
-
-    private fun scheduleReconnect() {
-        if (!running.get()) return
-        if (reconnectQueued.compareAndSet(false, true)) {
-            handler.postDelayed({ connectSocket() }, 4000)
-        }
-    }
-
-    private fun handleAction(action: String, params: JSONObject): JSONObject {
+    fun handleAction(action: String, params: JSONObject): JSONObject {
         if (pendingGate != null && action in TOUCHING) {
             return JSONObject().put("ok", false).put("error", "the phone is waiting for its owner to answer a question")
         }
@@ -1345,7 +1234,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
             .put("foreground_app", rootInActiveWindow?.packageName?.toString() ?: "")
             .put("accessibility_active", true)
             .put("notifications_active", OrvimaNotificationService.instance != null)
-            .put("ws_state", connectionState)
+            .put("ws_state", PcLink.state.name.lowercase())
     }
 
     private fun listLaunchableApps(query: String): JSONObject {

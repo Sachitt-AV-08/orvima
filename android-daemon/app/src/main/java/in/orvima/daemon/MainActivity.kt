@@ -400,6 +400,7 @@ class MainActivity : Activity(), UnderSky {
         super.onStart()
         OrvimaColors.use(isEvening())
         visible = true
+        PcLink.start(this)
         // The setup may have just saved a key.
         val key = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getString("brain_key", "").orEmpty()
         if (key != keyShown) {
@@ -1905,6 +1906,15 @@ class MainActivity : Activity(), UnderSky {
             background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 20f)
             setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
         }
+        val linkSays = TextView(this).apply {
+            text = PcLink.state.words
+            textSize = 14f
+            typeface = face(500)
+            setTextColor(OrvimaColors.TEXT_2)
+            setPadding(dp(4f), 0, dp(4f), dp(10f))
+        }
+        PcLink.onChange = { linkSays.text = PcLink.state.words }
+        relayCard.addView(linkSays)
         relayCard.addView(serverInput)
         relayCard.addView(deviceInput)
         relayCard.addView(linkKeyInput)
@@ -1922,7 +1932,7 @@ class MainActivity : Activity(), UnderSky {
                     .putString("device_id", deviceInput.text.toString().trim())
                     .putString("api_key", linkKeyInput.text.toString().trim())
                     .apply()
-                OrvimaAccessibilityService.instance?.reconnect()
+                PcLink.again(this@MainActivity)
                 refreshUiState()
             }
         })
