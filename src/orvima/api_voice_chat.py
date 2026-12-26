@@ -541,13 +541,14 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
     @app.get("/manifest.webmanifest")
     def web_manifest() -> Response:
         manifest = {
-            "name": "Orvima Workbench IDE",
-            "short_name": "Orvima IDE",
-            "description": "Installable browser automation, Bhaasm AI, and capability-aware media IDE.",
+            "name": "Orvima",
+            "short_name": "Orvima",
+            "description": "Tell Orvima what you need. It does the work on this computer and asks before risky steps.",
+            "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
             "start_url": "/",
             "display": "standalone",
-            "background_color": "#090a0f",
-            "theme_color": "#090a0f",
+            "background_color": "#dff2f0",
+            "theme_color": "#a9dedd",
         }
         return Response(json.dumps(manifest), media_type="application/manifest+json")
 
