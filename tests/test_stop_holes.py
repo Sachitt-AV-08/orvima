@@ -312,3 +312,58 @@ def test_no_click_or_key_reaches_the_page_where_nilas_drafts_are_sent(monkeypatc
         now = front_window.Window(1, 2, f"{title}Budget - Microsoft Edge")
         monkeypatch.setattr(front_window, "front_window", lambda now=now: now)
         assert front_window.approval_page_in_front(), title
+
+
+def test_a_swipe_that_stays_in_place_is_a_press():
+    gate = make_gate()
+
+    def swipe(*spots, **more):
+        return gate.check("android_swipe", {**dict(zip(("x1", "y1", "x2", "y2"), spots, strict=True)), **more}).allowed
+
+    for spots in ((540, 900, 540, 900), (540, 900, 545, 890), ("540", "900", "540", "900"), ("here", 0, 0, 0)):
+        assert not swipe(*spots) and not swipe(*spots, duration_ms=3000), spots
+    assert swipe(540, 1600, 540, 500) and swipe(900, 800, 200, 800)
+
+
+@pytest.mark.parametrize("tool", ["android_long_press", "android_tap", "desktop_click", "browse_click"])
+def test_orvimas_own_yes_button_is_the_persons(tool):
+    page = (Path(__file__).parents[1] / "web/src/app/(glass)/chat/page.tsx").read_text(encoding="utf-8")
+    label = "Hold to say yes"
+    assert label in page
+    named = {"target": label} if tool.startswith("android") else {"target_label": label, "x": 1, "y": 1}
+    assert not make_gate().check(tool, named).allowed
+
+
+@pytest.fixture
+def phone(monkeypatch):
+    """A phone with a Send button and a message box. Remembers where it was touched."""
+    touched = []
+    rows = {
+        "a1": {"ref": "a1", "label": "Send now", "resource_id": "x:id/btn_7", "center": (5, 5), "clickable": True},
+        "a2": {"ref": "a2", "label": "Send message", "resource_id": "x:id/box", "center": (9, 9), "editable": True},
+        "a3": {"ref": "a3", "label": "Settings", "resource_id": "x:id/set", "center": (1, 1), "clickable": True},
+    }
+    monkeypatch.setattr(android, "_resolve_backend", lambda device="": ("adb", "p"))
+    monkeypatch.setattr(android, "android_snapshot", lambda *a, **k: {"ok": True, "elements": list(rows.values())})
+    monkeypatch.setitem(android._LAST_REFS, "p", rows)
+    monkeypatch.setattr(android, "_adb", lambda *a, **k: touched.append(a) or "")
+    return touched
+
+
+@pytest.mark.parametrize("part", ["d now", "x:id/btn_7"])
+def test_a_part_of_a_name_does_not_press_send_on_the_phone(phone, part):
+    assert make_gate().check("android_tap", {"target": part}).allowed  # nothing in it to judge
+    for press in (android.android_tap, android.android_long_press):
+        said = press(part, settle_s=0)
+        assert not said["ok"] and "Send now" in said["error"] and phone == []
+    assert not make_gate().check("android_tap", {"target": "Send now"}).allowed
+    assert android.android_tap("Send now", settle_s=0)["ok"] and phone  # after the yes
+    assert android.android_tap("Settin", settle_s=0)["ok"]
+
+
+@pytest.mark.parametrize("target", ["Send now", "a1"])
+def test_typing_on_the_phone_never_presses_a_button_that_sends(phone, target):
+    said = android.android_type("hello", target=target)
+    assert not said["ok"] and "android_tap" in said["error"] and phone == []
+    android.android_type("hello", target="d mess")
+    assert phone[0][-2:] == ("9", "9")  # into the box, whatever it is called

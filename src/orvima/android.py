@@ -438,6 +438,18 @@ def _resolve_target(serial: str, target: str, first: bool = False) -> dict[str, 
     return min(hits, key=lambda h: _tap_order(h, low))
 
 
+def _named_in_full(node: dict[str, Any], target: str) -> None:
+    """Whoever says yes sees the name that was asked for, so part of a name must not press a button that commits.
+
+    A ref needs no check here: its label is looked up before anyone is asked, or the ref itself is held.
+    """
+    from .sentinel_gate import _label_commits  # noqa: PLC0415
+
+    label, said = " ".join(str(node.get("label") or "").split()), " ".join(target.split())
+    if said != node.get("ref") and said.lower() != label.lower() and _label_commits(label) and not _label_commits(said):
+        raise AdbError(f"{said!r} would press {label!r}. Ask for it by that full name.")
+
+
 def _tap_order(item: dict[str, Any], wanted: str) -> tuple[bool, bool, bool, int]:
     """Best first: says exactly that, says it on screen, can be pressed, smallest.
 
@@ -456,10 +468,20 @@ def _tap_order(item: dict[str, Any], wanted: str) -> tuple[bool, bool, bool, int
 
 def android_tap(target: str, device: str = "", first: bool = False, settle_s: float = 0.8) -> dict:
     """Tap an Android UI element by ref (`a4`) or label substring."""
+    return _tap(target, device, first, settle_s)
+
+
+def _tap(target: str, device: str, first: bool, settle_s: float, for_text: bool = False) -> dict:
+    from .sentinel_gate import _label_commits  # noqa: PLC0415
+
     try:
         kind, target_id = _resolve_backend(device)
         ref_key = f"daemon:{target_id}" if kind == "daemon" else target_id
         node = _resolve_target(ref_key, target, first=first)
+        if not for_text:
+            _named_in_full(node, target)
+        elif not node.get("editable") and _label_commits(node["label"]):
+            raise AdbError(f"{node['label']!r} is a button, not a text box. Press it with android_tap.")
         x, y = node["center"]
         if kind == "daemon":
             res = DAEMON_HUB.call(target_id, "tap_xy", {"x": x, "y": y})
@@ -498,12 +520,8 @@ def android_type(text: str, target: str = "", submit: bool = False, device: str 
     try:
         kind, target_id = _resolve_backend(device)
         if target.strip():
-            tapped = android_tap(
-                target,
-                device=f"daemon:{target_id}" if kind == "daemon" else target_id,
-                first=True,
-                settle_s=0.3,
-            )
+            where = f"daemon:{target_id}" if kind == "daemon" else target_id
+            tapped = _tap(target, where, first=True, settle_s=0.3, for_text=True)
             if not tapped.get("ok"):
                 return tapped
         if kind == "daemon":
@@ -644,6 +662,7 @@ def android_long_press(target: str, device: str = "", first: bool = False, settl
         kind, target_id = _resolve_backend(device)
         ref_key = f"daemon:{target_id}" if kind == "daemon" else target_id
         node = _resolve_target(ref_key, target, first=first)
+        _named_in_full(node, target)
         x, y = node["center"]
         if kind == "daemon":
             res = DAEMON_HUB.call(target_id, "long_press", {"x": x, "y": y})
