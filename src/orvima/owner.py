@@ -112,61 +112,95 @@ PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>orvima &middot; owner</title>
+<link rel="stylesheet" href="/glass/fonts.css">
 <style>
+  /* The same glass as Orvima Chat. The font is Orvima's own and optional. */
   :root {
-    --bg: #0e1116; --card: #161b22; --line: #262d38; --ink: #e6edf3;
-    --dim: #8b949e; --ok: #3fb950; --no: #f85149; --warn: #d29922;
+    --card: #ffffffc4; --line: #06282c24; --edge: #ffffffe0; --field: #ffffff; --ink: #06282c; --dim: #2f5a5f;
+    --no: #a32a0e; --cta: #0a6b72; --cta-ink: #ffffff;
+    --sky: linear-gradient(#a9dedd, #dff2f0 46%, #f3faf6 62%); --water: linear-gradient(#7fc8c8, #2f9aa0);
+    --sun: radial-gradient(circle at 50% 32%, #ffc14d, #ff7440 62%, #f8552a); --glow: #ff94487a;
   }
-  @media (prefers-color-scheme: light) {
+  @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #f6f8fa; --card: #ffffff; --line: #d0d7de; --ink: #1f2328;
-      --dim: #57606a; --ok: #1a7f37; --no: #cf222e; --warn: #9a6700;
+      --card: #0c2c35d9; --line: #ffffff2b; --edge: #ffffff30; --field: #08222a; --ink: #eef6f3; --dim: #a9c6c9;
+      --no: #ffc9a8; --cta: #ffdf6b; --cta-ink: #06282c;
+      --sky: linear-gradient(#04161f, #0b2f3a 60%, #14434d); --water: linear-gradient(#0c333d, #04161f);
+      --sun: radial-gradient(circle at 42% 36%, #ffffff, #dfeae6 60%, #b9cfcd); --glow: #dff2f052;
     }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; background: var(--bg); color: var(--ink);
-    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    margin: 0; color: var(--ink); min-height: 100vh;
+    font: 16px/1.5 Geologica, system-ui, -apple-system, "Segoe UI", sans-serif;
     padding: env(safe-area-inset-top) 1rem 2rem;
     max-width: 40rem; margin-inline: auto;
   }
-  h1 { font-size: 1.1rem; margin: 1.25rem 0 .25rem; letter-spacing: .01em; }
-  h1 span { color: var(--dim); font-weight: 400; }
+  header { display: flex; align-items: center; gap: .6rem; margin: 1.35rem 0 0; font-size: 1.15rem; font-weight: 500; }
+  header svg { width: 1.7rem; height: 1.7rem; flex: none; }
+  h1 { font-size: 2.1rem; line-height: 1.08; letter-spacing: -.035em; font-weight: 500; margin: 1.6rem 0 .5rem;
+    max-width: 8em; }
   form#auth { margin: 1rem 0; display: flex; gap: .5rem; }
+  ::placeholder { color: var(--dim); opacity: 1; }
   input {
-    flex: 1; padding: .7rem .8rem; font-size: 1rem; border-radius: 8px;
-    border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    font-family: inherit; flex: 1; padding: .7rem .8rem; font-size: 1rem; border-radius: 16px; min-width: 0;
+    border: 1.5px solid var(--line); background: var(--field); color: var(--ink);
   }
   button {
-    font: inherit; font-weight: 600; padding: .8rem 1.1rem; border-radius: 8px;
-    border: 1px solid var(--line); background: var(--card); color: var(--ink);
-    cursor: pointer; min-height: 48px;
+    font: inherit; font-weight: 600; padding: .8rem 1.1rem; border-radius: 16px;
+    border: 0; background: var(--cta); color: var(--cta-ink);
+    cursor: pointer; min-height: 52px;
   }
   .grid {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
     gap: .6rem; margin-top: 1rem;
   }
   .stat {
-    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-    padding: .9rem 1rem;
+    background: var(--card); border: 1px solid var(--edge); border-radius: 22px;
+    -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3);
+    box-shadow: inset 0 1px 0 var(--edge), 0 18px 44px #04363c24;
+    padding: 1rem 1.15rem;
   }
-  .stat b { font-size: 1.35rem; display: block; }
-  .stat span { font-size: .78rem; color: var(--dim); text-transform: uppercase;
-               letter-spacing: .05em; }
+  .stat b { font-size: 1.6rem; font-weight: 500; letter-spacing: -.02em; display: block; }
+  .stat span { font-size: .95rem; color: var(--dim); }
   .wide { grid-column: 1 / -1; }
   dl { margin: .6rem 0 0; font-size: .88rem; display: grid;
        grid-template-columns: auto 1fr; gap: .2rem 1rem; }
   dt { color: var(--dim); }
-  dd { margin: 0; text-align: right; font-family: ui-monospace, monospace; }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
   #err { color: var(--no); min-height: 1.5em; margin: .5rem 0; }
-  #status { color: var(--dim); font-size: .85rem; }
-  p.note { font-size: .8rem; color: var(--dim); margin-top: 1.5rem;
+  #status { color: var(--dim); }
+  p.note { font-size: .95rem; color: var(--dim); margin-top: 1.5rem;
            border-top: 1px solid var(--line); padding-top: .9rem; }
+  :focus-visible { outline: 3px solid #ff7440; outline-offset: 3px; }
+  /* The sky behind the glass: a sun by day, a moon by night. */
+  html { min-height: 100%; background: var(--sky) fixed; }
+  .sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .sky i { position: absolute; display: block; }
+  .sun { width: 190px; height: 190px; right: -34px; top: 76px; border-radius: 50%;
+    background: var(--sun); box-shadow: 0 0 90px 34px var(--glow); }
+  .water { left: -10%; right: -10%; bottom: 0; height: 13vh; background: var(--water);
+    border-radius: 50% 50% 0 0 / 34px 34px 0 0; }
+  .ridges { inset: 0; background: repeating-linear-gradient(90deg, #ffffff38 0 1px, #ffffff12 1px 9px,
+    #06282c0d 17px 18px); }
+  .sun { top: 26px; }
+  @media (max-width: 700px) {
+    .sun { width: 128px; height: 128px; right: -40px; top: -22px; box-shadow: 0 0 60px 20px var(--glow); }
+  }
+  @media (prefers-reduced-transparency: reduce) { .stat { background: var(--field); backdrop-filter: none; } }
 </style>
 </head>
 <body>
-<h1>orvima <span>&middot; owner</span></h1>
-<p id="status">You hold the keys to this install. Prove it.</p>
+<div class="sky" aria-hidden="true"><i class="sun"></i><i class="water"></i><i class="ridges"></i></div>
+<header>
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M13.6 3.6A8.6 8.6 0 1 0 20.4 10.4" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+    <circle cx="18.6" cy="5.4" r="2.5" fill="#ff7440"/>
+  </svg>
+  Orvima
+</header>
+<h1>What it has done here</h1>
+<p id="status">Only for the owner of this computer. Type your owner passphrase.</p>
 
 <form id="auth">
   <input id="key" type="password" autocomplete="off" autocapitalize="off"
@@ -178,10 +212,9 @@ PAGE = """<!doctype html>
 <div id="stats" hidden></div>
 
 <p class="note">
-  This page reports what your install has actually done &mdash; sessions, steps,
-  gate decisions &mdash; never what was on the pages. Unlocked by a passphrase
-  that is stored here only as a salted hash, sent only in a request header, and
-  never logged.
+  You see counts only: tasks, steps, and what you were asked. Never what was on
+  the pages. Your passphrase is never kept as you typed it, only scrambled so it
+  can be checked.
 </p>
 
 <script>
@@ -204,7 +237,7 @@ PAGE = """<!doctype html>
 
   function render(payload) {
     el("auth").hidden = true;
-    el("status").textContent = "unlocked";
+    el("status").textContent = "Unlocked. Counts from this computer only.";
     el("err").textContent = "";
 
     const stats = el("stats");
@@ -216,9 +249,9 @@ PAGE = """<!doctype html>
 
     const sessions = node("div", "stat wide");
     sessions.appendChild(node("b", null, String(s.total ?? 0)));
-    sessions.appendChild(node("span", null, "sessions"));
+    sessions.appendChild(node("span", null, "tasks"));
     const dl = node("dl");
-    for (const [mode, n] of Object.entries(s.by_mode || {})) field(dl, "mode " + mode, String(n));
+    for (const [mode, n] of Object.entries(s.by_mode || {})) field(dl, "browser: " + mode, String(n));
     for (const [status, n] of Object.entries(s.by_status || {})) field(dl, status, String(n));
     sessions.appendChild(dl);
     wrap.appendChild(sessions);
@@ -230,7 +263,7 @@ PAGE = """<!doctype html>
 
     const rows = node("div", "stat");
     rows.appendChild(node("b", null, String(payload.transcript_rows ?? 0)));
-    rows.appendChild(node("span", null, "transcript rows"));
+    rows.appendChild(node("span", null, "lines in the record"));
     wrap.appendChild(rows);
 
     const uptime = node("div", "stat");
@@ -243,7 +276,7 @@ PAGE = """<!doctype html>
     if (hours) parts.push(hours + "h");
     parts.push(mins + "m");
     uptime.appendChild(node("b", null, parts.join(" ")));
-    uptime.appendChild(node("span", null, "uptime"));
+    uptime.appendChild(node("span", null, "uptime: how long it has been open"));
     wrap.appendChild(uptime);
 
     const v = node("div", "stat");
@@ -252,29 +285,29 @@ PAGE = """<!doctype html>
     wrap.appendChild(v);
 
     const cfg = node("div", "stat");
-    cfg.appendChild(node("b", null, payload.api_token_configured ? "set" : "none"));
-    cfg.appendChild(node("span", null, "api token"));
+    cfg.appendChild(node("b", null, payload.api_token_configured ? "yes" : "no"));
+    cfg.appendChild(node("span", null, "password set"));
     wrap.appendChild(cfg);
 
     const gate = payload.gate;
     const g = node("div", "stat wide");
     if (gate) {
       const gs = gate.stats || {};
-      g.appendChild(node("b", null, gate.available ? "on" : "degraded"));
-      g.appendChild(node("span", null, "gate"));
+      g.appendChild(node("b", null, gate.available ? "on" : "not working"));
+      g.appendChild(node("span", null, "the stop"));
       const gdl = node("dl");
-      field(gdl, "pending", String(gate.pending ?? 0));
-      field(gdl, "evaluated", String(gs.evaluated ?? 0));
-      field(gdl, "auto-approved", String(gs.auto_approved ?? 0));
-      field(gdl, "prompted", String(gs.prompted ?? 0));
-      field(gdl, "approved", String(gs.approved ?? 0));
-      field(gdl, "denied", String(gs.denied ?? 0));
-      field(gdl, "expired", String(gs.expired ?? 0));
-      field(gdl, "degraded", String(gs.degraded ?? 0));
+      field(gdl, "waiting now", String(gate.pending ?? 0));
+      field(gdl, "steps checked", String(gs.evaluated ?? 0));
+      field(gdl, "went ahead", String(gs.auto_approved ?? 0));
+      field(gdl, "asked you", String(gs.prompted ?? 0));
+      field(gdl, "you said yes", String(gs.approved ?? 0));
+      field(gdl, "you said no", String(gs.denied ?? 0));
+      field(gdl, "no answer in time", String(gs.expired ?? 0));
+      field(gdl, "check failed, so not done", String(gs.degraded ?? 0));
       g.appendChild(gdl);
     } else {
-      g.appendChild(node("b", null, "disabled"));
-      g.appendChild(node("span", null, "gate"));
+      g.appendChild(node("b", null, "off"));
+      g.appendChild(node("span", null, "the stop"));
     }
     wrap.appendChild(g);
 

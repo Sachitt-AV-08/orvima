@@ -6,10 +6,10 @@ from pathlib import Path
 
 from fastapi.responses import HTMLResponse
 
-from .phone import PAGE_HEADERS
+from .phone import PAGE_HEADERS, QUESTION_JS
 
 _TEMPLATE_PATH = Path(__file__).with_name("templates") / "dashboard.html"
-DASHBOARD_PAGE = _TEMPLATE_PATH.read_text(encoding="utf-8")
+DASHBOARD_PAGE = _TEMPLATE_PATH.read_text(encoding="utf-8").replace("  /* QUESTIONS */\n", QUESTION_JS)
 PAGE = DASHBOARD_PAGE
 
 

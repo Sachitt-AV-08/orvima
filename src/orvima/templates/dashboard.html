@@ -3,54 +3,69 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
-<meta name="description" content="Orvima local browser IDE: operator console, Errands, Sentinel, and traces.">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Orvima control: watch tasks live, answer questions, saved jobs and history.">
 <link rel="manifest" href="/manifest.webmanifest">
 <title>orvima &middot; control</title>
+<link rel="stylesheet" href="/glass/fonts.css">
 <style>
-/* Hallmark · v2.0.0 · genre: modern-minimal · scope: app · Orvima Studio IDE */
-/* Critique: All tokens lifted to :root, sentence-case navigation, zero glow clutter */
+/* The same glass as Orvima Chat. The font is Orvima's own and optional. */
   :root {
-    --bg: #090a0f;
-    --sidebar: #0d0f16;
-    --surface: #131620;
-    --surface-hi: #191d2a;
-    --surface-tint: rgba(242, 244, 248, 0.03);
-    --surface-tint-hi: rgba(242, 244, 248, 0.06);
-    --canvas-bg: #06070b;
-    --stage-glow: rgba(242, 244, 248, 0.03);
-    --line: rgba(242, 244, 248, 0.08);
-    --line-hi: rgba(242, 244, 248, 0.16);
-    --ink: #f2f4f8;
-    --dim: #9aa3b4;
-    --muted: #6c768a;
-    --cta: #eef0f6;
-    --cta-hover: #f7f8fb;
-    --cta-ink: #090a0f;
-    --disabled-bg: #171a24;
-    --disabled-ink: #8d97ab;
-    --accent: #f5a524;
-    --accent-soft: rgba(245, 165, 36, 0.08);
-    --accent-border: rgba(245, 165, 36, 0.34);
-    --ok: #3fb950;
-    --ok-soft: rgba(63, 185, 80, 0.08);
-    --no: #f85149;
-    --no-soft: rgba(248, 81, 73, 0.14);
-    --no-border: rgba(248, 81, 73, 0.4);
-    --no-ink: #ffb8b3;
-    --no-hover: #b82c25;
-    --no-hover-ink: #f7f2f2;
-    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --bg: transparent;
+    --sidebar: #ffffffa8;
+    --surface: #ffffffc4;
+    --surface-hi: #ffffff;
+    --surface-tint: #ffffff80;
+    --surface-tint-hi: #ffffffb0;
+    --canvas-bg: #06282c14;
+    --line: #06282c24;
+    --line-hi: #06282c40;
+    --edge: #ffffffe0;
+    --solid: #f6fbfa;
+    --ink: #06282c;
+    --dim: #2f5a5f;
+    --muted: #38636a;
+    --cta: #0a6b72;
+    --cta-hover: #06545a;
+    --cta-ink: #ffffff;
+    --disabled-bg: #ffffff80;
+    --disabled-ink: #4a7075;
+    --accent: #9a430c;
+    --accent-soft: #ffdf6b5c;
+    --accent-border: #c9701f8c;
+    --ok: #0a6b72;
+    --ok-soft: #0a6b7217;
+    --no: #b83112;
+    --no-soft: #ffe9e2;
+    --no-border: #b8311266;
+    --no-ink: #8a2a10;
+    --no-hover: #b83112;
+    --no-hover-ink: #ffffff;
+    --sky: linear-gradient(#a9dedd, #dff2f0 46%, #f3faf6 62%); --water: linear-gradient(#7fc8c8, #2f9aa0);
+    --sun: radial-gradient(circle at 50% 32%, #ffc14d, #ff7440 62%, #f8552a); --glow: #ff94487a;
+    --sans: Geologica, system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
     --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-snap: cubic-bezier(0.2, 0.8, 0.2, 1);
-    --shadow-dock: 0 12px 32px rgba(4, 6, 12, 0.42);
-    --shadow-card: 0 6px 20px rgba(4, 6, 12, 0.28);
+    --shadow-dock: 0 24px 60px #04363c38;
+    --shadow-card: 0 18px 44px #04363c24;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --sidebar: #08222ac4; --surface: #0c2c35d9; --surface-hi: #17414b; --surface-tint: #ffffff0f;
+      --surface-tint-hi: #ffffff1c; --canvas-bg: #04161f8c; --line: #ffffff24; --line-hi: #ffffff42;
+      --edge: #ffffff26; --solid: #0c2c35; --ink: #eef6f3; --dim: #a9c6c9; --muted: #9dbcc0;
+      --cta: #ffdf6b; --cta-hover: #ffe88f; --cta-ink: #06282c; --disabled-bg: #ffffff14; --disabled-ink: #9dbcc0;
+      --accent: #ffdf6b; --accent-soft: #ffdf6b1f; --accent-border: #ffdf6b70; --ok: #8fe0d2; --ok-soft: #8fe0d21a;
+      --no: #ffab91; --no-soft: #ff744026; --no-border: #ffab9170; --no-ink: #ffc9a8; --no-hover: #b83112;
+      --sky: linear-gradient(#04161f, #0b2f3a 60%, #14434d); --water: linear-gradient(#0c333d, #04161f);
+      --sun: radial-gradient(circle at 42% 36%, #ffffff, #dfeae6 60%, #b9cfcd); --glow: #dff2f052;
+    }
   }
   * { box-sizing: border-box; }
   html, body {
     height: 100%; margin: 0; overflow-x: clip;
-    background: var(--bg); color: var(--ink);
+    background: transparent; color: var(--ink);
     font: 16px/1.5 var(--sans);
     -webkit-font-smoothing: antialiased;
   }
@@ -70,10 +85,10 @@
   .sidebar > * { min-width: 0; }
   .brand-row { display: flex; align-items: center; justify-content: space-between; padding: .15rem .35rem; }
   .brand {
-    display: flex; align-items: center; gap: .55rem; font-weight: 600; font-size: .95rem;
-    letter-spacing: -.015em;
+    display: flex; align-items: center; gap: .55rem; font-weight: 500; font-size: 1.12rem;
+    letter-spacing: -.02em;
   }
-  .brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .brand svg { width: 1.55rem; height: 1.55rem; flex: none; }
   #stats {
     margin: 0; font-size: .75rem; color: var(--dim);
     font-variant-numeric: tabular-nums;
@@ -152,13 +167,16 @@
     transition: border-color .18s ease, transform .18s var(--ease-spring);
   }
   #queue .card:hover { transform: translateY(-1px); border-color: var(--accent); }
-  #queue .head { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
-  #queue .tool { font-family: var(--mono); font-size: .78rem; font-weight: 600; }
-  #queue .risk { font-size: .72rem; color: var(--accent); font-weight: 600; }
+  #queue p { margin: 0; font-size: .86rem; overflow-wrap: anywhere; }
+  #queue .tool { font-size: 1rem; line-height: 1.3; font-weight: 600; }
+  #queue .why { margin-top: .3rem; color: var(--dim); }
+  #queue .why::first-letter { text-transform: uppercase; }
+  #queue .risk { font-weight: 600; margin-top: .2rem; }
   #queue .risk.destructive { color: var(--no); }
-  #queue dl { margin: .4rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: .15rem .5rem; font-size: .74rem; }
-  #queue dt { color: var(--muted); font-family: var(--mono); }
-  #queue dd { margin: 0; color: var(--dim); word-break: break-word; }
+  #queue dl { margin: .4rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; font-size: .82rem; }
+  #queue dt { color: var(--dim); }
+  #queue dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap;
+    max-height: 9rem; overflow-y: auto; }
   #queue .actions { display: flex; gap: .4rem; margin-top: .55rem; }
 
   .rail-footer {
@@ -178,7 +196,6 @@
   /* Stage */
   .stage {
     position: relative; display: flex; flex-direction: column; min-height: 100vh;
-    background: radial-gradient(ellipse 65% 40% at 50% 0%, var(--stage-glow), transparent 70%), var(--bg);
   }
   .stage-bar {
     min-height: 52px; padding: .4rem 1.4rem; border-bottom: 1px solid var(--line);
@@ -253,8 +270,8 @@
 
   .hero-copy { text-align: center; margin-bottom: .35rem; animation: itemRise .32s var(--ease-spring) both; }
   .hero-copy h1 {
-    margin: 0; font-size: clamp(1.55rem, 2.8vw, 2.1rem);
-    font-weight: 600; letter-spacing: -.03em; color: var(--ink);
+    margin: 0; font-size: clamp(1.9rem, 3.6vw, 2.9rem); line-height: 1.08;
+    font-weight: 500; letter-spacing: -.035em; color: var(--ink);
     text-wrap: balance;
   }
   .hero-copy p { margin: .45rem auto 0; max-width: 500px; font-size: .92rem; color: var(--dim); }
@@ -359,7 +376,7 @@
     padding: 1.25rem 1.4rem max(2rem, env(safe-area-inset-bottom));
     max-width: 1120px; width: 100%; display: grid; gap: 1rem;
   }
-  .ide-header h2 { margin: 0; font-size: 1.25rem; font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
+  .ide-header h2 { margin: 0; font-size: 1.7rem; font-weight: 500; letter-spacing: -.02em; text-wrap: balance; }
   .ide-header p { margin: .25rem 0 0; font-size: .88rem; color: var(--dim); }
   .ide-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 1rem; align-items: start; }
   .ide-card {
@@ -459,13 +476,13 @@
   }
   .ide-palette-backdrop {
     position: fixed; inset: 0; z-index: 600;
-    background: rgba(5, 7, 11, 0.72);
+    background: #04161f8c;
     display: flex; align-items: flex-start; justify-content: center; padding-top: 14vh;
   }
   .ide-palette-backdrop[hidden] { display: none; }
   .ide-palette-box {
     width: min(520px, calc(100vw - 32px));
-    background: var(--surface); border: 1px solid var(--line-hi); border-radius: 12px;
+    background: var(--solid); border: 1px solid var(--edge); border-radius: 22px;
     box-shadow: var(--shadow-dock); overflow: hidden;
   }
   .ide-palette-input {
@@ -481,16 +498,65 @@
   }
   .ide-palette-item:hover { background: var(--surface-hi); }
 
+
+  /* The sky behind the glass: a sun by day, a moon by night. */
+  html { min-height: 100%; background: var(--sky) fixed; }
+  .sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .sky i { position: absolute; display: block; }
+  .sun { width: 190px; height: 190px; right: -34px; top: 76px; border-radius: 50%;
+    background: var(--sun); box-shadow: 0 0 90px 34px var(--glow); }
+  .water { left: -10%; right: -10%; bottom: 0; height: 13vh; background: var(--water);
+    border-radius: 50% 50% 0 0 / 34px 34px 0 0; }
+  .ridges { inset: 0; background: repeating-linear-gradient(90deg, #ffffff38 0 1px, #ffffff12 1px 9px,
+    #06282c0d 17px 18px); }
+  .sidebar { -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
+    border-right-color: var(--edge); }
+  .stage-bar { border-bottom-color: transparent; }
+  @media (min-width: 861px) { .sidebar { position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+    .rail-grow { flex: 1 0 auto; overflow: visible; } }
+  ::placeholder { color: var(--dim); opacity: 1; }
+  #queue .card { border-radius: 18px; padding: .85rem; }
+  .dock, .canvas-pane, .trace-pane, .ide-card, .kv-tile {
+    -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3);
+    border-color: var(--edge); border-radius: 24px; box-shadow: inset 0 1px 0 var(--edge), var(--shadow-card);
+  }
+  .dock { border-radius: 28px; padding: 1rem 1.1rem; }
+  .trace-pane, .ide-card { background: var(--surface); }
+  button, input, select, textarea, .nav-link { border-radius: 14px; }
+  .ide-tab, .ide-nav-pill, li.session, .ide-item { border-radius: 14px; }
+  .starter { background: var(--surface-tint); color: var(--ink); border-color: var(--edge); }
+  .code-box { background: var(--surface-tint); border-radius: 16px; }
+  select option { background: var(--solid); color: var(--ink); }
+  .status { font-family: inherit; font-size: .85rem; }
+  @media (max-width: 860px) {
+    .sidebar { order: 2; border-top: 1px solid var(--edge); border-bottom: 0; }
+    /* On a phone a waiting question comes first, above everything else. */
+    .sidebar:has(#queue .card) { order: 0; }
+    .sidebar:has(#queue .card) .brand-row { order: -2; }
+    .sidebar:has(#queue .card) .rail-section:has(#queue) { order: -1; }
+    .sun { width: 120px; height: 120px; right: -52px; top: 74px; box-shadow: 0 0 60px 20px var(--glow); }
+    .workspace { justify-content: flex-start; padding-top: 2.4rem; }
+    .hero-copy { text-align: left; }
+    .hero-copy h1 { max-width: 8em; }
+    .hero-copy p { margin-left: 0; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .sidebar, .dock, .canvas-pane, .trace-pane, .ide-card, .kv-tile { background: var(--solid); backdrop-filter: none; }
+  }
 </style>
 </head>
 <body>
+<div class="sky" aria-hidden="true"><i class="sun"></i><i class="water"></i><i class="ridges"></i></div>
 
 <div class="app">
   <aside class="sidebar">
     <div class="brand-row">
       <div class="brand">
-        <span class="brand-dot" aria-hidden="true"></span>
-        <span>orvima</span>
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M13.6 3.6A8.6 8.6 0 1 0 20.4 10.4" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+          <circle cx="18.6" cy="5.4" r="2.5" fill="#ff7440"/>
+        </svg>
+        <span>Orvima</span>
       </div>
       <p id="stats">connecting&hellip;</p>
     </div>
@@ -498,38 +564,38 @@
     <nav class="ide-nav" aria-label="Workspace views">
       <span id="ide-nav-pill" class="ide-nav-pill" aria-hidden="true"></span>
       <button type="button" class="ide-tab active" data-view="operator">
-        <span>Operator</span><span class="ide-tab-tag">Live</span>
+        <span>New task</span>
       </button>
       <button type="button" class="ide-tab" data-view="errands">
-        <span>Errands</span><span id="errands-badge" class="ide-tab-tag">0</span>
+        <span>Saved jobs</span><span id="errands-badge" class="ide-tab-tag">0</span>
       </button>
       <button type="button" class="ide-tab" data-view="sentinel">
-        <span>Sentinel Lab</span><span class="ide-tab-tag">Gate</span>
+        <span>Try the stop</span>
       </button>
       <button type="button" class="ide-tab" data-view="traces">
-        <span>Traces</span><span id="traces-badge" class="ide-tab-tag">0</span>
+        <span>History</span><span id="traces-badge" class="ide-tab-tag">0</span>
       </button>
       <button type="button" class="ide-tab" data-view="runtime">
-        <span>Runtime</span><span class="ide-tab-tag">Local</span>
+        <span>This computer</span>
       </button>
     </nav>
 
     <div class="nav-links">
-      <a class="nav-link" href="/hud">Ambient HUD</a>
-      <a class="nav-link" href="/phone">Phone Queue</a>
+      <a class="nav-link" href="/hud">Small window</a>
+      <a class="nav-link" href="/phone">Questions</a>
     </div>
 
     <div class="rail-section rail-grow">
       <div class="rail-label">
-        <span>Sessions</span>
+        <span>Tasks</span>
         <span id="sess-count" class="badge">0</span>
       </div>
-      <ul id="sessions"><li class="empty">No sessions yet.</li></ul>
+      <ul id="sessions"><li class="empty">No tasks yet.</li></ul>
     </div>
 
     <div class="rail-section">
       <div class="rail-label">
-        <span>Approvals</span>
+        <span>Needs your yes</span>
         <span id="queue-count" class="badge">0</span>
       </div>
       <div id="queue"><p class="empty">Nothing waiting.</p></div>
@@ -562,45 +628,45 @@
       <div id="workspace" class="workspace">
         <div class="hero-copy">
           <h1>What should Orvima handle?</h1>
-          <p>Every action runs locally, verifies DOM effects, and pauses on irreversible clicks.</p>
+          <p>It works in a browser on this computer, checks what really happened, and stops to ask before risky clicks.</p>
         </div>
 
         <section class="dock">
           <form id="create">
-            <textarea id="goal" rows="2" placeholder="Describe a browser task..."></textarea>
+            <textarea id="goal" rows="2" aria-label="Your task" placeholder="Tell Orvima what to do on the web"></textarea>
             <div class="dock-bar">
               <div class="dock-inputs">
                 <select id="mode" aria-label="Browser mode">
                   <option value="real">real browser</option>
-                  <option value="demo">offline demo</option>
+                  <option value="demo">practice page</option>
                 </select>
-                <input id="start_url" placeholder="https://... (optional start URL)">
+                <input id="start_url" aria-label="Website to start on" placeholder="Website to start on (optional)">
               </div>
-              <button class="primary" type="submit">Start session</button>
+              <button class="primary" type="submit">Start</button>
             </div>
           </form>
         </section>
 
         <div class="starters">
-          <button type="button" class="starter" data-launch="acme">Run demo check</button>
-          <button type="button" class="starter" data-launch="hold">Test Sentinel hold</button>
-          <button type="button" class="starter" data-preset="hn">Prefill HN summary</button>
+          <button type="button" class="starter" data-launch="acme">Try a practice task</button>
+          <button type="button" class="starter" data-launch="hold">See it stop and ask</button>
+          <button type="button" class="starter" data-preset="hn">Summarise Hacker News</button>
         </div>
 
         <div class="live-split">
           <section class="canvas-pane">
-            <img id="frame" class="frame" alt="live viewport">
+            <img id="frame" class="frame" alt="What the browser shows now">
             <div id="viewport-hint" class="viewport-hint">
-              <p>Live browser frames stream here during a session.</p>
+              <p>You will see the browser here while it works.</p>
             </div>
           </section>
 
           <section class="trace-pane">
             <div class="trace-head">
-              <span>Timeline</span>
-              <span id="step-count">0 events</span>
+              <span>What happened</span>
+              <span id="step-count">0 steps</span>
             </div>
-            <ul id="transcript"><li class="empty">Waiting for session events&hellip;</li></ul>
+            <ul id="transcript"><li class="empty">Waiting for the first step&hellip;</li></ul>
           </section>
         </div>
       </div>
@@ -610,20 +676,20 @@
     <section id="view-errands" class="view-panel" hidden>
       <div class="ide-shell">
         <div class="ide-header">
-          <h2>Errands Recipe Studio</h2>
-          <p>Deterministic, zero-token recipes compiled from verified traces or authored directly.</p>
+          <h2>Saved jobs</h2>
+          <p>Jobs Orvima has learned. It repeats them step by step, without asking an AI model.</p>
         </div>
         <div class="ide-grid">
           <div class="ide-card">
-            <div class="rail-label"><span>Saved recipes</span><span id="recipes-dir" class="ide-meta"></span></div>
+            <div class="rail-label"><span>Your jobs</span><span id="recipes-dir" class="ide-meta"></span></div>
             <ul id="recipes-list" class="ide-list"></ul>
           </div>
           <div class="ide-card">
             <div class="rail-label">
-              <span>Recipe inspection</span>
+              <span>The steps</span>
               <button id="refresh-recipes" type="button" class="small">Refresh</button>
             </div>
-            <pre id="recipe-detail" class="code-box">Select a recipe or run orvima learn.</pre>
+            <pre id="recipe-detail" class="code-box">Pick a job to see its steps. To save a new one, run: orvima learn</pre>
           </div>
         </div>
       </div>
@@ -633,29 +699,29 @@
     <section id="view-sentinel" class="view-panel" hidden>
       <div class="ide-shell">
         <div class="ide-header">
-          <h2>Sentinel Gate Lab</h2>
-          <p>Dry-run any browser tool and selector against the local Sentinel classifier before live execution.</p>
+          <h2>Try the stop</h2>
+          <p>See whether Orvima would stop and ask before a step. Nothing is really clicked.</p>
         </div>
         <div class="ide-grid">
           <form id="sentinel-form" class="ide-card field-grid">
             <div class="field-row">
-              <label for="sg-tool">Tool name</label>
+              <label for="sg-tool">Step</label>
               <input id="sg-tool" value="browse_click">
             </div>
             <div class="field-row">
-              <label for="sg-args">Arguments JSON</label>
+              <label for="sg-args">Its details (JSON)</label>
               <textarea id="sg-args" rows="3">{"selector": "button:has-text('Delete everything')"}</textarea>
             </div>
             <div class="field-row">
-              <label for="sg-plan">Plan context (optional)</label>
+              <label for="sg-plan">Why it is done (optional)</label>
               <input id="sg-plan" placeholder="e.g. remove old test account">
             </div>
-            <button type="submit" class="primary">Evaluate policy</button>
+            <button type="submit" class="primary">Check this step</button>
           </form>
           <div class="ide-card">
-            <div class="rail-label"><span>Gate verdict</span><span id="sg-status" class="ide-meta">ready</span></div>
+            <div class="rail-label"><span>The answer</span><span id="sg-status" class="ide-meta">ready</span></div>
             <div class="sg-meter" aria-hidden="true"><div id="sg-meter-fill" class="sg-meter-fill"></div></div>
-            <pre id="sg-output" class="code-box">Run a policy check to inspect allowed, risk, and reason.</pre>
+            <pre id="sg-output" class="code-box">Check a step to see the answer and the reason.</pre>
           </div>
         </div>
       </div>
@@ -665,20 +731,20 @@
     <section id="view-traces" class="view-panel" hidden>
       <div class="ide-shell">
         <div class="ide-header">
-          <h2>Hash-Chained Trace Inspector</h2>
-          <p>Audit cryptographic chains, gate ordering, and verified browser mutations.</p>
+          <h2>History</h2>
+          <p>A record of every step. Each line is sealed to the one before it, so a change to the file shows.</p>
         </div>
         <div class="ide-grid">
           <div class="ide-card">
             <div class="rail-label">
-              <span>Trace logs</span>
+              <span>Records</span>
               <button id="refresh-traces" type="button" class="small">Refresh</button>
             </div>
             <ul id="traces-list" class="ide-list"></ul>
           </div>
           <div class="ide-card">
-            <div class="rail-label"><span>Audit &amp; timeline</span></div>
-            <pre id="trace-detail" class="code-box">Select a trace log on the left to verify its SHA-256 chain.</pre>
+            <div class="rail-label"><span>Steps and check</span></div>
+            <pre id="trace-detail" class="code-box">Pick a record to check it and see its steps.</pre>
           </div>
         </div>
       </div>
@@ -688,40 +754,40 @@
     <section id="view-runtime" class="view-panel" hidden>
       <div class="ide-shell">
         <div class="ide-header">
-          <h2>Brain &amp; Local Runtime</h2>
+          <h2>This computer</h2>
           <p>
-            Configured planners, hardware media routing, and user API keys.
+            Which AI models Orvima can use here, making pictures and 3D parts, and keys for other people.
           </p>
         </div>
         <div id="brain-cards" class="kv-grid"></div>
         <div class="ide-grid" style="margin-top:1rem">
           <div class="ide-card">
             <div class="rail-label">
-              <span>Capability Media Run</span>
+              <span>Make something</span>
               <span id="media-tier" class="ide-meta">checking</span>
             </div>
             <form id="media-form" style="display:grid;gap:.5rem;margin-top:.5rem">
-              <select id="media-kind">
-                <option value="3d">3D CAD (Forma)</option>
-                <option value="image">Image (CUDA GPU / worker)</option>
-                <option value="video">Video (GPU / CAD turntable)</option>
-                <option value="voice">Voice (TTS)</option>
+              <select id="media-kind" aria-label="What to make">
+                <option value="3d">3D part</option>
+                <option value="image">Picture (needs a graphics card)</option>
+                <option value="video">Video</option>
+                <option value="voice">Voice</option>
               </select>
-              <input id="media-prompt" placeholder="Prompt (e.g. 40mm steel flange with 12mm bore)">
-              <input id="media-code" placeholder="Optional Forma DSL: flange = pipe(20, 6, 8)">
-              <button type="submit" class="primary">Run capability-routed generation</button>
+              <input id="media-prompt" aria-label="Describe it" placeholder="Describe it, for example: 40 mm steel ring with a 12 mm hole">
+              <input id="media-code" aria-label="3D code (optional)" placeholder="3D code (optional): flange = pipe(20, 6, 8)">
+              <button type="submit" class="primary">Make it</button>
             </form>
             <pre id="media-output" class="code-box" style="margin-top:.5rem">Ready.</pre>
           </div>
           <div class="ide-card">
-            <div class="rail-label"><span>User API Key</span><span class="ide-meta">per-user quota</span></div>
+            <div class="rail-label"><span>A key for another person</span></div>
             <form id="user-reg-form" style="display:grid;gap:.5rem;margin-top:.5rem">
-              <input id="reg-email" type="email" placeholder="user@orvima.in">
-              <input id="reg-pass" type="password" placeholder="Password (min 6 chars)">
-              <button type="submit" class="primary">Create user + mint key</button>
+              <input id="reg-email" type="email" aria-label="Their email" placeholder="name@example.com">
+              <input id="reg-pass" type="password" aria-label="A password for them" placeholder="Password (6 letters or more)">
+              <button type="submit" class="primary">Make a key</button>
             </form>
             <pre id="user-reg-out" class="code-box" style="margin-top:.5rem">
-Register to mint an orv_... API key.</pre>
+The new key is shown here once.</pre>
           </div>
         </div>
       </div>
@@ -730,9 +796,9 @@ Register to mint an orv_... API key.</pre>
 </div>
 
 <div id="cmd-palette" class="ide-palette-backdrop" hidden>
-  <div class="ide-palette-box" role="dialog" aria-label="Command palette">
+  <div class="ide-palette-box" role="dialog" aria-label="Go to">
     <input id="palette-input" class="ide-palette-input"
-      placeholder="Type a command (Operator, Errands, Sentinel, Traces, Runtime)...">
+      aria-label="Go to" placeholder="Where to? For example: history">
     <div id="palette-list" class="ide-palette-list"></div>
   </div>
 </div>
@@ -910,7 +976,7 @@ Register to mint an orv_... API key.</pre>
       el("sess-count").textContent = String(items.length);
       list.textContent = "";
       if (!items.length) {
-        list.appendChild(node("li", "empty", "No sessions yet."));
+        list.appendChild(node("li", "empty", "No tasks yet."));
         return;
       }
       for (let idx = 0; idx < items.length; idx++) {
@@ -967,12 +1033,12 @@ Register to mint an orv_... API key.</pre>
     current = id;
     eventCount = 0;
     el("workspace").classList.add("has-session");
-    el("step-count").textContent = "0 events";
+    el("step-count").textContent = "0 steps";
     el("err").textContent = "";
     refreshSessions();
     if (es) es.close();
     el("transcript").textContent = "";
-    el("transcript").appendChild(node("li", "empty", "Connecting live trace stream..."));
+    el("transcript").appendChild(node("li", "empty", "Waiting for the first step..."));
     el("viewport-hint").hidden = false;
     el("frame").removeAttribute("src");
     setStatus("connecting");
@@ -994,7 +1060,7 @@ Register to mint an orv_... API key.</pre>
         if (empty) empty.remove();
         list.appendChild(li);
         eventCount += 1;
-        el("step-count").textContent = eventCount + " event" + (eventCount === 1 ? "" : "s");
+        el("step-count").textContent = eventCount + " step" + (eventCount === 1 ? "" : "s");
         list.scrollTop = list.scrollHeight;
       } else if (data.type === "frame" && data.png_b64) {
         const img = el("frame");
@@ -1067,7 +1133,7 @@ Register to mint an orv_... API key.</pre>
       el("recipes-dir").textContent = data.directory || "";
       list.textContent = "";
       if (!items.length) {
-        list.appendChild(node("li", "empty", "No recipes saved yet."));
+        list.appendChild(node("li", "empty", "No saved jobs yet."));
         return;
       }
       for (let idx = 0; idx < items.length; idx++) {
@@ -1098,7 +1164,7 @@ Register to mint an orv_... API key.</pre>
       el("traces-badge").textContent = String(items.length);
       list.textContent = "";
       if (!items.length) {
-        list.appendChild(node("li", "empty", "No traces saved yet."));
+        list.appendChild(node("li", "empty", "No records yet."));
         return;
       }
       for (let idx = 0; idx < items.length; idx++) {
@@ -1128,18 +1194,18 @@ Register to mint an orv_... API key.</pre>
       const box = el("brain-cards");
       box.textContent = "";
       const cards = [
-        ["Session mode", data.mode || "real"],
-        ["Loaded MCP tools", String(data.tools_count || 0)],
-        ["Cloud LLM", data.llm && data.llm.configured ? data.llm.model : "not configured"],
-        ["Local Ollama", data.ollama ? data.ollama.model : "not running"],
+        ["Browser", data.mode || "real"],
+        ["Tools", String(data.tools_count || 0)],
+        ["Online AI model", data.llm && data.llm.configured ? data.llm.model : "not set up"],
+        ["AI model on this computer", data.ollama ? data.ollama.model : "not running"],
         [
-          "Bhaasm Transformer",
+          "Your own model server",
           data.bhaasm && data.bhaasm.configured
             ? (data.bhaasm.url || "connected")
-            : "awaiting ORVIMA_BHAASM_URL",
+            : "not set up",
         ],
-        ["Host Tier", data.capabilities && data.capabilities.tier ? data.capabilities.tier : "edge_cpu"],
-        ["Media Worker", data.media_worker || "local host"],
+        ["Speed of this computer", data.capabilities && data.capabilities.tier ? data.capabilities.tier : "no graphics card"],
+        ["Pictures and video made on", data.media_worker || "this computer"],
       ];
       if (el("media-tier") && data.capabilities) {
         el("media-tier").textContent = data.capabilities.gpu_name || data.capabilities.tier || "ready";
@@ -1156,14 +1222,14 @@ Register to mint an orv_... API key.</pre>
   }
 
   const PALETTE_CMDS = [
-    ["View: Operator Workbench", () => switchView("operator")],
-    ["View: Errands Studio", () => switchView("errands")],
-    ["View: Sentinel Gate Lab", () => switchView("sentinel")],
-    ["View: Trace Inspector", () => switchView("traces")],
-    ["View: Runtime, Media & API Keys", () => switchView("runtime")],
-    ["Open: Ambient HUD", () => { window.location.href = "/hud"; }],
-    ["Open: Phone Approval Queue", () => { window.location.href = "/phone"; }],
-    ["Action: Refresh Sessions", () => refreshSessions()],
+    ["New task", () => switchView("operator")],
+    ["Saved jobs", () => switchView("errands")],
+    ["Try the stop", () => switchView("sentinel")],
+    ["History", () => switchView("traces")],
+    ["This computer", () => switchView("runtime")],
+    ["Small window", () => { window.location.href = "/hud"; }],
+    ["Questions", () => { window.location.href = "/phone"; }],
+    ["Refresh the tasks", () => refreshSessions()],
   ];
 
   function renderPalette(q) {
@@ -1259,7 +1325,7 @@ Register to mint an orv_... API key.</pre>
   el("refresh-traces").addEventListener("click", loadTraces);
   el("sentinel-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    el("sg-status").textContent = "evaluating...";
+    el("sg-status").textContent = "checking...";
     try {
       const args = JSON.parse(el("sg-args").value || "{}");
       const out = await api("/api/sentinel/evaluate", {
@@ -1271,7 +1337,7 @@ Register to mint an orv_... API key.</pre>
           plan: el("sg-plan").value.trim(),
         }),
       });
-      el("sg-status").textContent = (out.allowed ? "allow" : "hold") + " (" + out.risk + ")";
+      el("sg-status").textContent = out.allowed ? "goes ahead" : "stops and asks";
       const fill = el("sg-meter-fill");
       if (fill) {
         const ratio = Math.max(0.12, Math.min(1, out.probability || (out.allowed ? 0.15 : 0.72)));
@@ -1296,27 +1362,31 @@ Register to mint an orv_... API key.</pre>
     dl.appendChild(node("dd", quote ? "quote" : null, value));
   }
 
+  /* QUESTIONS */
   function queueCard(request) {
     const card = node("div", "card");
-    const head = node("div", "head");
-    head.appendChild(node("span", "tool", request.tool));
-    head.appendChild(node("span", "risk" + (request.risk === "destructive" ? " destructive" : ""), request.risk));
-    card.appendChild(head);
+    const detail = request.detail || {};
+    card.appendChild(node("p", "tool", question(request, detail)));
+    if (request.risk === "destructive") card.appendChild(node("p", "risk destructive", "This cannot be undone"));
+    if (request.reason) card.appendChild(node("p", "why", request.reason));
 
     const dl = node("dl");
-    const detail = request.detail || {};
     field(dl, "on page", detail.page_title);
     field(dl, "url", detail.page_url);
     if (detail.element) {
       field(dl, "element", detail.element.label || detail.element.text, true);
       field(dl, "role", [detail.element.tag, detail.element.role].filter(Boolean).join(" · "));
     }
+    // Everything the AI gave: nobody should say yes to a message or an amount they cannot see.
+    for (const [k, v] of Object.entries(request.args || {})) {
+      field(dl, k.replace(/_/g, " "), typeof v === "string" ? v : JSON.stringify(v));
+    }
+    field(dl, "step", request.tool);
     card.appendChild(dl);
-    if (request.reason) card.appendChild(node("p", null, request.reason));
 
     const left = remaining(request);
     if (left !== null && left <= 0) {
-      card.appendChild(node("p", null, "expired - no longer answerable"));
+      card.appendChild(node("p", null, "Too late to answer. It was not done."));
     } else if (token()) {
       const actions = node("div", "actions");
       const approve = node("button", "small primary", "Approve");
@@ -1349,7 +1419,7 @@ Register to mint an orv_... API key.</pre>
       el("queue-count").textContent = String(list.length);
       queue.textContent = "";
       if (typeof payload.available === "boolean" && !payload.available) {
-        queue.appendChild(node("p", "empty", "gate unavailable"));
+        queue.appendChild(node("p", "empty", "The stop is not working, so nothing goes ahead."));
       } else if (list.length) {
         for (const r of list) queue.appendChild(queueCard(r));
       } else {

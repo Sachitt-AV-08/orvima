@@ -402,6 +402,10 @@ PAGE = """<!doctype html>
 </html>
 """
 
+#: How a waiting step is asked about. The control page and the small window use these same lines,
+#: so a step never reads differently from one page to the next.
+QUESTION_JS = PAGE[PAGE.index("  const ASKS = {"):PAGE.index("  function field(dl")]
+
 
 def phone_page() -> HTMLResponse:
     """The approval page.
