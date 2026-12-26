@@ -135,7 +135,7 @@ Sentinel follows rules, so it is wrong in both directions: it will hold some har
 
 Orvima in a window of its own, with an icon by the clock. It needs no Python and no administrator, and it uses the Edge or Chrome you already have. Closing the window leaves it running, so standing jobs carry on. Quit is on the icon.
 
-There is no download yet. To build the installer you need [Inno Setup](https://jrsoftware.org/isinfo.php):
+Download `Orvima-Setup` from the [latest release](https://github.com/Sachitt-AV-08/orvima/releases/latest) and open it. To build the installer yourself you need [Inno Setup](https://jrsoftware.org/isinfo.php):
 
 ```bash
 pip install ".[app,mcp,voice,cache]" yt-dlp pyinstaller

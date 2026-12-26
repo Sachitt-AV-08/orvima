@@ -7,31 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
+- Show me how: ask how to do something on your laptop and Orvima circles each thing to press, one step at a time. You press
+- Faster calls and messages: answers are written and spoken as they come, and what was said can be kept for a while, in
+  memory or in Redis with `ORVIMA_REDIS_URL`. Your own questions are never kept
+- A new IDE in Orvima Chat: several files, tabs, search, and changes shown before you take them
+- Movement in the chat and the phone app, which Settings turns off
 - `orvima proxy --watch`: a page where you approve what the proxy holds. Before, nobody could
-
-### Fixed
-- The stop: button words in many more languages, drawings without words, buttons that changed after being read, the
-  Delete key, script and `data:` addresses, phone addresses that call or message, and video addresses read as options
-- The saved mail password is sent to your own mail server only, and is not shown with a question
-- A cancelled run stays cancelled when you ask for something new. One session does one thing at a time
-- Chat says in plain words why the AI did not answer, instead of stopping without a word
-- An AI has to ask before it turns on the microphone, and before it presses `#`, which deletes in Gmail
-- The page where you answer another AI asks in plain words, has the glass look by day and night, and shows in its tab how many questions wait
-- The control page and the small window show the whole message, address or amount before you say yes. The desktop pill
-  opens that question instead of taking a yes for a name. All three have the glass look and plain words
-- The phone's own stop knows the same words as the laptop's, and refuses a swipe that stays in place
-- `orvima serve` starts after a plain install. A part it needs was not on the list
-- A busy port, a second copy, no browser and no microphone are said in words, with what to do
-- A model set with `ORVIMA_LLM_BASE` needs no key and is used before online ones, in chat, calls and meetings too
-- `orvima proxy` works with servers that report progress, with npx on Windows and with every alphabet
-- A PC that reconnects stays connected, and a guest cannot join under the name of your phone or PC
-- `orvima.saas_api` no longer lets other websites or computers start browsers without `ORVIMA_API_TOKEN`
-- Sound files and downloads never replace a file that is already there
-
-## [0.4.0] - 2026-12-24
-
-### Added
 - The sun: when the laptop app's window is away, a small sun at the edge of the screen says what Orvima is doing, and
   when something needs your yes. Click it to come back. It can never say yes for you, and Settings turns it off
 - A shortcut key: Windows + Alt + O calls the laptop app from any program, with the cursor in the message box, and
@@ -70,6 +54,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Routes for all of these under `/api/live`, `/api/standing`, `/api/inbox` and `/api/memory`
 
 ### Fixed
+- The stop: button words in many more languages, drawings without words, buttons that changed after being read, the
+  Delete key, script and `data:` addresses, phone addresses that call or message, and video addresses read as options
+- The saved mail password is sent to your own mail server only, and is not shown with a question
+- A cancelled run stays cancelled when you ask for something new. One session does one thing at a time
+- Chat says in plain words why the AI did not answer, instead of stopping without a word
+- An AI has to ask before it turns on the microphone, and before it presses `#`, which deletes in Gmail
+- The page where you answer another AI asks in plain words, has the glass look by day and night, and shows in its tab how many questions wait
+- The control page and the small window show the whole message, address or amount before you say yes. The desktop pill
+  opens that question instead of taking a yes for a name. All three have the glass look and plain words
+- The phone's own stop knows the same words as the laptop's, and refuses a swipe that stays in place
+- `orvima serve` starts after a plain install. A part it needs was not on the list
+- A busy port, a second copy, no browser and no microphone are said in words, with what to do
+- A model set with `ORVIMA_LLM_BASE` needs no key and is used before online ones, in chat, calls and meetings too
+- `orvima proxy` works with servers that report progress, with npx on Windows and with every alphabet
+- A PC that reconnects stays connected, and a guest cannot join under the name of your phone or PC
+- `orvima.saas_api` no longer lets other websites or computers start browsers without `ORVIMA_API_TOKEN`
+- Sound files and downloads never replace a file that is already there
+- The phone app keeps "Answer", the open tab and typed text when it goes dark or is turned. It used to go back to "Do it"
 - An AI working on your PC was sent the whole screen. It now gets the window in front and black for the rest, and
   never the window you talk to it from. When that cannot be told apart, it gets nothing
 - "Open Notepad" could put new text into a note from before. It now starts an empty one
