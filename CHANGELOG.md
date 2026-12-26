@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The same window sets up regular jobs, shows what they found, and shows what Orvima remembers about you
 - A short setup the first time you open Orvima Chat: add a free AI key, choose the voice, try a first job
 - The same setup in the phone app: an AI key, the permissions, its voice with a test call, and a practice question
+- The phone app speaks with a deep voice of its own, made on the phone, once you fetch it (145 MB). Searching, opening apps
+  and showing the way need no screen permission, and it does what you tell it by voice
 - Orvima as a laptop app for Windows: its own window, an icon by the clock, and an installer that needs neither Python nor
   an administrator (`packaging/laptop`). Every action on its server needs a password made for that run
 - `orvima serve` now opens Orvima Chat. The control page has moved from `/` to `/control`
@@ -58,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The stop: button words in many more languages, drawings without words, buttons that changed after being read, the
   Delete key, script and `data:` addresses, phone addresses that call or message, and video addresses read as options
 - The saved mail password is sent to your own mail server only, and is not shown with a question
+- The phone app never says it did something it did not do, shows you how when you ask in any words, and says so when the
+  phone itself switches its permission off in the middle of a job
 - A yes always counts, also when it comes at once or the computer is slow to write it down
 - The phone app rings and vibrates for a call by itself. Some phones silence calls from apps that are not from a store
 - The phone app needs only an AI key: it knows the service from it, says plainly what is missing, and never guesses an
