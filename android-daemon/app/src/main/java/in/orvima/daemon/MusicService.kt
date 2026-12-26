@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -14,7 +15,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -31,7 +35,12 @@ class MusicService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val web = DefaultHttpDataSource.Factory().setUserAgent(Music.AGENT).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(10_000)
-        val made = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, web)))
+        // The sun dances to what goes to the speaker.
+        val heard = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).setAudioProcessors(arrayOf(Beat.tee())).build()
+        }
+        val made = ExoPlayer.Builder(this, heard).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, web)))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true) // the earphones were pulled out
             .setWakeMode(C.WAKE_MODE_NETWORK).build()
@@ -42,7 +51,10 @@ class MusicService : MediaSessionService() {
 
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 failures = 0.takeIf { reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK } ?: failures
-                now?.let { song -> thread { Music.played(song) } }
+                now?.let { song -> thread {
+                    Music.remember(this@MusicService, song)
+                    Music.played(song)
+                } }
             }
 
             // A station can be off the air. The next one is tried, but not all of them.
@@ -55,6 +67,7 @@ class MusicService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) failures = 0
+                SystemClock.uptimeMillis().let { if (isPlaying) Beat.now.goOn(it) else Beat.now.hold(it) }
             }
         })
         player = made
@@ -92,6 +105,9 @@ class MusicService : MediaSessionService() {
         val watchers = mutableSetOf<() -> Unit>()
 
         val now: Song? get() = player?.currentMediaItem?.mediaId?.let { id -> queue.firstOrNull { it.id == id } }
+
+        /** What is on now and what comes after it. */
+        val coming: List<Song> get() = now?.let { queue.drop(queue.indexOf(it)) }.orEmpty()
 
         /** Something went wrong and it isn't trying any more. */
         val broken get() = player?.playerError != null

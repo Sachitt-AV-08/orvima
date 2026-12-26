@@ -260,7 +260,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
     async def voice_transcribe_proxy(
         request: Request,
         file: UploadFile = File(...),  # noqa: B008
-        language: str = Form("en"),
+        language: str = Form("auto"),
     ) -> dict:
 
         http, worker = _voice_client(request, 120.0)
@@ -307,7 +307,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
     async def voice_converse_stream_proxy(
         request: Request,
         file: UploadFile = File(...),  # noqa: B008
-        language: str = Form("en"),
+        language: str = Form("auto"),
         speaker_profile: str = Form("orvima_core"),
         history: str = Form("[]"),
         mode: str = Form("chat"),
@@ -482,7 +482,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
     async def voice_converse_proxy(
         request: Request,
         file: UploadFile = File(...),  # noqa: B008
-        language: str = Form("en"),
+        language: str = Form("auto"),
         speaker_profile: str = Form("orvima_core"),
         history: str = Form("[]"),
         mode: str = Form("chat"),

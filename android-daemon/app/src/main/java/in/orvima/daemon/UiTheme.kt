@@ -375,6 +375,22 @@ class VectorIconView(
                 path.lineTo(x(18f), y(7f))
                 canvas.drawPath(path, strokePaint)
             }
+            "find" -> {
+                canvas.drawCircle(x(10.5f), y(10.5f), s * .27f, strokePaint)
+                canvas.drawLine(x(15.5f), y(15.5f), x(20.5f), y(20.5f), strokePaint)
+            }
+            "queue" -> {
+                canvas.drawLine(x(3.5f), y(6f), x(20.5f), y(6f), strokePaint)
+                canvas.drawLine(x(3.5f), y(12f), x(12f), y(12f), strokePaint)
+                canvas.drawLine(x(3.5f), y(18f), x(12f), y(18f), strokePaint)
+                path.reset()
+                path.moveTo(x(17.5f), y(10.5f))
+                path.lineTo(x(17.5f), y(19.5f))
+                path.moveTo(x(14.5f), y(16.5f))
+                path.lineTo(x(17.5f), y(19.5f))
+                path.lineTo(x(20.5f), y(16.5f))
+                canvas.drawPath(path, strokePaint)
+            }
             "close" -> {
                 canvas.drawLine(x(6f), y(6f), x(18f), y(18f), strokePaint)
                 canvas.drawLine(x(18f), y(6f), x(6f), y(18f), strokePaint)

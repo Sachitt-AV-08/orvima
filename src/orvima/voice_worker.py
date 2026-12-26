@@ -73,7 +73,7 @@ def _turns(history: str) -> list[dict]:
     ]
 
 
-def turn(raw: bytes, *, language: str = "en", history: str = "[]", provider: str = "auto", api_key: str = "",
+def turn(raw: bytes, *, language: str = "auto", history: str = "[]", provider: str = "auto", api_key: str = "",
          saved_keys: bool = False, heard: tuple[str, float] | None = None) -> Iterator[str]:
     """One turn of a call, a line of JSON for each thing as it happens.
 
@@ -130,7 +130,7 @@ def make_app() -> FastAPI:
         return {"ok": True}
 
     @app.post("/voice/transcribe")
-    def transcribe(file: UploadFile = File(...), language: str = Form("en")) -> dict:  # noqa: B008
+    def transcribe(file: UploadFile = File(...), language: str = Form("auto")) -> dict:  # noqa: B008
         text, took = _hear(file.file.read(), language)
         return {"ok": True, "text": text, "latency_ms": round(took, 1)}
 
@@ -142,7 +142,7 @@ def make_app() -> FastAPI:
     @app.post("/voice/converse/stream")
     def converse(
         file: UploadFile = File(...),  # noqa: B008
-        language: str = Form("en"),
+        language: str = Form("auto"),
         history: str = Form("[]"),
         provider: str = Form("auto"),
         api_key: str = Form(""),

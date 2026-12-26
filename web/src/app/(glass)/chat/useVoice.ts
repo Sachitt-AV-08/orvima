@@ -136,7 +136,7 @@ export function useVoice({
     const form = new FormData();
     const type = mediaRecorderRef.current?.mimeType || "audio/webm";
     form.append("file", new Blob(chunksRef.current, { type }), `wispr_mic.${type.includes("mp4") ? "m4a" : "webm"}`);
-    form.append("language", "en");
+    form.append("language", "auto");
     const words = fetch(`${backendUrl.replace(/\/+$/, "")}/api/voice/transcribe`, {
       method: "POST",
       headers: orvimaApiKey.trim() ? { "X-API-Key": orvimaApiKey.trim() } : {},
@@ -250,7 +250,7 @@ export function useVoice({
 
         const form = new FormData();
         form.append("file", blob, `wispr_mic.${ext}`);
-        form.append("language", "en");
+        form.append("language", "auto");
 
         if (voiceModeRef.current === "dictate") {
           const res = await fetch(`${base}/api/voice/transcribe`, {

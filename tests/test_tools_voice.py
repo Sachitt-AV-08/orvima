@@ -280,6 +280,46 @@ def test_the_language_is_recognised_when_none_is_given(monkeypatch):
     assert asked == [None, "en"]
 
 
+@pytest.mark.parametrize(
+    ("heard", "sure", "again"),
+    [("te", 0.9, False), ("te", 0.4, True), ("en", 0.3, False), ("cy", 0.95, True), ("nn", 0.5, True)],
+)
+def test_a_language_it_is_not_sure_of_is_taken_as_english(monkeypatch, heard, sure, again):
+    """English with an accent, or two words of it, is often taken for something else."""
+    asked: list = []
+
+    class _Model:
+        def transcribe(self, _audio, **kw):
+            asked.append(kw["language"])
+            code = kw["language"] or heard
+            return iter([SimpleNamespace(text=f"in {code}")]), SimpleNamespace(language=code, language_probability=sure)
+
+    monkeypatch.setattr(voice_call, "_get_whisper_model", _Model)
+    monkeypatch.setattr(voice_call, "_record_audio", lambda duration=5.0: np.full(1600, 0.3, np.float32))
+    said = voice.voice_listen(1)
+    assert asked == ([None, "en"] if again else [None])
+    assert (said["language"], said["text"]) == (("en", "in en") if again else (heard, f"in {heard}"))
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Good evening. It is seven.", "en"), ("", "en"), ("123 — ok!", "en"), ("శుభ సాయంత్రం", "te"), ("नमस्ते, यह ओर्विमा है।", "hi"),
+        ("வணக்கம்", "ta"), ("ನಮಸ್ಕಾರ", "kn"), ("നമസ്കാരം", "ml"), ("নমস্কার", "bn"), ("નમસ્તે", "gu"),
+        ("YouTube తెరుస్తున్నాను", "te"),
+    ],
+)
+def test_the_language_to_speak_is_told_by_its_letters(text, code):
+    assert voice.language_of(text) == code
+    voices = voice._voices_for(text, "vision")
+    assert voices
+    if code == "en":
+        assert voices == [voice._EDGE_VOICES["vision"]]
+    else:
+        assert voices[-1].startswith(f"{code}-IN")
+        assert (voices[0] == voice._VISION_ABROAD) == (code in voice._OWN_VOICE_FIRST)
+
+
 @pytest.mark.parametrize("duration", [0, -1, 301, "five", None])
 def test_an_impossible_listening_time_is_refused(duration):
     assert "between 0 and 300" in voice.voice_listen(duration)["error"]

@@ -142,10 +142,23 @@ def _transcribe(audio: np.ndarray, sample_rate: int = 16000, language: str = "en
     return _transcribe_with_language(audio, language)[0]
 
 
+# English, the languages of India that Orvima has a voice for, and a few more that it hears well.
+_SPOKEN = {"en", "hi", "te", "ta", "kn", "ml", "bn", "mr", "gu", "ur", "pa", "es", "fr", "de", "it", "pt", "ja", "ko", "zh", "ar", "ru"}
+
+
 def _transcribe_with_language(audio: np.ndarray, language: str = "", hotwords: str = "Orvima") -> tuple[str, str]:
-    segments, info = _get_whisper_model().transcribe(
-        audio, language=language or None, beam_size=1, vad_filter=True, hotwords=hotwords
-    )
+    def hear(which: str) -> tuple:
+        return _get_whisper_model().transcribe(
+            audio, language=which or None, beam_size=1, vad_filter=True, hotwords=hotwords
+        )
+
+    segments, info = hear(language)
+    # A few English words with an accent can pass for anything. Unless it is sure, or it is a language that Orvima
+    # answers in, it is taken as English.
+    if not language and getattr(info, "language", "") != "en" and (
+        info.language not in _SPOKEN or getattr(info, "language_probability", 1.0) < 0.6
+    ):
+        segments, info = hear("en")
     return " ".join(seg.text.strip() for seg in segments).strip(), str(getattr(info, "language", language) or "")
 
 

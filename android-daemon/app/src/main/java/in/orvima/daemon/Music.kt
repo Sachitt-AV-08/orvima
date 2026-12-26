@@ -123,6 +123,15 @@ object Music {
         return !had
     }
 
+    /** The last one played, to carry on with. */
+    fun remember(context: Context, song: Song) = kept(context).edit().putString("last", song.json().toString()).apply()
+
+    fun last(context: Context): Song? = try {
+        kept(context).getString("last", null)?.let { Song.read(JSONObject(it)) }
+    } catch (_: org.json.JSONException) {
+        null
+    }
+
     fun time(seconds: Int) = "%d:%02d".format(java.util.Locale.US, seconds / 60, seconds % 60)
 }
 

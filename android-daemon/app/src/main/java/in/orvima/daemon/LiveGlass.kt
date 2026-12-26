@@ -97,6 +97,13 @@ class Sky(private val context: Context, val evening: Boolean) {
         glide(420f, x, toX, y, toY, veil, if (sunUp) 1f else 0f)
     }
 
+    /** Where Orvima's own sun stands on the screen, the sky keeps only a breath of its light and its path on the water. */
+    fun under(x: Float, y: Float, veil: Float, ms: Float) {
+        still?.sunUp = false
+        still?.veil = veil
+        if (live && goal != Triple(x, y, veil)) glide(ms, this.x, x, this.y, y, veil, 0f, .3f)
+    }
+
     /** By day the sun comes up out of the sea; in the evening it comes down to where it stays. */
     fun open(veil: Float) {
         if (live) glide(MoveLogic.TURN_MS, if (evening) .6f else .7f, .84f, if (evening) -.2f else .98f, .17f, veil, 1f)
@@ -120,7 +127,7 @@ class Sky(private val context: Context, val evening: Boolean) {
         }
     }
 
-    private fun glide(ms: Float, fromX: Float, toX: Float, fromY: Float, toY: Float, toVeil: Float, toDisc: Float) {
+    private fun glide(ms: Float, fromX: Float, toX: Float, fromY: Float, toY: Float, toVeil: Float, toDisc: Float, toGlow: Float = 1f) {
         moving?.drop()
         goal = Triple(toX, toY, toVeil)
         val veil0 = veil
@@ -136,7 +143,7 @@ class Sky(private val context: Context, val evening: Boolean) {
             y = fromY + (toY - fromY) * f
             veil = veil0 + (toVeil - veil0) * f
             disc = disc0 + (toDisc - disc0) * f
-            glow = glow0 + (1f - glow0) * f
+            glow = glow0 + (toGlow - glow0) * f
             night = night0 + (dark - night0) * f
             glass = glass0 + (dark - glass0) * f
             changed()
