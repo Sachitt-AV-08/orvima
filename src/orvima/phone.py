@@ -44,77 +44,114 @@ PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>orvima &middot; approvals</title>
+<link rel="stylesheet" href="/glass/fonts.css">
 <style>
+  /* The same glass as Orvima Chat, drawn here so the page still needs nothing from anywhere else.
+     The font is Orvima's own and optional. */
   :root {
-    --bg: #0e1116; --card: #161b22; --line: #262d38; --ink: #e6edf3;
-    --dim: #8b949e; --ok: #3fb950; --no: #f85149; --warn: #d29922;
+    --ink: #06282c; --dim: #2f5a5f; --line: #06282c2e; --card: #ffffffb8; --edge: #ffffffe0; --field: #ffffff;
+    --ok: #0a6b72; --ok-ink: #ffffff; --no: #ffffff; --no-ink: #06282c; --warn: #ffdf6b; --bad: #b83112;
+      --alert: #8a2a10;
+    --sky: linear-gradient(#a9dedd, #dff2f0 46%, #f3faf6 62%); --water: linear-gradient(#7fc8c8, #2f9aa0);
+    --sun: radial-gradient(circle at 50% 32%, #ffc14d, #ff7440 62%, #f8552a); --glow: #ff94487a;
   }
-  @media (prefers-color-scheme: light) {
+  @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #f6f8fa; --card: #ffffff; --line: #d0d7de; --ink: #1f2328;
-      --dim: #57606a; --ok: #1a7f37; --no: #cf222e; --warn: #9a6700;
+      --ink: #eef6f3; --dim: #a9c6c9; --line: #ffffff2b; --card: #0c2c35d9; --edge: #ffffff30; --field: #08222a;
+      --ok: #ffdf6b; --ok-ink: #06282c; --no: #17414b; --no-ink: #eef6f3; --alert: #ffc9a8;
+      --sky: linear-gradient(#04161f, #0b2f3a 60%, #14434d); --water: linear-gradient(#0c333d, #04161f);
+      --sun: radial-gradient(circle at 42% 36%, #ffffff, #dfeae6 60%, #b9cfcd); --glow: #dff2f052;
     }
   }
   * { box-sizing: border-box; }
+  html { min-height: 100%; background: var(--sky) fixed; }
   body {
-    margin: 0; background: var(--bg); color: var(--ink);
-    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-    padding: env(safe-area-inset-top) 1rem 2rem;
-    max-width: 34rem; margin-inline: auto;
+    margin: 0; color: var(--ink); min-height: 100vh; min-height: 100dvh;
+    font: 16px/1.5 Geologica, system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: env(safe-area-inset-top) 1.1rem 7rem;
+    max-width: 36rem; margin-inline: auto; -webkit-font-smoothing: antialiased;
   }
-  h1 { font-size: 1.1rem; margin: 1.25rem 0 .25rem; letter-spacing: .01em; }
-  h1 span { color: var(--dim); font-weight: 400; }
-  #gate { font-size: .8rem; color: var(--dim); margin-bottom: 1rem; }
-  #gate.bad { color: var(--warn); }
+  .sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .sky i { position: absolute; display: block; }
+  .sun { width: 200px; height: 200px; right: max(-46px, calc(50vw - 21rem)); top: 26px; border-radius: 50%;
+         background: var(--sun); box-shadow: 0 0 90px 34px var(--glow); }
+  .water { left: -10%; right: -10%; bottom: 0; height: 13vh; background: var(--water);
+    border-radius: 50% 50% 0 0 / 34px 34px 0 0; }
+  .ridges { inset: 0; background: repeating-linear-gradient(90deg, #ffffff38 0 1px, #ffffff12 1px 9px,
+    #06282c0d 17px 18px); }
+  header { display: flex; align-items: center; gap: .6rem; margin: 1.35rem 0 0; font-size: 1.15rem;
+    font-weight: 500; }
+  header svg { width: 1.7rem; height: 1.7rem; flex: none; }
+  h1 { font-size: 2.1rem; line-height: 1.08; letter-spacing: -.035em; font-weight: 500; margin: 1.6rem 0 .5rem;
+       max-width: 11em; text-wrap: balance; }
+  h1 span { display: block; }
+  #gate { font-size: .95rem; color: var(--dim); margin-bottom: 1.4rem; }
+  #gate.bad { color: var(--alert); font-weight: 600; }
   form#auth { margin: 1rem 0; display: flex; gap: .5rem; }
   input {
-    flex: 1; padding: .7rem .8rem; font-size: 1rem; border-radius: 8px;
-    border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    flex: 1; min-width: 0; padding: .7rem 1rem; font-size: 1rem; border-radius: 16px;
+    border: 1.5px solid var(--line); background: var(--field); color: var(--ink);
   }
   button {
-    font: inherit; font-weight: 600; padding: .8rem 1.1rem; border-radius: 8px;
-    border: 1px solid var(--line); background: var(--card); color: var(--ink);
-    cursor: pointer; min-height: 48px;
+    font: inherit; font-weight: 600; padding: .8rem 1.1rem; border-radius: 18px;
+    border: 1.5px solid var(--line); background: var(--field); color: var(--ink);
+    cursor: pointer; min-height: 56px;
   }
-  button.primary { background: var(--ok); border-color: var(--ok); color: #fff; }
-  button.danger  { background: var(--no);  border-color: var(--no);  color: #fff; }
+  button.primary { background: var(--ok); border-color: var(--ok); color: var(--ok-ink); }
+  button.danger  { background: var(--no); color: var(--no-ink); }
   button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid #ff7440; outline-offset: 3px; }
   .card {
-    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-    padding: 1rem; margin-bottom: .85rem;
+    background: var(--card); border: 1px solid var(--edge); border-radius: 28px;
+    -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3);
+    box-shadow: inset 0 1px 0 var(--edge), 0 18px 44px #04363c29;
+    padding: 1.25rem 1.25rem 1.35rem; margin-bottom: 1rem;
   }
-  /* Light text on the saturated badge, not dark. The badge is a small block of
-     colour with small bold text on it, so the pairing has to clear a real
-     contrast ratio to be readable on a phone in daylight. */
+  /* The badge is a small block of colour with small bold text on it, so the pairing
+     has to clear a real contrast ratio to be readable on a phone in daylight. */
   .risk {
-    display: inline-block; font-size: .7rem; font-weight: 700; letter-spacing: .06em;
-    text-transform: uppercase; padding: .25rem .5rem; border-radius: 4px;
-    background: var(--warn); color: #fff; margin-bottom: .5rem;
+    display: inline-block; font-size: .85rem; font-weight: 600;
+    padding: .22rem .75rem; border-radius: 99px;
+    background: var(--warn); color: #06282c; margin-bottom: .7rem;
   }
-  .risk.destructive { background: var(--no); color: #fff; }
-  .tool { font-family: ui-monospace, "Cascadia Code", monospace; font-size: .9rem; }
-  .why { color: var(--dim); font-size: .9rem; margin: .4rem 0 0; }
-  dl { margin: .6rem 0 0; font-size: .88rem; display: grid; gap: .3rem; }
-  dt { color: var(--dim); font-size: .72rem; text-transform: uppercase;
-       letter-spacing: .06em; margin-top: .35rem; }
-  dd { margin: 0; word-break: break-all; font-family: ui-monospace, monospace; }
-  dd.quote { font-family: inherit; font-weight: 600; }
-  img.frame { width: 100%; border-radius: 8px; border: 1px solid var(--line);
-              margin-top: .6rem; display: block; }
-  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-top: 1rem; }
-  .ttl { font-size: .78rem; color: var(--dim); margin: .55rem 0 0;
-         font-family: ui-monospace, "Cascadia Code", monospace; }
-  .ttl.soon { color: var(--warn); }
-  .ttl.gone { color: var(--no); }
-  .empty { color: var(--dim); text-align: center; padding: 2.5rem 0; }
-  .note { font-size: .8rem; color: var(--dim); margin-top: 1.5rem;
-          border-top: 1px solid var(--line); padding-top: .9rem; }
-  .locked { border-left: 3px solid var(--warn); padding-left: .8rem; color: var(--dim); }
+  .risk.destructive { background: var(--bad); color: #fff; }
+  h2 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -.02em; font-weight: 500; margin: 0;
+    overflow-wrap: anywhere; text-wrap: balance; }
+  .why { margin: .5rem 0 0; }
+  .why::first-letter { text-transform: uppercase; }
+  dl { margin: 1rem 0 0; font-size: .95rem; display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr;
+    gap: .35rem 1rem;
+       border-top: 1px solid var(--line); padding-top: .85rem; }
+  dt { color: var(--dim); overflow-wrap: anywhere; }
+  dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 12rem;
+    overflow-y: auto; }
+  dd.quote { font-weight: 600; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; margin-top: 1.15rem; }
+  .ttl { font-size: .9rem; color: var(--dim); margin: .9rem 0 0; font-variant-numeric: tabular-nums; }
+  .ttl.soon, .ttl.gone { color: var(--alert); font-weight: 600; }
+  .empty { padding: 1.6rem 1.4rem; margin: 0; font-size: 1.2rem; }
+  .empty small { display: block; font-size: 1rem; color: var(--dim); margin-top: .3rem; }
+  .note { font-size: .95rem; color: var(--dim); margin: 1.3rem .2rem 0; }
+  .locked { background: var(--card); border: 1px solid var(--edge); border-radius: 22px; padding: 1rem 1.2rem; }
   [hidden] { display: none !important; }
+  @media (max-width: 700px) {
+    .sun { width: 128px; height: 128px; right: -40px; top: -22px; box-shadow: 0 0 60px 20px var(--glow); }
+    h1 { max-width: 7.6em; }
+  }
+  @media (prefers-reduced-transparency: reduce) { .card, .locked { background: var(--field);
+    backdrop-filter: none; } }
 </style>
 </head>
 <body>
-<h1>orvima <span>&middot; approvals</span></h1>
+<div class="sky" aria-hidden="true"><i class="sun"></i><i class="water"></i><i class="ridges"></i></div>
+<header>
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M13.6 3.6A8.6 8.6 0 1 0 20.4 10.4" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+    <circle cx="18.6" cy="5.4" r="2.5" fill="#ff7440"/>
+  </svg>
+  Orvima
+</header>
+<h1>You have the last word</h1>
 <div id="gate">connecting&hellip;</div>
 
 <form id="auth" hidden>
@@ -133,8 +170,7 @@ PAGE = """<!doctype html>
 <div id="queue"></div>
 
 <p class="note">
-  Held here, not approved by reflex. If an approval looks wrong, deny it and look
-  at the page.
+  No answer counts as no. If a question looks wrong, deny it and look at the page it came from.
 </p>
 
 <script>
@@ -202,6 +238,35 @@ PAGE = """<!doctype html>
     return res.json();
   }
 
+  // What is being asked, as a person would say it. The words on the element come from the page itself
+  // when there are any, and from the AI only when there are not.
+  const ASKS = {
+    mail_send: "Send this email?", whatsapp_send: "Send this WhatsApp message?",
+      whatsapp_react: "React to this WhatsApp message?",
+    voice_call_phone: "Call this phone number?", voice_listen: "Turn on the microphone?",
+      voice_call_listen: "Turn on the microphone?",
+    voice_call_local: "Turn on the microphone and talk?", voice_call_answer: "Turn on the microphone and talk?",
+    voice_call_record: "Record from the microphone?", browse_navigate: "Open this address?",
+      browse_open_tab: "Open this address?",
+    android_open_url: "Open this address on the phone?", browse_eval: "Run code on this page?",
+      browse_upload: "Upload this file?",
+  };
+  function question(request, detail) {
+    const a = request.args || {}, tool = String(request.tool || "");
+    if (Object.hasOwn(ASKS, tool)) return ASKS[tool];
+    const on = detail.element && (detail.element.label || detail.element.text);
+    const short = (v) => { const t = String(v).trim(); return t.length > 70 ? t.slice(0, 69) + "\u2026" : t; };
+    const said = on || a.target_label;
+    if (/(_click|_tap|_long_press|_tap_xy|_download)$/.test(tool)) return said
+      ? "Press \u201c" + short(said) + "\u201d?" : "Press something without a name?";
+    if (/(_press|_key|_hotkey)$/.test(tool)) return "Press the keys \u201c" + short(a.keys || a.key || "?")
+      + "\u201d?";
+    if (/_type$/.test(tool)) return "Type this and press Enter?";
+    if (/(_open|_open_app)$/.test(tool)) return "Open \u201c"
+      + short(a.target || a.package_or_name || a.app || a.name || "a program") + "\u201d?";
+    return "Allow this step: " + tool.replace(/^(browse|desktop|android)_/, "").replace(/_/g, " ") + "?";
+  }
+
   function field(dl, label, value, quote) {
     if (value === undefined || value === null || value === "") return;
     dl.appendChild(node("dt", null, label));
@@ -212,8 +277,10 @@ PAGE = """<!doctype html>
     const card = node("div", "card");
     const detail = request.detail || {};
 
-    card.appendChild(node("div", "risk " + (request.risk === "destructive" ? "destructive" : ""), request.risk));
-    card.appendChild(node("div", "tool", request.tool));
+    card.appendChild(node("div", "risk " + (request.risk === "destructive" ? "destructive" : ""),
+      request.risk === "destructive" ? "Destructive: cannot be undone" : "Needs your yes"));
+    card.appendChild(node("h2", null, question(request, detail)));
+    if (request.reason) card.appendChild(node("p", "why", request.reason));
 
     const dl = node("dl");
     // The page and the element, in that order: what am I on, and what is it
@@ -224,12 +291,12 @@ PAGE = """<!doctype html>
       field(dl, "element", detail.element.label || detail.element.text, true);
       field(dl, "role", [detail.element.tag, detail.element.role].filter(Boolean).join(" · "));
     }
-    field(dl, "arguments", Object.keys(request.args || {}).length
-      ? Object.entries(request.args).map(([k, v]) => k + "=" + JSON.stringify(v)).join("  ")
-      : null);
+    // Everything the AI gave, one line each, so an address or an amount is not lost in a row of code.
+    for (const [k, v] of Object.entries(request.args || {})) {
+      field(dl, k.replace(/_/g, " "), typeof v === "string" ? v : JSON.stringify(v));
+    }
+    field(dl, "step", request.tool);
     card.appendChild(dl);
-
-    if (request.reason) card.appendChild(node("p", "why", request.reason));
 
     // How long this decision is still answerable. A queued approval that has
     // already outlived its deadline cannot be approved - the gate drops it and
@@ -287,10 +354,16 @@ PAGE = """<!doctype html>
         ? payload.approval_ttl
         : null;
       gate.textContent = unavailable
-        ? "gate unavailable - every action needs a human"
-        : ("gate " + (payload.mode || "off") + " · " + status);
+        ? "The stop is unavailable, so every step waits for you"
+        : status === "on"
+          ? "The stop is on" + (payload.mode && payload.mode !== "off" ? " (" + payload.mode + " mode)" : "")
+          : "The stop is " + (status === "?" ? "not answering" : status);
       gate.className = unavailable ? "bad" : "";
     }
+
+    // The tab says how many are waiting. It still starts with the name Orvima knows this page by.
+    const waiting = (payload.approvals || []).length;
+    document.title = "orvima \u00b7 approvals" + (waiting ? " (" + waiting + ")" : "");
 
     const queue = el("queue");
     queue.textContent = "";
@@ -298,7 +371,9 @@ PAGE = """<!doctype html>
     if (payload.approvals && payload.approvals.length) {
       for (const request of payload.approvals) queue.appendChild(card(request));
     } else {
-      queue.appendChild(node("p", "empty", "Nothing waiting."));
+      const empty = node("p", "card empty", "Nothing waiting.");
+      empty.appendChild(node("small", null, "When your AI wants to send, pay, delete or listen, it asks here."));
+      queue.appendChild(empty);
     }
 
     // The token field and the explanatory note are complementary: a loopback

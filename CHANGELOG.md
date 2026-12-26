@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A cancelled run stays cancelled when you ask for something new. One session does one thing at a time
 - Chat says in plain words why the AI did not answer, instead of stopping without a word
 - An AI has to ask before it turns on the microphone, and before it presses `#`, which deletes in Gmail
+- The page where you answer another AI asks in plain words, has the glass look by day and night, and shows in its tab how many questions wait
 - The phone's own stop knows the same words as the laptop's, and refuses a swipe that stays in place
 - A busy port, a second copy, no browser and no microphone are said in words, with what to do
 - A model set with `ORVIMA_LLM_BASE` needs no key and is used before online ones, in chat, calls and meetings too
