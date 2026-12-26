@@ -5,6 +5,24 @@ All notable changes to Orvima will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `orvima proxy --watch`: a page where you approve what the proxy holds. Before, nobody could
+
+### Fixed
+- The stop: button words in many more languages, drawings without words, buttons that changed after being read, the
+  Delete key, script and `data:` addresses, phone addresses that call or message, and video addresses read as options
+- The saved mail password is sent to your own mail server only, and is not shown with a question
+- A cancelled run stays cancelled when you ask for something new. One session does one thing at a time
+- Chat says in plain words why the AI did not answer, instead of stopping without a word
+- A busy port, a second copy, no browser and no microphone are said in words, with what to do
+- A model set with `ORVIMA_LLM_BASE` needs no key and is used before online ones, in chat, calls and meetings too
+- `orvima proxy` works with servers that report progress, with npx on Windows and with every alphabet
+- A PC that reconnects stays connected, and a guest cannot join under the name of your phone or PC
+- `orvima.saas_api` no longer lets other websites or computers start browsers without `ORVIMA_API_TOKEN`
+- Sound files and downloads never replace a file that is already there
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

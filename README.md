@@ -225,7 +225,7 @@ Run `orvima --help` to see every command. The main ones:
 - `orvima bench` - measure agent-loop task pass rate (no browser).
 - `orvima doctor` - health check for browser, profile, port, LLM, MCP.
 
-Global flags work with any subcommand. `--headless` is CI/pod-friendly. `ORVIMA_ATTACH_TAB` names a single browser tab to avoid CDP handshake stalls on busy profiles.
+Global flags go before the command: `orvima --headless run "goal"`. `--headless` is CI/pod-friendly. `ORVIMA_ATTACH_TAB` names a single browser tab to avoid CDP handshake stalls on busy profiles.
 
 ## Several models, several tasks
 
