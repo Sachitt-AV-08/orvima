@@ -149,6 +149,7 @@ class MainActivity : Activity(), UnderSky {
     private lateinit var brainUrlInput: EditText
     private lateinit var brainModelInput: EditText
     private lateinit var brainKeyInput: EditText
+    private var keyShown = ""
 
     private val statusTicker = object : Runnable {
         override fun run() {
@@ -397,6 +398,12 @@ class MainActivity : Activity(), UnderSky {
         super.onStart()
         OrvimaColors.use(isEvening())
         visible = true
+        // The setup may have just saved a key.
+        val key = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getString("brain_key", "").orEmpty()
+        if (key != keyShown) {
+            keyShown = key
+            brainKeyInput.setText(key)
+        }
         renderChatMessages(quiet = true)
         moveSwitch?.invoke()
         OrvimaAccessibilityService.screenOpened(this)
@@ -435,6 +442,12 @@ class MainActivity : Activity(), UnderSky {
     private fun openAsAsked(intent: Intent?, was: String? = null) {
         selectTab(WaysIn.back(was, intent?.getStringExtra("tab"), intent?.getStringExtra("pass")))
         // A shortcut's own extras are always text.
+        intent?.getStringExtra("ask")?.takeIf { intent.getStringExtra("pass") == WaysIn.pass }?.let {
+            intent.removeExtra("ask")
+            setWhere(true)
+            chatInputRef?.setText(it)
+            chatInputRef?.setSelection(it.length)
+        }
         val type = intent?.getBooleanExtra("type", false) == true || intent?.getStringExtra("type") == "true"
         val box = chatInputRef
         if (!type || activeTab != "chat" || box == null) return
@@ -605,8 +618,10 @@ class MainActivity : Activity(), UnderSky {
         })
         val prefs = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
         val linked = OrvimaAccessibilityService.instance != null
-        if (!linked) {
-            box.addView(offer("Let Orvima use this phone", "It asks before it sends, pays or deletes") { selectTab("settings") })
+        if (!Brain.ready(prefs.getString("brain_key", "").orEmpty(), prefs.getString("brain_url", "").orEmpty())) {
+            box.addView(offer("Give Orvima a mind", "One free AI key, and it can do jobs in your apps") { openSetup(0) })
+        } else if (!linked) {
+            box.addView(offer("Let Orvima use this phone", "It asks before it sends, pays or deletes") { openSetup(1) })
         } else if (!prefs.getBoolean("sun_on", false)) {
             box.addView(offer("Keep the sun on the screen", "Leave Orvima and it stays, to talk, show and draw") {
                 prefs.edit().putBoolean("sun_on", true).apply()
@@ -675,6 +690,8 @@ class MainActivity : Activity(), UnderSky {
         setOnClickListener { press() }
     }
 
+    private fun openSetup(step: Int) = startActivity(Intent(this, SetupActivity::class.java).putExtra(SetupActivity.STEP, step))
+
     private fun setWhere(phone: Boolean) {
         onPhone = phone
         whereRefs.forEachIndexed { index, choice -> choice.isSelected = (index == 0) == phone }
@@ -693,6 +710,9 @@ class MainActivity : Activity(), UnderSky {
         if (svc == null) {
             answer.content = "I can't use this phone yet. Turn on “See the screen and press things” in Settings, then ask me again. " +
                 "Or pick “Answer” below, to only get an answer."
+        } else if (!Brain.ready(brainKeyInput.text.toString(), brainUrlInput.text.toString()) && Brain.appToOpen(text) == null) {
+            answer.content = Brain.why(Brain.NotSet())
+            openSetup(0)
         } else if (svc.taskRunning) {
             answer.content = "I'm still on the last task. Stop it in the Phone tab first."
         } else {
@@ -724,6 +744,8 @@ class MainActivity : Activity(), UnderSky {
         for (m in chatHistory.dropLast(1).takeLast(12)) {
             msgsJson.put(JSONObject().put("role", m.role).put("content", m.content))
         }
+        // With a key of one's own the question goes straight to that service, and nothing passes Orvima's server.
+        val direct = base == "https://api.orvima.in" && Brain.home(providerKey) != null
         val payload = JSONObject()
             .put("messages", msgsJson)
             .put("provider", "auto")
@@ -738,7 +760,20 @@ class MainActivity : Activity(), UnderSky {
                 if (providerKey.isNotBlank()) {
                     reqBuilder.header("X-Provider-Key", providerKey.trim())
                 }
-                http.newCall(reqBuilder.build()).execute().use { resp ->
+                if (direct) {
+                    val before = (0 until msgsJson.length()).joinToString("\n") {
+                        val said = msgsJson.getJSONObject(it)
+                        (if (said.getString("role") == "user") "Person: " else "Orvima: ") + said.getString("content")
+                    }
+                    sb.append(
+                        Brain.ask(
+                            http, providerKey, "", brainModelInput.text.toString(),
+                            "You are Orvima, a calm and capable assistant on the person's phone. Answer the person's last message " +
+                                "in plain words, shortly, with no headings. You can only talk here; to do jobs in apps they choose “Do it”.",
+                            before, "", asJson = false,
+                        ).trim().removePrefix("Orvima:").trim(),
+                    )
+                } else http.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                     val stream = resp.body?.byteStream() ?: throw IllegalStateException("Empty stream")
                     val reader = BufferedReader(InputStreamReader(stream))
@@ -789,7 +824,7 @@ class MainActivity : Activity(), UnderSky {
                 }
             } catch (exc: Exception) {
                 uiHandler.post {
-                    val errText = "Could not reach $base (${exc.message}). Check Settings or your internet."
+                    val errText = if (direct) Brain.why(exc) else "I couldn't get an answer. Check your internet, or the address in Settings."
                     asstMsg.content = errText
                     asstMsg.meta = "offline"
                     chatStreaming = false
@@ -987,12 +1022,9 @@ class MainActivity : Activity(), UnderSky {
         val savedChatApi = prefs.getString("chat_api_url", defaultApi) ?: defaultApi
 
         chatApiInput = cleanInput("Address for chat ($defaultApi)", savedChatApi)
-        brainUrlInput = cleanInput(
-            "Address of the AI for phone tasks",
-            prefs.getString("brain_url", "http://192.168.31.32:8765/v1") ?: "http://192.168.31.32:8765/v1",
-        )
+        brainUrlInput = cleanInput("Address of your own AI (blank if you use a key)", prefs.getString("brain_url", "") ?: "")
         brainModelInput = cleanInput("Model (blank picks one)", prefs.getString("brain_model", "") ?: "")
-        brainKeyInput = cleanInput("Your AI key (optional)", prefs.getString("brain_key", "") ?: "", password = true)
+        brainKeyInput = cleanInput("Your AI key", prefs.getString("brain_key", "") ?: "", password = true)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1801,6 +1833,8 @@ class MainActivity : Activity(), UnderSky {
             settingsWrap.addView(row)
         }
 
+        settingsWrap.addView(sectionLabel("The setup"))
+        settingsWrap.addView(offer("Go through the setup again", "The AI key, permissions, voice and a test call") { openSetup(0) })
         settingsWrap.addView(sectionLabel("The AI it uses"))
         val serverCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1833,8 +1867,8 @@ class MainActivity : Activity(), UnderSky {
         settingsWrap.addView(serverCard)
 
         val isEmu = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") || Build.MODEL.contains("sdk_gphone")
-        val defaultWs = if (isEmu) "ws://10.0.2.2:8301" else "wss://api.orvima.in"
-        val serverInput = cleanInput("Your computer's address ($defaultWs)", prefs.getString("server_url", defaultWs) ?: defaultWs)
+        val defaultWs = if (isEmu) "ws://10.0.2.2:8301" else ""
+        val serverInput = cleanInput("Your computer's address, like 192.168.1.20:8301", prefs.getString("server_url", defaultWs) ?: defaultWs)
         val deviceInput = cleanInput("This phone's name", prefs.getString("device_id", Build.MODEL.replace(" ", "_")) ?: "android-phone")
         // A phone on the network links with the owner's token (ORVIMA_API_TOKEN on the computer). There was
         // nowhere to type it, so only a phone the computer already trusted could link.
@@ -1950,6 +1984,7 @@ class MainActivity : Activity(), UnderSky {
         root.viewTreeObserver.addOnScrollChangedListener { sky?.look() }
         root.viewTreeObserver.addOnGlobalLayoutListener { sky?.look() }
         setContentView(root)
+        if (savedInstanceState == null && !prefs.getBoolean(SetupActivity.DONE, false)) startActivity(Intent(this, SetupActivity::class.java))
         savedInstanceState?.let { was ->
             setWhere(was.getBoolean("onPhone", true))
             chatInput.setText(was.getString("draft", ""))

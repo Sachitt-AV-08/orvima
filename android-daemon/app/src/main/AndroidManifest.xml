@@ -25,7 +25,7 @@
     </queries>
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:label="Orvima"
         android:icon="@mipmap/ic_launcher"
         android:supportsRtl="true"
@@ -91,6 +91,12 @@
             android:foregroundServiceType="phoneCall" />
 
         <!-- A meeting with Nila. The service keeps the microphone open with the screen off, behind a notification. -->
+        <activity
+            android:name=".SetupActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+
         <activity
             android:name=".MeetingActivity"
             android:exported="false"

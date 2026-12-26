@@ -275,6 +275,27 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
 
+    @app.post("/api/voice/speak", dependencies=[Depends(_require_token)])
+    async def voice_speak(request: Request, text: str = Form(...)) -> Response:
+        """These words in Orvima's voice, as one sound. The linked phone speaks with it."""
+        words = text.strip()
+        if not words or len(words) > 600:
+            raise HTTPException(status_code=422, detail="send between 1 and 600 letters at a time")
+        http, worker = _voice_client(request, 30.0)
+        try:
+            async with http as client:
+                made = await client.post(f"{worker}/voice/speak", data={"text": words})
+                if made.status_code >= 400:
+                    raise HTTPException(status_code=made.status_code, detail=_why(made))
+                sound = await client.get(f"{worker}{made.json()['audio_url']}")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
+        if sound.status_code >= 400:
+            raise HTTPException(status_code=502, detail="the sound could not be read")
+        return Response(content=sound.content, media_type="audio/wav")
+
     @app.post("/api/voice/converse/stream", dependencies=[Depends(_require_token)])
     async def voice_converse_stream_proxy(
         request: Request,

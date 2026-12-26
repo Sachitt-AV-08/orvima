@@ -339,3 +339,29 @@ def test_getting_ready_for_a_call_is_for_the_owner(client, monkeypatch):
     monkeypatch.setattr(voice_worker, "warm", ready.set)
     assert client.post("/api/voice/warm").json()["warm"] and ready.wait(5)
     assert client.post("/api/voice/warm", headers={"Authorization": "Bearer wrong"}).status_code in (401, 403)
+
+
+def test_the_linked_phone_gets_orvimas_voice_as_one_sound(monkeypatch, tmp_path):
+    said = []
+
+    def say(text, play=True, **_):
+        said.append((text, play))
+        made = tmp_path / "made.wav"
+        made.write_bytes(b"RIFFsound")
+        return {"ok": True, "audio_path": str(made)}
+
+    monkeypatch.delenv("ORVIMA_MEDIA_WORKER_URL", raising=False)
+    monkeypatch.setattr(api_voice_chat, "_worker_is_up", lambda: False)
+    monkeypatch.setattr(voice, "voice_say", say)
+    monkeypatch.setattr(voice_worker, "_FOLDER", tmp_path / "kept")
+    app = create_app()
+    owner = TestClient(app, client=("127.0.0.1", 1), base_url="http://127.0.0.1")
+    got = owner.post("/api/voice/speak", data={"text": " Hello there. "})
+    assert (got.status_code, got.content, got.headers["content-type"]) == (200, b"RIFFsound", "audio/wav")
+    assert said == [("Hello there.", False)], "nothing plays on the computer"
+    assert owner.post("/api/voice/speak", data={"text": " "}).status_code == 422
+    assert owner.post("/api/voice/speak", data={"text": "a" * 601}).status_code == 422
+
+    stranger = TestClient(app, client=("192.0.2.7", 1), base_url="http://192.0.2.7")
+    assert stranger.post("/api/voice/speak", data={"text": "Hello"}).status_code in (401, 403)
+    assert len(said) == 1

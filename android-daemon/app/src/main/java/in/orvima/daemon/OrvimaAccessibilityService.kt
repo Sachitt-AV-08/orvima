@@ -260,11 +260,25 @@ class OrvimaAccessibilityService : AccessibilityService() {
         appendLog("Goal: $goal")
         handler.post { sun.taskStarted(goal) }
         val wish = CallWish.of(goal)
+        val brain = Brain.home(brainKey, brainUrl, brainModel)
 
         Thread {
             var ending = ""
             var worked = false
             try {
+                if (brain == null) {
+                    // Opening an app needs no AI.
+                    val app = Brain.appToOpen(goal) ?: throw Brain.NotSet()
+                    handler.post { sun.taskStep("Opening $app") }
+                    val opened = executeOnDeviceTool("open_app", JSONObject().put("package_or_name", app))
+                    worked = opened.optBoolean("ok", false)
+                    ending = if (worked) "Opened $app." else "I couldn't find an app called $app on this phone."
+                    lastBrainStatus = ending
+                    appendLog(ending)
+                    updateNotification(ending)
+                    wish?.report(goal, worked, ending)?.let { OrvimaCalls.ringHere(this@OrvimaAccessibilityService, it) }
+                    return@Thread
+                }
                 lastBrainStatus = "running: $goal"
                 updateNotification("AI running: ${goal.take(40)}")
                 val history = JSONArray()
@@ -330,7 +344,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                         )
                     }
 
-                    val b64Shot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && brainKey.isNotBlank()) {
+                    val b64Shot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && brain.kind != Brain.Kind.CHAT) {
                         captureScreenshot().optString("screenshot_b64", "")
                     } else ""
 
@@ -440,9 +454,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 ending = "I stopped after $maxSteps steps. It may not be finished."
                 updateNotification("Finished $maxSteps steps")
             } catch (e: Exception) {
-                lastBrainStatus = "brain error: ${e.message}"
-                appendLog("Error: ${e.message}")
-                ending = "I couldn't go on. Open Orvima to see why."
+                lastBrainStatus = "brain error: ${e.javaClass.simpleName}"
+                ending = Brain.why(e)
+                appendLog(ending)
                 updateNotification("Error: ${(e.message ?: "").take(45)}")
             } finally {
                 pendingGate = null
@@ -535,7 +549,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 ).optString("summary", "")
                 answer(said.ifEmpty { "I couldn't work that out." }, true)
             } catch (e: Exception) {
-                answer("I couldn't reach the AI. Check it in Orvima's Settings.", false)
+                answer(Brain.why(e), false)
             }
         }.start()
     }
@@ -784,106 +798,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
 
     private fun callBrainLlm(brainUrl: String, apiKey: String, model: String, prompt: String, screenshotB64: String): JSONObject {
         val sys = "You are Orvima's on-device Android OS controller. Pick ONE JSON tool action from the list provided or {\"done\":true,\"summary\":\"...\"}."
-        val jsonType = "application/json; charset=utf-8".toMediaType()
-        val key = apiKey.trim()
-
-        val rawReply = when {
-            key.startsWith("AIza") || key.startsWith("AQ.") -> {
-                val primary = model.ifBlank { "gemini-3.5-flash-lite" }
-                val candidates = listOf(
-                    primary,
-                    "gemini-3.5-flash-lite",
-                    "gemini-3-flash-preview",
-                    "gemini-flash-lite-latest",
-                    "gemini-flash-latest",
-                ).distinct()
-                val parts = JSONArray().put(JSONObject().put("text", "$sys\n\n$prompt"))
-                if (screenshotB64.isNotEmpty()) {
-                    parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", screenshotB64)))
-                }
-                val body = JSONObject()
-                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-                    .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json"))
-                var lastErr = "Gemini request failed"
-                var successText: String? = null
-                for (m in candidates) {
-                    val req = Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
-                        .header("x-goog-api-key", key)
-                        .post(body.toString().toRequestBody(jsonType))
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        val raw = resp.body?.string() ?: "{}"
-                        if (resp.isSuccessful) {
-                            val root = JSONObject(raw)
-                            successText = root.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
-                            return@use
-                        }
-                        lastErr = "Gemini HTTP ${resp.code} ($m): ${raw.take(180)}"
-                        if (resp.code !in listOf(404, 429, 500, 502, 503, 504)) {
-                            throw RuntimeException(lastErr)
-                        }
-                    }
-                    if (successText != null) break
-                    Thread.sleep(400)
-                }
-                successText ?: throw RuntimeException(lastErr)
-            }
-            key.startsWith("sk-ant-") -> {
-                val m = model.ifBlank { "claude-sonnet-4-20250514" }
-                val contentArr = JSONArray()
-                if (screenshotB64.isNotEmpty()) {
-                    contentArr.put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/png").put("data", screenshotB64)))
-                }
-                contentArr.put(JSONObject().put("type", "text").put("text", prompt))
-                val body = JSONObject()
-                    .put("model", m)
-                    .put("max_tokens", 512)
-                    .put("system", sys)
-                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
-                val req = Request.Builder()
-                    .url("https://api.anthropic.com/v1/messages")
-                    .addHeader("x-api-key", key)
-                    .addHeader("anthropic-version", "2023-06-01")
-                    .post(body.toString().toRequestBody(jsonType))
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    val raw = resp.body?.string() ?: "{}"
-                    if (!resp.isSuccessful) throw RuntimeException("Claude HTTP ${resp.code}: ${raw.take(180)}")
-                    val root = JSONObject(raw)
-                    root.getJSONArray("content").getJSONObject(0).getString("text")
-                }
-            }
-            else -> {
-                val base = brainUrl.trim().trimEnd('/').ifEmpty { "http://192.168.31.133:11434/v1" }
-                val m = model.ifBlank {
-                    when {
-                        key.startsWith("gsk_") -> "llama-3.3-70b-versatile"
-                        key.startsWith("sk-or-v1-") -> "anthropic/claude-sonnet-4"
-                        key.isBlank() && base.contains("11434") -> "bhaasm:v2.1"
-                        key.isBlank() -> "bhaasm-v2"
-                        else -> "gpt-4o-mini"
-                    }
-                }
-                val msgs = JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", sys))
-                    .put(JSONObject().put("role", "user").put("content", prompt))
-                val body = JSONObject()
-                    .put("model", m)
-                    .put("temperature", 0)
-                    .put("think", false)
-                    .put("messages", msgs)
-                val reqBuilder = Request.Builder().url("$base/chat/completions").post(body.toString().toRequestBody(jsonType))
-                if (key.isNotEmpty()) reqBuilder.addHeader("Authorization", "Bearer $key")
-                client.newCall(reqBuilder.build()).execute().use { resp ->
-                    val raw = resp.body?.string() ?: "{}"
-                    if (!resp.isSuccessful) throw RuntimeException("LLM HTTP ${resp.code}: ${raw.take(180)}")
-                    val root = JSONObject(raw)
-                    root.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
-                }
-            }
-        }
-
+        val rawReply = Brain.ask(client, apiKey, brainUrl, model, sys, prompt, screenshotB64)
         val clean = rawReply.trim().let {
             val s = it.indexOf('{')
             val e = it.lastIndexOf('}')
@@ -942,8 +857,13 @@ class OrvimaAccessibilityService : AccessibilityService() {
         webSocket?.cancel()
         val prefs = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
         val isEmu = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") || Build.MODEL.contains("sdk_gphone")
-        val defaultWs = if (isEmu) "ws://10.0.2.2:8301" else "ws://192.168.31.133:8301"
+        val defaultWs = if (isEmu) "ws://10.0.2.2:8301" else ""
         val rawServer = prefs.getString("server_url", defaultWs)!!.trim().trimEnd('/')
+        if (rawServer.isEmpty()) {
+            // Never a guess: what is on this phone's screen would go to whatever answers there.
+            connectionState = "not linked"
+            return
+        }
         val wsBase = when {
             rawServer.startsWith("https://") -> "wss://" + rawServer.removePrefix("https://")
             rawServer.startsWith("http://") -> "ws://" + rawServer.removePrefix("http://")

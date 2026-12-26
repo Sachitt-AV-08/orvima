@@ -59,6 +59,9 @@ object OrvimaCalls {
     /** The same, naming the ringtone itself, for a phone where "the default ringtone" cannot be opened. */
     private const val RINGING_DIRECT_CHANNEL = "orvima_calls_direct"
     private const val HUSHED_CHANNEL = "orvima_calls_hushed"
+
+    /** For a call that Orvima rings by itself. */
+    private const val QUIET_CHANNEL = "orvima_calls_own_ring"
     private const val ACTIVE_CHANNEL = "orvima_calls_active"
     private const val REPORT_CHANNEL = "orvima_reports"
 
@@ -71,6 +74,7 @@ object OrvimaCalls {
 
     private val main = Handler(Looper.getMainLooper())
     private val parts = SoundParts()
+    private var ringer: Ringer? = null
 
     @Volatile
     var current: Call? = null
@@ -200,12 +204,41 @@ object OrvimaCalls {
         val app = context.applicationContext
         main.postDelayed({ if (call.state.miss()) end(app, call) }, call.ringMillis)
         makeChannels(app)
-        notify(app, RINGING_ID, ringing(app, call, ringingChannel))
+        // The notification itself stays quiet when Orvima does the ringing, or it would ring twice.
+        val own = Ringer(app).takeIf { it.ways().shake }
+        notify(app, RINGING_ID, ringing(app, call, if (own == null) ringingChannel else QUIET_CHANNEL))
+        ringer = own?.apply { start() }
+        if (!popsUp(app)) openScreen(app)
+    }
+
+    /** Whether the notification comes to the front by itself. Some phones lower it for apps not from a store. */
+    private fun popsUp(app: Context): Boolean {
+        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = manager.getNotificationChannel(QUIET_CHANNEL) ?: return false
+        return channel.importance >= NotificationManager.IMPORTANCE_HIGH && canFillScreen(app)
+    }
+
+    /** Allowed from the background for an app that may use the screen; otherwise only while Orvima is open. */
+    private fun openScreen(app: Context) {
+        try {
+            (OrvimaAccessibilityService.instance ?: app).startActivity(
+                Intent(app, CallActivity::class.java).setAction(CallActivity.OPEN)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+            )
+        } catch (_: Exception) {
+            // It still rings, and the notification is there.
+        }
+    }
+
+    private fun stopRinging() {
+        ringer?.stop()
+        ringer = null
     }
 
     /** A volume key was pressed: keep showing the call, stop the noise. */
     fun hush(context: Context) {
         val call = current?.takeIf { it.state.phase == CallPhase.RINGING } ?: return
+        stopRinging()
         notify(context.applicationContext, RINGING_ID, ringing(context.applicationContext, call, HUSHED_CHANNEL))
     }
 
@@ -213,6 +246,7 @@ object OrvimaCalls {
         val app = context.applicationContext
         val call = current ?: return
         if (!call.state.answer()) return
+        stopRinging()
         call.answeredAt = System.currentTimeMillis()
         call.connection?.setActive()
         if (call.connection == null) speakerWithoutTelecom(app, false)
@@ -276,6 +310,7 @@ object OrvimaCalls {
 
     @Suppress("DEPRECATION")
     private fun end(app: Context, call: Call) {
+        stopRinging()
         main.removeCallbacks(hangUpLater)
         call.player?.release()
         val outcome = call.state.outcome
@@ -320,6 +355,12 @@ object OrvimaCalls {
                     setSound(sound, ringtone)
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0, 1000, 1000, 1000, 1000)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
+                NotificationChannel(QUIET_CHANNEL, "Calls Orvima rings itself", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Orvima plays the ringtone and vibrates"
+                    setSound(null, null)
+                    enableVibration(false)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 },
                 NotificationChannel(HUSHED_CHANNEL, "Calls you have hushed", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -396,7 +437,7 @@ object OrvimaCalls {
             .setOngoing(true)
             .build()
             // Keeps ringing until the call is over, not just once.
-            .apply { if (channel != HUSHED_CHANNEL) flags = flags or Notification.FLAG_INSISTENT }
+            .apply { if (channel != HUSHED_CHANNEL && channel != QUIET_CHANNEL) flags = flags or Notification.FLAG_INSISTENT }
     }
 
     fun active(app: Context): Notification {
