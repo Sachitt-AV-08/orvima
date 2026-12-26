@@ -36,4 +36,11 @@ class ScreenGuideTest {
         assertFalse(Guiding.hidden(90, 100))
         assertFalse(Guiding.hidden(0, 0))
     }
+
+    @Test fun `the whole way is read, and an empty one is no way`() {
+        val way = GuideWay.read("""Here: {"app":"Instagram","steps":["Press the plus at the bottom"," ","Choose Reel"]}""")!!
+        assertEquals("Instagram", way.app)
+        assertEquals(listOf("Press the plus at the bottom", "Choose Reel"), way.steps)
+        for (answer in listOf("", "no", "{}", """{"steps":[]}""", """{"steps":[""]}""", "}{")) assertNull(answer, GuideWay.read(answer))
+    }
 }

@@ -88,4 +88,22 @@ class ManyRequestsTest {
             assertEquals("“${text.take(20)}” took $took ms", true, took < 1_500)
         }
     }
+
+    @Test fun `a named browser is opened by a link, with or without the permission`() {
+        for (said in listOf("open brave and search for cat videos", "Open Brave, search cat videos", "search cat videos in brave", "hey orvima, open brave browser and look up cat videos")) for (touch in listOf(true, false)) {
+            assertEquals(said, Route.LINK, Route.of(said, touch, true))
+            val job = Route.link(said)!!
+            assertEquals(said, "brave", job.app.lowercase())
+            assertEquals(said, "https://www.google.com/search?q=cat%20videos", job.url)
+        }
+    }
+
+    @Test fun `matches and timetables are looked up, not guessed`() {
+        for (said in listOf("what are the upcoming matches for India", "upcoming matches of india", "when is the next india match", "ipl schedule", "gold rate", "train timings to mysore")) assertEquals(said, Route.LINK, Route.of(said, false))
+        for (said in listOf("write a poem about a cricket match", "what is a test match", "how does a football match work")) assertEquals(said, Route.ANSWER, Route.of(said, false))
+    }
+
+    @Test fun `once the phone has taken the permission away, opening an app does not need it`() {
+        assertEquals(Route.APP, Route.of("open instagram", true, true))
+    }
 }

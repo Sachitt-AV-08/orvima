@@ -61,6 +61,9 @@ object Doing {
 
     private val today = Regex(
         "\\b((?:the|latest|live|cricket|football|match|current) scores?|scorecard|who(?: is|'s)? winning|who won|weather|forecast|(?:latest|today's|top|the) news|" +
+            "(?:upcoming|next|today's|tomorrow's|tonight's|live|cricket|football|ipl|t20|odi|test|world cup|india(?:n|'s)?) (?:\\w+ )?(?:match(?:es)?|fixtures?|games? (?:today|tonight|tomorrow))|" +
+            "match(?:es)? (?:today|tonight|tomorrow|schedule|for|of|between)|(?:match|train|flight|movie|ipl|cricket|football) (?:schedule|timings?|status|fixtures?)|(?:showtimes|points table)|" +
+            "when (?:is|does) .{2,40} (?:play|match|release|releasing|come out)\\w*|(?:petrol|diesel|gold|silver|bitcoin) (?:price|rate)|" +
             "price of|exchange rate|share price|traffic (?:on|in|to|now))\\b",
         RegexOption.IGNORE_CASE,
     )

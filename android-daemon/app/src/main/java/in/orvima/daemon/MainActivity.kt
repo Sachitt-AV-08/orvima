@@ -429,6 +429,7 @@ class MainActivity : Activity(), UnderSky {
         renderChatMessages(quiet = true)
         moveSwitch?.invoke()
         OrvimaAccessibilityService.screenOpened(this)
+        Leaving.back()
         showAllowed(callNoticesRef, mayNotify())
         showAllowed(callScreenRef, OrvimaCalls.canFillScreen(this))
     }
@@ -757,8 +758,7 @@ class MainActivity : Activity(), UnderSky {
             answer.content = "I'm already showing you something. Press Stop there first."
         } else if (pointing) {
             // Without the permission to press things, which some phones take away: Android shares the screen, and the person presses.
-            answer.content = "I'll circle each thing to press, on your screen. Android asks first whether I may show over other apps and see your screen. " +
-                "The AI you chose gets a picture at each step, so close anything private."
+            answer.content = if (ScreenGuide.ready) "I'll circle each thing to press, on your screen." else "I'll tell you each step, over the app. I don't see your screen for that."
             ScreenGuide.onEnd = { ending ->
                 answer.content = ending
                 if (visible) renderChatMessages()
@@ -767,7 +767,7 @@ class MainActivity : Activity(), UnderSky {
         } else if (route == Route.LINK && direct != null) {
             // An ordinary link does it: quicker, and no permission or AI is needed.
             Leaving.by(this) {
-                if (!Apps.link(this, direct.url)) {
+                if (!Apps.link(this, direct.url, direct.app)) {
                     answer.content = "I couldn't open that on this phone."
                     renderChatMessages()
                 }
@@ -778,7 +778,7 @@ class MainActivity : Activity(), UnderSky {
                 direct.whole -> direct.words
                 else -> "${direct.words} The rest needs “See the screen and press things”, which is off on this phone now."
             }
-        } else if (svc == null && app != null) {
+        } else if (route == Route.APP && app != null) {
             val there = Apps.find(this, app) != null
             if (there) Leaving.by(this) { Apps.open(this, app) }
             answer.content = if (there) "Opened $app." else "I couldn't find an app called $app on this phone."

@@ -32,7 +32,12 @@ object Apps {
         return go(context, launch)
     }
 
-    fun link(context: Context, url: String) = go(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    /** Opens it in [app] when that is named and can, and otherwise wherever the person usually opens links. */
+    fun link(context: Context, url: String, app: String = ""): Boolean {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val there = if (app.isEmpty()) null else find(context, app)
+        return there != null && go(context, Intent(view).setPackage(there)) || go(context, view)
+    }
 
     private fun go(context: Context, intent: Intent) = try {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
