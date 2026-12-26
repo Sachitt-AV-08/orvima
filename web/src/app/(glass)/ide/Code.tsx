@@ -11,7 +11,7 @@ const EDITOR = `You edit one text file for the person. If they ask for a change,
 
 type Offer = { doc: string; before: string; after: string; hunks: Hunk[] };
 
-export default function Code({ ask, reader, say, onOpen, wanted }: { ask: Ask; reader: string; say: (s: string) => void; onOpen: (name: string) => void; wanted: string }) {
+export default function Code({ ask, reader, say, onOpen, wanted }: { ask: Ask; reader: React.ReactNode; say: (s: string) => void; onOpen: (name: string) => void; wanted: string }) {
   const [tree, setTree] = useState<Item[]>(samples);
   const [mine, setMine] = useState(false);
   const [docs, setDocs] = useState<Record<string, Doc>>({});
@@ -163,7 +163,9 @@ export default function Code({ ask, reader, say, onOpen, wanted }: { ask: Ask; r
       if (own.signal.aborted) return;
       const opens = said.search(/^```/m);
       const block = said.match(/^```[^\n]*\n([\s\S]*?)\n?```\s*$/m) && said.slice(opens).match(/^```[^\n]*\n([\s\S]*)\n?```/);
-      if (opens < 0) return setAnswer(said || "I got no answer. Try again.");
+      // A very small AI often hands the file straight back, or a word in brackets.
+      if (opens < 0 && (/<\/?file>/.test(said) || said.length < 12)) return setAnswer("That AI couldn’t do it. A bigger one usually can. Pick another below.");
+      if (opens < 0) return setAnswer(said);
       if (!block) return setAnswer("The answer was cut off, so I didn’t use it. Select a smaller part and ask again.");
       // The end of the file stays as it was: an AI often adds or drops an empty line there.
       const text = block[1].replace(/\r\n?/g, "\n").replace(/\n+$/, "") + (about.match(/\n*$/) || [""])[0];
@@ -332,7 +334,7 @@ export default function Code({ ask, reader, say, onOpen, wanted }: { ask: Ask; r
               </button>
             )}
           </form>
-          <p className="fine">Asking sends this text to {reader}.</p>
+          {reader}
         </section>
       </div>
     </div>

@@ -160,7 +160,7 @@ select,.field input{width:100%;min-height:48px;border-radius:15px;background:var
 .th.on:before,.modes [aria-pressed=true]:before,.seg [aria-pressed=true]:before{content:"";position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1;border-radius:inherit}
 .modes [aria-pressed=true]:before{background:var(--chip);box-shadow:inset 0 1px 1px #ffffffa6,inset 0 -8px 12px -10px #ffffffb3}.eve .modes [aria-pressed=true]:before{box-shadow:inset 0 1px 1px #ffffff40}.seg [aria-pressed=true]:before{background:var(--key);box-shadow:inset 0 1px 1px #ffffffa6,inset 0 -8px 12px -10px #ffffffb3}
 .th.on:before{background:var(--card);box-shadow:var(--thick),0 12px 24px -16px var(--shade)}
-.hold{animation:none}.main:has(.hold) .log{opacity:.5}.log{transition:opacity .32s}.main:has(.hold) .log:is(:hover,:focus-within){opacity:1}
+.hold{animation:none}.main:has(.foot .hold) .log{opacity:.5}.log{transition:opacity .32s}.main:has(.foot .hold) .log:is(:hover,:focus-within){opacity:1}
 .btn,.ib,.send,.tile{transition:background .2s,opacity .2s,transform .35s var(--spring),box-shadow .35s}.ib:active,.send:active:not(:disabled){transform:scale(.92)}.tile:active{transform:scale(.98)}
 /* what Orvima is looking at grows from where you pressed, and goes back there */
 .stage{opacity:0;transform:scale(.82);transition:opacity .2s ease-in,transform .24s cubic-bezier(.5,0,.8,.3),display .24s allow-discrete}.open .stage{opacity:1;transform:none;animation:none;transition:opacity .22s,transform .44s var(--ease),display .44s allow-discrete}@starting-style{.open .stage{opacity:0;transform:scale(.82)}}
