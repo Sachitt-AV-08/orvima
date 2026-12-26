@@ -208,6 +208,9 @@ def cmd_mcp(
     watch: bool = False,
     watch_port: int = 8301,
 ) -> int:
+    if not _optional_module("mcp"):
+        print("orvima: the part AI apps talk to is not installed. To add it: orvima doctor --fix", file=sys.stderr)
+        return 1
     from .mcp_server import run  # noqa: PLC0415
 
     return run(demo=(mode == "demo"), name="orvima", packs=packs, watch=watch, watch_port=watch_port)
@@ -655,6 +658,8 @@ def cmd_jobs(action: str, job_id: int) -> int:
         for j in standing.jobs():
             state = "paused" if j["paused"] else "running now" if j["running"] else f"next {_at(j['next_at'])}"
             print(f"{j['id']:4}  {j['when']:16} {state:24} {j['goal']}")
+        if not standing.jobs():
+            print('no regular jobs. Add one with: orvima every "weekdays 08:00" "what to do"')
         return 0
     do = {
         "remove": standing.remove_job, "run": standing.run_soon,
@@ -995,8 +1000,13 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
         ("OCR (Tesseract)", _optional_tesseract()),
     ]
     for name, ok in optional:
-        detail = "available" if ok else "missing — see docs/Vision & voice sections for install commands"
+        detail = "available" if ok else "missing. To add it: orvima doctor --fix"
         checks.append({"name": name, "ok": None, "detail": detail})
+
+    mcp_ready = _optional_module("mcp")
+    if not mcp_ready:
+        detail = "missing, so AI apps cannot use Orvima yet. To add it: orvima doctor --fix"
+        checks.append({"name": "MCP", "ok": None, "detail": detail})
 
     # Print results
     all_ok = all(c["ok"] is True for c in checks if c["ok"] is not None)
@@ -1012,8 +1022,13 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
         llm_missing = llm_ok is None
         if drives_a_browser and llm_missing:
             print(
-                f"All checks passed — Orvima is ready for MCP ({active} mode).\n"
-                "  'orvima mcp' will drive your browser now.\n"
+                (
+                    f"All checks passed — Orvima is ready for MCP ({active} mode).\n"
+                    "  'orvima mcp' will drive your browser now.\n"
+                    if mcp_ready
+                    else f"All checks passed ({active} mode), but AI apps cannot use Orvima yet.\n"
+                    "  'orvima mcp' needs one more part: orvima doctor --fix\n"
+                ) +
                 "  'orvima run' additionally needs an AI: a free key (orvima keys add gemini), Ollama,\n"
                 "  or ORVIMA_LLM_BASE and ORVIMA_LLM_KEY."
             )

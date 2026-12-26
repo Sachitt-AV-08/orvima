@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The control page and the small window show the whole message, address or amount before you say yes. The desktop pill
   opens that question instead of taking a yes for a name. All three have the glass look and plain words
 - The phone's own stop knows the same words as the laptop's, and refuses a swipe that stays in place
+- `orvima serve` starts after a plain install. A part it needs was not on the list
 - A busy port, a second copy, no browser and no microphone are said in words, with what to do
 - A model set with `ORVIMA_LLM_BASE` needs no key and is used before online ones, in chat, calls and meetings too
 - `orvima proxy` works with servers that report progress, with npx on Windows and with every alphabet
