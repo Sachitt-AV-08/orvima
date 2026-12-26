@@ -1200,6 +1200,9 @@ These follow the same envelope. The lines below come from each tool's own descri
 
 ### Showing things on the screen
 
+`POST /api/remote/brain` with a goal such as "show me how to turn on battery saver" uses these to guide the person step
+by step: it points, waits until they have pressed something, and looks again. The reply has `guided: true`.
+
 Windows only. These draw on the screen of the computer Orvima runs on and never click. What they draw fades by itself,
 lets clicks through, keeps off the window where you say yes, and is left out of screenshots and shared screens.
 

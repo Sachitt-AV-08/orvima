@@ -81,6 +81,14 @@ orvima media setup
 
 On an 8 GB laptop card a picture takes about half a minute and a clip about a minute. The models' own check for explicit pictures stays on.
 
+### Show me how
+
+Ask "Show me how to turn on battery saver" in Orvima Chat. Orvima opens the right page, circles the thing to press,
+says it, and waits. You press it, and it shows you the next one. It never clicks or types for you while it shows.
+
+- Windows only for now. Press Esc twice, or Stop on the sun, to end it.
+- The AI you chose gets a picture of the window in front at each step, so close anything private first.
+
 ### Nila, for meetings
 
 Press **Meeting** in Orvima Chat. Nila listens through your microphone and keeps three lists that everyone can see: what was decided, what is to be done, and what is still open. Ask for a quote or a mail and Nila drafts it while you talk. Say "Nila, what have we decided?" and it answers aloud, or ask for ideas and it shows them as slides.
