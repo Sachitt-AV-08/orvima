@@ -377,7 +377,7 @@ $('hush').onclick = hush;
 let waved = null;
 function show(m, first) {
   if (M && M.id === m.id && m.rev < M.rev) return; const same = M && M.id === m.id && m.rev === M.rev; const old = M && M.id === m.id ? M : null; M = m; if (same && !first) return;
-  if (!m.trouble || m.trouble !== waved) { waved = ''; woe('ai', m.trouble || '', 'Close', () => { waved = m.trouble; woe('ai') }) } set($('title'), m.title || 'Meeting'); document.title = (m.title || 'Meeting') + ', with Nila';
+  if (!m.trouble || m.trouble !== waved) { waved = ''; woe('ai', m.trouble || '', 'Close', () => { waved = m.trouble; woe('ai') }) } set($('title'), m.title || 'Meeting'); document.title = 'Nila, in your meeting: ' + (m.title || '');
   if (first) { lastSaid = m.said ? m.said.id : null; slideKey = '' }
   drawLines(m, first); drawNotes(m, first || !old); drawDrafts(m); drawSlides(m); shown(); lay();
   if (old && old.said && !m.said) { hush(); lastSaid = null } // someone said stop
