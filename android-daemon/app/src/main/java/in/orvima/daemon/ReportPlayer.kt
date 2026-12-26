@@ -41,6 +41,12 @@ class ReportPlayer(
     private var wantsSpeech = false
     private var released = false
 
+    /** Gets the voice ready while the phone rings, so that it speaks as soon as it is answered. */
+    fun warm() {
+        if (released || sound?.exists() == true || tts != null) return
+        tts = OrvimaTts(context, attributes) { main.post { ttsChanged() } }
+    }
+
     fun play() {
         if (released) return
         stopSound()

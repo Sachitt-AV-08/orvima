@@ -131,9 +131,9 @@ data class CallWish(val at: CallWhen, val condition: String = "") {
         val (yes, facts) = verdict(summary)
         val quiet = at == CallWhen.NEVER || (ok && (at == CallWhen.PROBLEM || (at == CallWhen.IF && yes == false)))
         if (quiet) return null
-        val asked = "You asked: ${goal.trim().trimEnd('.', '!', '?').take(160)}."
         val told = (if (at == CallWhen.IF) facts else summary).trim().ifEmpty { if (ok) "It is finished." else "It did not say why." }
-        val text = if (ok) "$asked It is finished. $told" else "$asked It did not finish. $told Nothing more will happen until you ask again."
+        // The result first. They know what they asked, and nobody wants to hear their own words read back.
+        val text = if (ok) told else "“${goal.trim().trimEnd('.', '!', '?').take(80)}” did not finish. $told Nothing more will happen until you ask again."
         return TaskReport("here-${System.currentTimeMillis()}", if (ok) "Task finished" else "Task did not finish", safeToSay(text).take(900))
     }
 }

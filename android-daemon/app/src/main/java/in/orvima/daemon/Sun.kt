@@ -135,7 +135,11 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
     private val press = Press()
     private var tucked = false
     private var glide: ValueAnimator? = null
+    @Volatile
     private var falling: HoleView? = null
+
+    /** Orvima's screen is still on its way into the hole. */
+    val makingRoom get() = falling != null
     private var onlyForTask = false
     private var hearing: SpeechRecognizer? = null
     private var voice: OrvimaTts? = null
@@ -167,7 +171,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
         val screen = screen()
         val x = if (low) screen.width() / 2f else if (prefs.getBoolean("sun_left", false)) size / 2f else screen.width() - size / 2f
         val y = if (low) lowY(screen) + size / 2f else screen.height() * prefs.getFloat("sun_height", .62f) + size / 2f
-        val view = HoleView(service, shot, x, y, size * SunBall.RADIUS, shown) { land() }
+        val view = HoleView(service, shot, x, y, size * SunBall.RADIUS, { !OrvimaAccessibilityService.appInFront }, shown) { land() }
         val at = panel(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
             flags = flags or LayoutParams.FLAG_NOT_TOUCHABLE
             title = "Orvima makes room"
@@ -432,9 +436,10 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
     }
 
     /** Says how it went, then gets out of the way. */
-    fun taskEnded(words: String) {
+    /** Not [aloud] when a call is about to say it. */
+    fun taskEnded(words: String, aloud: Boolean = true) {
         ball?.mood = SunMood.IDLE
-        if (words.isNotEmpty()) say(words, forMs = TUCK_MS)
+        if (words.isNotEmpty()) say(words, aloud, TUCK_MS)
         main.removeCallbacks(tuckAway)
         main.postDelayed(tuckAway, TUCK_MS)
     }

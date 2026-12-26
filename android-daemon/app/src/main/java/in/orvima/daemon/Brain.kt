@@ -96,7 +96,7 @@ object Brain {
             Kind.GEMINI -> {
                 val parts = JSONArray().put(JSONObject().put("text", "$system\n\n$prompt"))
                 if (picture.isNotEmpty()) {
-                    parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", picture)))
+                    parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime(picture)).put("data", picture)))
                 }
                 body.put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
                     .put("generationConfig", JSONObject().put("temperature", if (asJson) 0.0 else .6).apply { if (asJson) put("responseMimeType", "application/json") })
@@ -105,7 +105,7 @@ object Brain {
             Kind.CLAUDE -> {
                 val parts = JSONArray()
                 if (picture.isNotEmpty()) {
-                    val source = JSONObject().put("type", "base64").put("media_type", "image/png").put("data", picture)
+                    val source = JSONObject().put("type", "base64").put("media_type", mime(picture)).put("data", picture)
                     parts.put(JSONObject().put("type", "image").put("source", source))
                 }
                 parts.put(JSONObject().put("type", "text").put("text", prompt))
@@ -118,7 +118,7 @@ object Brain {
                 body.put("model", model).put("temperature", if (asJson) 0.0 else .6).put(
                     "messages",
                     JSONArray().put(JSONObject().put("role", "system").put("content", system))
-                        .put(JSONObject().put("role", "user").put("content", prompt)),
+                        .put(JSONObject().put("role", "user").put("content", if (picture.isEmpty()) prompt else both(prompt, picture))),
                 )
                 if (key.isEmpty()) body.put("think", false) // only an AI on one's own computer knows this word
                 request.url("${home.base}/chat/completions")
@@ -136,6 +136,12 @@ object Brain {
             }
         }
     }
+
+    private fun mime(picture: String) = if (picture.startsWith("/9j/")) "image/jpeg" else "image/png"
+
+    private fun both(prompt: String, picture: String) = JSONArray().put(JSONObject().put("type", "text").put("text", prompt)).put(
+        JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:${mime(picture)};base64,$picture")),
+    )
 
     /** The spoken parts only: an AI may put its thinking in front. */
     private fun words(parts: JSONArray): String = (0 until parts.length()).map { parts.getJSONObject(it) }

@@ -10,7 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.sin
@@ -175,10 +175,10 @@ private fun meeting(rev: Int = 1, vararg more: Pair<String, Any>, notes: JSONObj
 
 /** A pretend computer that keeps everything it is asked, and a pretend loudspeaker. */
 private class Pretend : NilaLink, NilaMouth {
-    val asked: MutableList<Pair<String, JSONObject>> = Collections.synchronizedList(mutableListOf())
-    val heard: MutableList<ByteArray> = Collections.synchronizedList(mutableListOf())
-    val names: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    val played: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val asked: MutableList<Pair<String, JSONObject>> = CopyOnWriteArrayList()
+    val heard: MutableList<ByteArray> = CopyOnWriteArrayList()
+    val names: MutableList<String> = CopyOnWriteArrayList()
+    val played: MutableList<String> = CopyOnWriteArrayList()
     val away = AtomicBoolean(false)
 
     @Volatile

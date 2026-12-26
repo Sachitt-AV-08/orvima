@@ -21,6 +21,8 @@ from urllib.parse import quote
 
 import numpy as np
 
+from . import about
+
 # Optional audio stack. Guarding at import time means the rest of orvima keeps
 # working (and `orvima mcp` keeps starting) when these are not installed.
 try:
@@ -276,8 +278,12 @@ _CALL_MANNERS = (
     "You are Orvima, talking with someone out loud. Answer in one to three short spoken sentences, in the language "
     "they use. No lists, symbols, links or markdown. You can only talk here. Only when they ask you to do something on "
     "their computer, say that Orvima Chat or their AI app can do it. Never claim to have done it. "
-    "If you do not know, say so. It is now {now}."
+    "If you do not know, say so. " + about.FACT + " It is now {now}."
 )
+
+
+def _maker(turns: list[dict]) -> str:
+    return about.answer(turns[-1]["text"]) if turns and turns[-1]["role"] == "user" else ""
 
 
 def _answer_bits(turns: list[dict], *, provider: str = "auto", api_key: str = "", saved_keys: bool = True):
@@ -286,6 +292,10 @@ def _answer_bits(turns: list[dict], *, provider: str = "auto", api_key: str = ""
     from .planner import resolve_chat_backend  # noqa: PLC0415
     from .pool import pool_for_talk  # noqa: PLC0415
 
+    maker = _maker(turns)
+    if maker:
+        yield maker
+        return
     msgs = [{"role": "system", "content": _CALL_MANNERS.format(now=time.strftime("%A %d %B %Y, %H:%M"))}]
     for t in turns[-12:]:
         role = "user" if t["role"] == "user" else "assistant"
@@ -317,6 +327,9 @@ def _answer_bits(turns: list[dict], *, provider: str = "auto", api_key: str = ""
 
 def _answer(turns: list[dict], *, provider: str = "auto", api_key: str = "", saved_keys: bool = True) -> str:
     """What the user's own AI model says next. `saved_keys`: may this caller use the owner's free AI keys?"""
+    maker = _maker(turns)
+    if maker:
+        return maker
     system = _CALL_MANNERS.format(now=time.strftime("%A %d %B %Y, %H:%M"))
     said = "\n".join(f"{'Them' if t['role'] == 'user' else 'You'}: {t['text']}" for t in turns[-12:])
     ask = f"The conversation so far:\n{said}\n\nSay your next turn, and only that."

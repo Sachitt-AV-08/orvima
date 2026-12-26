@@ -192,6 +192,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
             val told = onTaskEnd
             onTaskEnd = null
             cutOff = true
+            getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).edit().putBoolean("cut_off_before", true).apply()
             lastBrainStatus = CUT_OFF
             Handler(Looper.getMainLooper()).post { told?.invoke(CUT_OFF) }
             updateNotification("Your phone switched Orvima off in the middle of a job")
@@ -255,6 +256,11 @@ class OrvimaAccessibilityService : AccessibilityService() {
         Thread {
             var ending = ""
             var worked = false
+            var calls = false
+            fun callAbout(report: TaskReport) {
+                calls = true
+                OrvimaCalls.ringHere(this, report)
+            }
             try {
                 if (brain == null) {
                     // Opening an app needs no AI.
@@ -266,7 +272,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     lastBrainStatus = ending
                     appendLog(ending)
                     updateNotification(ending)
-                    wish?.report(goal, worked, ending)?.let { OrvimaCalls.ringHere(this@OrvimaAccessibilityService, it) }
+                    wish?.report(goal, worked, ending)?.let(::callAbout)
                     return@Thread
                 }
                 lastBrainStatus = "running: $goal"
@@ -282,6 +288,8 @@ class OrvimaAccessibilityService : AccessibilityService() {
                         ending = "Stopped."
                         return@Thread
                     }
+                    // Taking a picture hides Orvima's own things, and would cut the fall into the hole short.
+                    for (wait in 1..90) if (sun.makingRoom) Thread.sleep(50) else break
                     // An app that has only just opened can have nothing to read yet. Wait, rather than use up steps on it.
                     var snap = captureSnapshot(false)
                     var tries = 0
@@ -368,7 +376,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                         val said = decision.optString("summary", "done")
                         val summary = if (wish?.at == CallWhen.IF) CallWish.verdict(said).second else said
                         worked = !decision.optBoolean("failed", false)
-                        wish?.report(goal, worked, said)?.let { OrvimaCalls.ringHere(this@OrvimaAccessibilityService, it) }
+                        wish?.report(goal, worked, said)?.let(::callAbout)
                         lastBrainStatus = "done ($step steps): $summary"
                         appendLog("Done: $summary")
                         ending = summary
@@ -481,10 +489,10 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 val how = ending
                 // Not after Stop: whoever pressed it is holding the phone.
                 if (!worked && !brainStopRequested.get()) {
-                    wish?.report(goal, false, how)?.let { OrvimaCalls.ringHere(this@OrvimaAccessibilityService, it) }
+                    wish?.report(goal, false, how)?.let(::callAbout)
                 }
                 handler.post {
-                    sun.taskEnded(how)
+                    sun.taskEnded(how, aloud = !calls)
                     onTaskEnd?.invoke(how)
                     onTaskEnd = null
                 }
@@ -1204,6 +1212,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
         if (u.isEmpty()) return JSONObject().put("ok", false).put("error", "empty url")
         val normalized = if ("://" in u || u.startsWith("tel:") || u.startsWith("mailto:") || u.startsWith("sms:")) u else "https://$u"
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (makeRoom()) intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
         startActivity(intent)
         Thread.sleep(900)
         return JSONObject().put("ok", true).put("url", normalized)
@@ -1287,11 +1296,12 @@ class OrvimaAccessibilityService : AccessibilityService() {
             return false // the screen closed meanwhile
         }
         if (!taken.await(900, TimeUnit.MILLISECONDS) || !good) return false
+        val quick = with(Leaving) { shot.quick() }
         val over = CountDownLatch(1)
         handler.post {
-            if (appInFront && pendingGate == null) sun.swallow(shot) { over.countDown() } else over.countDown()
+            if (appInFront && pendingGate == null) sun.swallow(quick) { over.countDown() } else over.countDown()
         }
-        over.await(700, TimeUnit.MILLISECONDS) // or the app would flash up before the fall covers it
+        over.await(1200, TimeUnit.MILLISECONDS) // or the app would flash up before the fall covers it
         return true
     }
 

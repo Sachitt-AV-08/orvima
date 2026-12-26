@@ -262,6 +262,9 @@ class SetupActivity : Activity(), UnderSky {
         card.addView(allow("See the screen and press things", "To do jobs in your apps. Choose Orvima in the list", { OrvimaAccessibilityService.instance != null }) {
             open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
+        card.addView(allow("Show over other apps", "To circle what to press when you ask to be shown", { Settings.canDrawOverlays(this) }) {
+            open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        })
         card.addView(allow("Read notifications", "To tell you what you missed", {
             packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
         }) { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })

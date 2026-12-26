@@ -189,11 +189,7 @@ class OrvimaTts(
         onStateChanged()
         val pace = rate / USUAL_RATE
         // The computer can go away in the middle: then this phone's own voice says the rest.
-        thread {
-            made(Speech.parts(clean), now) { part ->
-                link?.let { ComputerVoice.say(it, part) } ?: if (own) OwnVoice.say(app, part, pace) else null
-            }
-        }
+        thread { made(Speech.parts(clean), now) { part -> sound(app, part, pace) } }
     }
 
     private fun phone(parts: List<String>, now: Int) {
@@ -287,11 +283,36 @@ class OrvimaTts(
         ready = false
     }
 
-    private companion object {
-        const val USUAL_RATE = 1.02f
-        const val GOOGLE = "com.google.android.tts"
+    companion object {
+        /** What was made lately, so that it is not made twice: a report is made before the phone rings. */
+        private val kept = object : LinkedHashMap<String, ByteArray>(8, .75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 6
+        }
+
+        /** One piece in Orvima's own voice: from the computer, else made here, else null. Not on the main thread. */
+        private fun sound(app: Context, part: String, pace: Float): ByteArray? {
+            val name = "$pace $part"
+            fun known() = synchronized(kept) { kept[name] }
+            known()?.let { return it }
+            val made = ComputerVoice.link(app)?.let { ComputerVoice.say(it, part) }
+                ?: synchronized(OwnVoice) { known() ?: if (OwnVoice.ready(app)) OwnVoice.say(app, part, pace) else null }
+            if (made != null) synchronized(kept) { kept[name] = made }
+            return made
+        }
+
+        /** Makes [text] ahead of time. [first] is told once the first piece can be played. */
+        fun prepare(context: Context, text: String, first: () -> Unit) {
+            val app = context.applicationContext
+            Speech.parts(Speech.plain(text)).forEachIndexed { n, part ->
+                if (sound(app, part, 1f) == null) return
+                if (n == 0) first()
+            }
+        }
+
+        private const val USUAL_RATE = 1.02f
+        private const val GOOGLE = "com.google.android.tts"
 
         /** Google's deep American voices, the calmest first. The ones on the phone answer at once. */
-        val DEEP = listOf("iom", "iol", "tpd").flatMap { listOf("en-us-x-$it-local", "en-us-x-$it-network") }
+        private val DEEP = listOf("iom", "iol", "tpd").flatMap { listOf("en-us-x-$it-local", "en-us-x-$it-network") }
     }
 }

@@ -98,13 +98,13 @@ object VisionSound {
 
 /**
  * Orvima's voice, made on this phone. Nothing that is said leaves it. The voice itself is Supertonic 3 by Supertone
- * (OpenRAIL-M licence), fetched once when the person asks for it.
+ * (OpenRAIL-M licence), fetched once: on Wi-Fi by itself, or when the person asks for it.
  */
 object OwnVoice {
     private const val FROM = "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/"
     private const val RATE = 44100
     private const val CHUNK = 3072
-    private const val STEPS = 5
+    private const val STEPS = 8
     private const val WHO = 8
     private const val REST_MS = 180_000L
 
@@ -134,6 +134,17 @@ object OwnVoice {
     private fun home(context: Context) = File(context.applicationContext.filesDir, "voice")
 
     fun ready(context: Context) = parts.all { File(home(context), it.name).length() == it.size }
+
+    /** By itself, but only on Wi-Fi that costs nothing, and once a day at most when it did not work. */
+    fun fetchQuietly(context: Context, client: OkHttpClient) {
+        val prefs = context.getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
+        val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val now = System.currentTimeMillis()
+        if (ready(context) || network.isActiveNetworkMetered || !prefs.getBoolean("tts_enabled", true)) return
+        if (now - prefs.getLong("voice_tried", 0) < 86_400_000L && now > prefs.getLong("voice_tried", 0)) return
+        prefs.edit().putLong("voice_tried", now).apply()
+        fetch(context, client)
+    }
 
     fun fetch(context: Context, client: OkHttpClient) {
         if (coming >= 0 || ready(context)) return

@@ -401,6 +401,7 @@ class MainActivity : Activity(), UnderSky {
         OrvimaColors.use(isEvening())
         visible = true
         PcLink.start(this)
+        OwnVoice.fetchQuietly(this, http)
         // The setup may have just saved a key.
         val key = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getString("brain_key", "").orEmpty()
         if (key != keyShown) {
@@ -712,15 +713,42 @@ class MainActivity : Activity(), UnderSky {
         chatHistory.add(answer)
         val direct = Direct.of(text) ?: if (Doing.needsToday(text) && !Doing.wantsGuide(text)) Direct.web(text) else null
         val app = Brain.appToOpen(text)
-        if (direct != null && (direct.whole || svc == null)) {
+        val pointing = Doing.wantsGuide(text) && (svc == null || getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getBoolean("cut_off_before", false))
+        val maker = About.answer(text)
+        if (maker != null) {
+            answer.content = maker
+        } else if (pointing && !Brain.ready(brainKeyInput.text.toString(), brainUrlInput.text.toString())) {
+            answer.content = Brain.why(Brain.NotSet())
+            openSetup(0)
+        } else if (pointing && ScreenGuide.busy) {
+            answer.content = "I'm already showing you something. Press Stop there first."
+        } else if (pointing) {
+            // Without the permission to press things, which some phones take away: Android shares the screen, and the person presses.
+            answer.content = "I'll circle each thing to press, on your screen. Android asks first whether I may show over other apps and see your screen. " +
+                "The AI you chose gets a picture at each step, so close anything private."
+            ScreenGuide.onEnd = { ending ->
+                answer.content = ending
+                if (visible) renderChatMessages()
+            }
+            ScreenGuide.start(this, text, Doing.before(chatHistory.dropLast(2).map { it.role to it.content }))
+        } else if (direct != null && (direct.whole || svc == null)) {
             // An ordinary link does it: quicker, and no permission or AI is needed.
+            Leaving.by(this) {
+                if (!Apps.link(this, direct.url)) {
+                    answer.content = "I couldn't open that on this phone."
+                    renderChatMessages()
+                }
+            }
+            val callAfter = svc == null && CallWish.of(text).let { it != null && it.at != CallWhen.NEVER }
             answer.content = when {
-                !Apps.link(this, direct.url) -> "I couldn't open that on this phone."
+                callAfter -> "${direct.words} To read the result and call you about it, I need “See the screen and press things”, which is off on this phone now."
                 direct.whole -> direct.words
                 else -> "${direct.words} The rest needs “See the screen and press things”, which is off on this phone now."
             }
         } else if (svc == null && app != null) {
-            answer.content = if (Apps.open(this, app)) "Opened $app." else "I couldn't find an app called $app on this phone."
+            val there = Apps.find(this, app) != null
+            if (there) Leaving.by(this) { Apps.open(this, app) }
+            answer.content = if (there) "Opened $app." else "I couldn't find an app called $app on this phone."
         } else if (svc == null) {
             answer.content = (if (OrvimaAccessibilityService.cutOff) "Your phone's own security switched off my permission to use other apps. " else "") +
                 "This job needs “See the screen and press things”. Without it I can still open apps, search in them, show the way and answer you."
@@ -770,6 +798,7 @@ class MainActivity : Activity(), UnderSky {
         }
         // With a key of one's own the question goes straight to that service, and nothing passes Orvima's server.
         val direct = base == "https://api.orvima.in" && Brain.home(providerKey) != null
+        val maker = About.answer(clean)
         val payload = JSONObject()
             .put("messages", msgsJson)
             .put("provider", "auto")
@@ -784,7 +813,9 @@ class MainActivity : Activity(), UnderSky {
                 if (providerKey.isNotBlank()) {
                     reqBuilder.header("X-Provider-Key", providerKey.trim())
                 }
-                if (direct) {
+                if (maker != null) {
+                    sb.append(maker)
+                } else if (direct) {
                     val before = (0 until msgsJson.length()).joinToString("\n") {
                         val said = msgsJson.getJSONObject(it)
                         (if (said.getString("role") == "user") "Person: " else "Orvima: ") + said.getString("content")
@@ -792,7 +823,7 @@ class MainActivity : Activity(), UnderSky {
                     sb.append(
                         Brain.ask(
                             http, providerKey, "", brainModelInput.text.toString(),
-                            "Now it is ${java.text.SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.US).format(java.util.Date())}. You are Orvima, " +
+                            "${About.FACT} Now it is ${java.text.SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.US).format(java.util.Date())}. You are Orvima, " +
                                 "a calm and capable assistant on the person's phone. Answer the person's last message in plain words, shortly, " +
                                 "with no headings. You can only talk here; to do jobs in apps they choose “Do it”. You can't look " +
                                 "anything up: never guess a score, a price or news.",

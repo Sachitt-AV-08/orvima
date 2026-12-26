@@ -20,6 +20,13 @@ object Apps {
         return found?.activityInfo?.packageName
     }
 
+    /** What the apps on this phone are called. */
+    fun names(context: Context): List<String> {
+        val pm = context.packageManager
+        return pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .filter { it.activityInfo.packageName != context.packageName }.map { it.loadLabel(pm).toString().trim() }.distinct()
+    }
+
     fun open(context: Context, name: String): Boolean {
         val launch = find(context, name)?.let { context.packageManager.getLaunchIntentForPackage(it) } ?: return false
         return go(context, launch)

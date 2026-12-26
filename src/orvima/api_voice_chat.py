@@ -78,6 +78,13 @@ def _starter_key(body: ChatV1Request, *which: str) -> str:
     return cache.name("starter", body.prompt.strip(), body.max_tokens, body.temperature, *which)
 
 
+def _maker(body: ChatV1Request) -> str:
+    """The answer to "who made you?", when it is Orvima that is asked and not an assistant built on it."""
+    from . import about  # noqa: PLC0415
+
+    return about.answer(body.prompt) if body.system == ChatV1Request.model_fields["system"].default else ""
+
+
 def _whole(reply: str) -> bool:
     """Whether this answer is good enough to give to the next person too."""
     return len(reply) > 250 and reply.count("```") % 2 == 0
@@ -769,6 +776,9 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
 
     def _execute_chat(request: Request, body: ChatV1Request) -> dict:
         _refuse_custom_target(request, body.base_url)
+        maker = _maker(body)
+        if maker:
+            return {"ok": True, "provider": "orvima", "model": "", "backend": "", "latency_ms": 0, "reply": maker}
         import urllib.request  # noqa: PLC0415
 
         from .planner import resolve_chat_backend  # noqa: PLC0415
@@ -902,6 +912,10 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
 
     def _stream_chat(request: Request, body: ChatV1Request) -> StreamingResponse:
         _refuse_custom_target(request, body.base_url)
+        maker = _maker(body)
+        if maker:
+            rows = ({"delta": maker}, {"done": True, "latency_ms": 0, "reply": maker})
+            return StreamingResponse(iter([f"data: {json.dumps(r)}\n\n" for r in rows]), media_type="text/event-stream")
         import urllib.request  # noqa: PLC0415
 
         from .planner import forget_local, resolve_chat_backend  # noqa: PLC0415

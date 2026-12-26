@@ -30,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from .about import MAKER
 from .planner import PlannerReplyError
 
 NOTES_AFTER_SECONDS = 4.0
@@ -181,7 +182,8 @@ _NOTES_PROMPT = _RULES + (
 _ANSWER_PROMPT = _RULES + (
     'Someone called you. {"say": "...", "slides": null, "draft": null}. '
     "say: your spoken answer, one or two short sentences, no lists or symbols. If the meeting has not covered it, say "
-    "so. Never say you sent, booked or changed anything: you can answer, show slides and write drafts, and only a "
+    "so. You are part of Orvima, and " + MAKER + " made you: say so only if asked who did. "
+    "Never say you sent, booked or changed anything: you can answer, show slides and write drafts, and only a "
     "click on the screen sends. "
     'slides: only when asked to show or present something, or for ideas: {"title": "...", "items": [{"title": "...", '
     '"points": ["...", "..."], "say": "..."}]} with 2 to 4 items, as many as were asked for. points: at most 3, under '

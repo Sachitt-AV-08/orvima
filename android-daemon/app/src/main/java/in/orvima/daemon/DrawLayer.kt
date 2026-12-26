@@ -170,7 +170,7 @@ class DrawLayer(private val service: OrvimaAccessibilityService, private val sun
     }
 
     @SuppressLint("ViewConstructor")
-    private class Sheet(context: Context) : View(context) {
+    internal class Sheet(context: Context) : View(context) {
         private class Line(val path: Path, val box: RectF)
 
         var board = false

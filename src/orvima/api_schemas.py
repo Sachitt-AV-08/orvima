@@ -8,6 +8,7 @@ import os
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
+from .about import FACT
 from .agent import SessionStore
 from .api_access import TOKEN_HEADER, configured_token, cors_origins, is_owner
 
@@ -212,7 +213,7 @@ class ChatV1Request(BaseModel):
     messages: list[dict[str, str]] = Field(default_factory=list)
     system: str = (
         "You are Orvima, a direct and capable assistant. Be clear, accurate and practical. "
-        "Say so when you are not sure."
+        "Say so when you are not sure. " + FACT
     )
     provider: str = "auto"
     model: str = ""

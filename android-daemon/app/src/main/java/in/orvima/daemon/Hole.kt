@@ -1,6 +1,7 @@
 package `in`.orvima.daemon
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -8,7 +9,6 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
-import android.os.SystemClock
 import android.view.View
 import kotlin.math.PI
 import kotlin.math.cos
@@ -27,6 +27,9 @@ object HoleMath {
         val x = ((t - from) / (to - from)).coerceIn(0f, 1f)
         return x * x * (3 - 2 * x)
     }
+
+    /** Slow at both ends, so that it neither starts nor stops with a jerk. */
+    fun evenly(t: Float) = t - .11f * sin(2 * PI.toFloat() * t)
 
     /**
      * [dx], [dy] from the hole's middle, at [t] of the fall, on a screen whose far corner is [edge] away.
@@ -48,15 +51,17 @@ object HoleMath {
 /** Orvima's screen falling into a small black hole that becomes the sun. It lies over everything and takes no touch. */
 @SuppressLint("ViewConstructor")
 class HoleView(
-    private val service: OrvimaAccessibilityService,
+    context: Context,
     private val shot: Bitmap,
     private val midX: Float,
     private val midY: Float,
     private val sunRadius: Float,
+    /** Whether the next app is there. Until then the picture lies still over it, so nothing else is seen in between. */
+    private val there: () -> Boolean,
     private val shown: () -> Unit,
     private val landed: () -> Unit,
-) : View(service) {
-    private val dp = service.dpF(1f)
+) : View(context) {
+    private val dp = context.dpF(1f)
     private val radius = RADIUS * dp
     private val edge = listOf(0f, shot.width.toFloat()).flatMap { x -> listOf(0f, shot.height.toFloat()).map { y -> hypot(x - midX, y - midY) } }.max()
     private val points = FloatArray((ACROSS + 1) * (DOWN + 1) * 2)
@@ -75,26 +80,28 @@ class HoleView(
     private var before = 0L
     private var gone = -60f // the real screen needs a moment to go from under it
     private var over = false
+    private var falling = false
 
     private fun light(reach: Float, vararg stops: Pair<Float, String>) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = RadialGradient(0f, 0f, radius * reach, stops.map { Color.parseColor(it.second) }.toIntArray(), stops.map { it.first }.toFloatArray(), Shader.TileMode.CLAMP)
     }
 
     override fun onDraw(canvas: Canvas) {
-        val now = SystemClock.uptimeMillis()
+        val now = drawingTime
         if (before == 0L) {
             began = now
-            postOnAnimation { postOnAnimation(shown) }
-        } else {
+            postDelayed(shown, COVERED_MS)
+        } else if (falling || now - began > COVERED_MS && (there() || now - began > PATIENCE_MS)) {
+            falling = true
             // The app that is opening can hold the phone up. Then the fall waits, rather than skip most of itself.
-            gone += minOf(now - before, if (now - began < PATIENCE_MS) LONGEST_STEP_MS else LONGEST_STEP_MS * 3)
+            gone += minOf(now - before, LONGEST_STEP_MS)
         }
         before = now
         val t = (gone / TAKES_MS).coerceIn(0f, 1f)
-        if (t < HoleMath.GONE) screen(canvas, t / HoleMath.GONE)
+        if (t < HoleMath.GONE) screen(canvas, HoleMath.evenly(t / HoleMath.GONE))
         canvas.save()
         canvas.translate(midX, midY)
-        if (t < HoleMath.GONE + .08f) hole(canvas, HoleMath.ease(0f, .22f, t) * (1 - .25f * HoleMath.ease(HoleMath.GONE - .1f, HoleMath.GONE + .08f, t)))
+        if (t < HoleMath.GONE + .08f) hole(canvas, maxOf(.42f * HoleMath.ease(0f, 420f, (now - began).toFloat()), HoleMath.ease(0f, .30f, t)) * (1 - .25f * HoleMath.ease(HoleMath.GONE - .1f, HoleMath.GONE + .08f, t)))
         if (t > HoleMath.GONE) becomeSun(canvas, t)
         canvas.restore()
         if (t < 1f) {
@@ -154,10 +161,13 @@ class HoleView(
     }
 
     companion object {
-        const val TAKES_MS = 1500f
+        const val TAKES_MS = 1900f
         const val RADIUS = 40f
         private const val LONGEST_STEP_MS = 40L
-        private const val PATIENCE_MS = 3000L
+        private const val PATIENCE_MS = 2200L
+
+        /** Android fades a new window in. The app must not open before that is over, or it shines through. */
+        private const val COVERED_MS = 260L
         private const val REACH = 2.9f
         private const val ACROSS = 28
         private const val DOWN = 56

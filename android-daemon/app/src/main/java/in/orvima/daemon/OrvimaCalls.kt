@@ -29,6 +29,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Calls from Orvima. The PC asks for one over the link; the phone rings; the owner hears the report.
@@ -133,7 +135,18 @@ object OrvimaCalls {
     /** A task on this phone has ended, and the person asked to be called about it. */
     fun ringHere(context: Context, report: TaskReport) {
         val app = context.applicationContext
-        Thread { ring(app, report, null, ringMillis(40)) }.start()
+        Thread { ringReady(app, report) }.start()
+    }
+
+    /** Rings once its words can be heard: a call that is silent at first seems broken. */
+    private fun ringReady(app: Context, report: TaskReport) {
+        val made = CountDownLatch(1)
+        Thread {
+            OrvimaTts.prepare(app, report.text) { made.countDown() }
+            made.countDown()
+        }.start()
+        made.await(9, TimeUnit.SECONDS)
+        ring(app, report, null, ringMillis(40))
     }
 
     /** Rings with a made-up report, from the app's settings. */
@@ -144,7 +157,7 @@ object OrvimaCalls {
             "This is a test call from Orvima. When you ask me to call about a task, I will ring like this " +
                 "and tell you what happened. Nothing is waiting for you.",
         )
-        Thread { ring(app, report, null, ringMillis(40)) }.start()
+        Thread { ringReady(app, report) }.start()
     }
 
     /** The last few are kept, so a missed report can still be played. */
@@ -202,6 +215,7 @@ object OrvimaCalls {
         call.shown = true
         // Counted from here: a slow phone would otherwise have hardly rung when the time was up.
         val app = context.applicationContext
+        call.player = ReportPlayer(app, call.report.text, call.sound, likeACall = true) { spoke(app, call) }.apply { warm() }
         main.postDelayed({ if (call.state.miss()) end(app, call) }, call.ringMillis)
         makeChannels(app)
         // The notification itself stays quiet when Orvima does the ringing, or it would ring twice.
@@ -256,7 +270,7 @@ object OrvimaCalls {
             // The report still plays while the call screen is open.
         }
         NotificationManagerCompat.from(app).cancel(RINGING_ID)
-        call.player = ReportPlayer(app, call.report.text, call.sound, likeACall = true) { spoke(app, call) }
+        if (call.player == null) call.player = ReportPlayer(app, call.report.text, call.sound, likeACall = true) { spoke(app, call) }
         main.postDelayed({ if (call.state.phase == CallPhase.ACTIVE) call.player?.play() }, BEFORE_SPEAKING)
         changed()
     }

@@ -25,7 +25,7 @@ class CallWishTest {
     fun ringsOnlyWhenAsked() {
         val end = CallWish(CallWhen.END)
         assertEquals("Task finished", end.report("tidy up", true, "All tidy.")!!.headline)
-        assertTrue(end.report("tidy up", false, "No room.")!!.text.contains("It did not finish. No room."))
+        assertTrue(end.report("tidy up", false, "No room.")!!.text.contains("did not finish. No room."))
         val problem = CallWish(CallWhen.PROBLEM)
         assertNull(problem.report("tidy up", true, "All tidy."))
         assertEquals("Task did not finish", problem.report("tidy up", false, "No room.")!!.headline)

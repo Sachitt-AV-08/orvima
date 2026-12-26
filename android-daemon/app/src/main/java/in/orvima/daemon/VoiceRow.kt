@@ -28,7 +28,7 @@ object VoiceRow {
                 here -> "Made on this phone. Nothing it says leaves it"
                 coming >= 0 -> "Fetching it. You can go on"
                 OwnVoice.problem.isNotEmpty() -> OwnVoice.problem
-                else -> "The deep one, made on this phone. 145 MB, once, so use Wi-Fi"
+                else -> "The deep one, made on this phone. 145 MB, once. It comes by itself on Wi-Fi"
             }
         }
         val row = LinearLayout(this).apply {
