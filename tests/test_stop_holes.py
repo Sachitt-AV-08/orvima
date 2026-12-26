@@ -312,3 +312,23 @@ def test_no_click_or_key_reaches_the_page_where_nilas_drafts_are_sent(monkeypatc
         now = front_window.Window(1, 2, f"{title}Budget - Microsoft Edge")
         monkeypatch.setattr(front_window, "front_window", lambda now=now: now)
         assert front_window.approval_page_in_front(), title
+
+
+def test_a_swipe_that_stays_in_place_is_a_press():
+    gate = make_gate()
+
+    def swipe(*spots, **more):
+        return gate.check("android_swipe", {**dict(zip(("x1", "y1", "x2", "y2"), spots, strict=True)), **more}).allowed
+
+    for spots in ((540, 900, 540, 900), (540, 900, 545, 890), ("540", "900", "540", "900"), ("here", 0, 0, 0)):
+        assert not swipe(*spots) and not swipe(*spots, duration_ms=3000), spots
+    assert swipe(540, 1600, 540, 500) and swipe(900, 800, 200, 800)
+
+
+@pytest.mark.parametrize("tool", ["android_long_press", "android_tap", "desktop_click", "browse_click"])
+def test_orvimas_own_yes_button_is_the_persons(tool):
+    page = (Path(__file__).parents[1] / "web/src/app/(glass)/chat/page.tsx").read_text(encoding="utf-8")
+    label = "Hold to say yes"
+    assert label in page
+    named = {"target": label} if tool.startswith("android") else {"target_label": label, "x": 1, "y": 1}
+    assert not make_gate().check(tool, named).allowed

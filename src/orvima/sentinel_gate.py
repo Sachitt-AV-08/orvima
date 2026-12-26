@@ -235,6 +235,13 @@ def _device_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] |
     if tool in ("android_tap", "android_long_press") and not label:
         if re.fullmatch(r"a?\d*", str(a.get("target") or "").strip()):
             return "outward", "this taps an element whose label is unknown"
+    if tool == "android_swipe":
+        try:
+            moved = max(abs(int(a["x2"]) - int(a["x1"])), abs(int(a["y2"]) - int(a["y1"])))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            moved = 0
+        if moved < 60:  # a finger that hardly moves presses
+            return "outward", "this swipe stays in place, so it presses what is there"
     if tool in ("desktop_type", "android_type"):
         text = str(a.get("text") or "")
         if _DANGEROUS_TEXT.search(text):
@@ -280,7 +287,8 @@ _COMMITTING_PHRASE = re.compile(
     r"\b(complete|make|proceed to|continue to|go to) (\w+ )?(payment|purchase|checkout)\b|\bclose (\w+ )?account\b|"
     r"^(proceed to |continue to )?check out( now| securely)?$|\breset (\w+ )?(account|device|phone|data)\b|"
     r"\bcancelar (\w+ )?(suscripci|pedido|reserva|assinatura|cuenta)|\b(realizar|finalizar) (\w+ )?(pedido|compra)|"
-    r"\bannuler (\w+\W)?(abonnement|commande)|\bpasser (\w+ )?commande\b|\bsatın al\b|\bthanh toán\b",
+    r"\bannuler (\w+\W)?(abonnement|commande)|\bpasser (\w+ )?commande\b|\bsatın al\b|\bthanh toán\b|"
+    r"^hold to say yes$",  # Orvima's own
     re.I,
 )
 #: How a long button starts when it is an answer or an order, and not a headline.
