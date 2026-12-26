@@ -41,4 +41,14 @@ class LaptopTest {
         assertEquals("find my invoice", Laptop.jobFor("Hey Orvima, on my computer find my invoice"))
         for (other in listOf("open Instagram", "search for a new laptop", "buy a stand for my laptop", "show me how to turn on wifi on my laptop")) assertNull(other, Laptop.jobFor(other))
     }
+
+    @Test fun `the laptop's question is said in plain words`() {
+        val note = "this starts Mail, which is not a known app or website"
+        assertEquals("Open Mail?", LaptopAsks.what("Needs your OK: Open Mail. $note", note))
+        assertEquals("This starts Mail, which is not a known app or website.", LaptopAsks.why(note))
+        val risky = "irreversible or financial action detected; classified with plan context. Window: Mail"
+        assertEquals("Click Send?", LaptopAsks.what("Needs your OK: Click Send. $risky", risky))
+        assertEquals("It may not be possible to undo this, or it may cost money. It is in the window “Mail”.", LaptopAsks.why(risky))
+        assertEquals("May it go on?", LaptopAsks.what("", ""))
+    }
 }

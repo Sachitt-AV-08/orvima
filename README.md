@@ -164,10 +164,20 @@ The same look as the chat, with a short setup the first time. Add a free AI key,
 | Nothing | Search YouTube, Google, Maps, Spotify and others, open apps, show the way, and open today's scores, weather and news |
 | An AI key | Answer you, typed or spoken |
 | The microphone | Hear you, in the chat and in a meeting with Nila on your linked computer |
-| "See the screen and press things" | Do longer jobs in your apps, or circle what to press and let you press it. It asks before it sends, pays or deletes. This also keeps the link to your computer, so the phone can ring like a normal call when a job is done |
+| "See the screen and press things" | Do longer jobs in your apps, or circle what to press and let you press it. It asks before it sends, pays or deletes |
+| Show over other apps, and share the screen each time it asks | Circle what to press in any app while you do the pressing. The AI you chose gets a picture at each step |
+
+**Link it to your computer.** In Orvima on the computer, open Settings and press "Link my phone". On the phone, open the Phone tab, press "Link to my computer" and scan the code. Both have to be on the same network. Then:
+
+- **From the phone, use the computer**: see its screen, press, scroll and type, or say "on my laptop, open the report". When a job there needs a yes, the question comes to the phone, and it takes a held press
+- **From the computer, reach the phone**: it rings like a normal call when a job is done, and can ask you to open a page
+- **The phone speaks with the computer's voice**, when the computer is on and near
+- What goes between them is encrypted, and each side checks it is talking to the other. The code works once, for five minutes. Remove a phone at any time in the computer's Settings
+
+**Good to know**
 
 - **Its own voice.** Settings fetches a deep voice, once (145 MB). It is made on the phone, so what it says goes nowhere
-- **Some phones switch the screen permission off by themselves**, seconds after a job starts, to protect you from harmful apps. Orvima doesn't try to get round that. It tells you, and the first three rows go on working
+- **Some phones switch the screen permission off by themselves**, seconds after a job starts, to protect you from harmful apps. Orvima doesn't try to get round that. It tells you, and everything else in the table, and the link, goes on working
 - Your AI key goes straight to the service it belongs to
 - It is built from source for now, and is not on Google Play. Google's rules don't allow AI apps to control the screen there
 

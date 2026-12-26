@@ -18,6 +18,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -30,6 +31,27 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+
+/** The laptop's question, in the words a person would use. */
+object LaptopAsks {
+    private const val ASKS = "Needs your OK: "
+
+    fun starts(line: String) = line.startsWith(ASKS)
+
+    /** "Needs your OK: Open Mail. this starts Mail, which…" asks "Open Mail?" */
+    fun what(line: String, note: String): String {
+        val step = line.removePrefix(ASKS).removeSuffix(note).trim().trimEnd('.', ' ')
+        return if (!starts(line) || step.isEmpty()) "May it go on?" else step.take(160) + "?"
+    }
+
+    fun why(note: String): String {
+        val window = Regex("Window: (.+)$").find(note)?.groupValues?.get(1)?.let { " It is in the window “${it.take(60)}”." }.orEmpty()
+        return when {
+            note.contains("irreversible") || note.contains("financial") -> "It may not be possible to undo this, or it may cost money.$window"
+            else -> note.replaceFirstChar { it.uppercase() }.trimEnd('.').let { if (it.isEmpty()) "" else "$it." }
+        }
+    }
+}
 
 /** The owner's computer, seen and used from the phone. Before it is linked, this is where it gets linked. */
 class LaptopActivity : Activity(), UnderSky {
@@ -296,6 +318,8 @@ class LaptopActivity : Activity(), UnderSky {
             val job = from.text.toString().trim()
             if (job.isEmpty()) return
             from.setText("")
+            from.clearFocus()
+            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(from.windowToken, 0)
             start(job)
         }
         val job = field("Tell your laptop what to do", ::send)
@@ -334,9 +358,13 @@ class LaptopActivity : Activity(), UnderSky {
                     if (picture != null) {
                         size = got.screen
                         screen?.show(picture)
+                        screen?.alpha = 1f
                         if (misses > 0) say("")
                         misses = 0
-                    } else if (++misses >= 2) say(got.why(Laptop.name(this)))
+                    } else if (++misses >= 2) {
+                        screen?.alpha = .35f // an old picture must not look like the laptop now
+                        say(got.why(Laptop.name(this)))
+                    }
                 }
                 Thread.sleep(if (picture != null) 180 else 2500)
             }
@@ -411,7 +439,13 @@ class LaptopActivity : Activity(), UnderSky {
             val going = state in setOf("waiting", "working", "paused", "needs_ok")
             stop?.visibility = if (going) View.VISIBLE else View.GONE
             val note = now.optString("note").trim()
-            if (state == "needs_ok") ask(now.optString("approval_id"), note) else ask("", "")
+            if (state == "needs_ok") {
+                val log = now.optJSONArray("log")
+                val last = (0 until (log?.length() ?: 0)).mapNotNull { log?.optJSONObject(it)?.optString("text") }.lastOrNull { LaptopAsks.starts(it) }
+                ask(now.optString("approval_id"), LaptopAsks.what(last.orEmpty(), note), LaptopAsks.why(note))
+            } else {
+                ask("", "")
+            }
             if (going) {
                 if (state != "needs_ok") say(note.ifEmpty { "Working on it" })
             } else if (ended != id) {
@@ -432,7 +466,7 @@ class LaptopActivity : Activity(), UnderSky {
 
     /** A yes takes a held press by a finger. While it is asked, nothing but a person may press on this phone. */
     @SuppressLint("ClickableViewAccessibility")
-    private fun ask(id: String, what: String) {
+    private fun ask(id: String, what: String, why: String = "") {
         if (askedAbout == id) return
         askedAbout = id
         asking = id.isNotEmpty()
@@ -445,6 +479,7 @@ class LaptopActivity : Activity(), UnderSky {
         box.setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
         box.addView(words("Your laptop asks first", 15f, OrvimaColors.ACCENT_2, 500))
         box.addView(words(what.ifEmpty { "May it go on?" }, 18f, OrvimaColors.TEXT, 500), wide(4f))
+        if (why.isNotEmpty()) box.addView(words(why, 16f, OrvimaColors.TEXT_2), wide(4f))
         val hold = button("Hold to say yes", strong = true) {}
         val yes = Runnable { answer(id, true) }
         hold.setOnTouchListener { _, e ->

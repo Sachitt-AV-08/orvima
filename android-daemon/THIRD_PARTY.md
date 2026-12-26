@@ -7,4 +7,6 @@
   file is exactly the expected one. The licence has rules for its use: for example, not to deceive or harm people, and to say
   that a voice is made by a machine where that matters.
 - **OkHttp** by Square (Apache 2.0): the connections.
+- **Google code scanner** (Google Play services, under Google's own terms): reads the code that links the phone to your computer,
+  so that the app needs no camera permission. Without Play services, type the code instead.
 - **Geologica** (SIL Open Font License): the letters.

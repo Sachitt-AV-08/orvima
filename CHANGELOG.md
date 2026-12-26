@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Orvima's icon offers a question or a meeting with Nila.
 - Link your phone to your computer from Settings with a QR code, on your own network. The phone can then see and steer
   the computer, give it jobs and answer what waits for a yes, and nothing else. Each phone can be removed at any time
+- The phone app's side of that link: scan the code, then see and use your computer, or say "on my laptop, ...". The
+  computer can ring the phone and ask it to open a page, also without the screen permission
+- The phone app can circle what to press in any app without the screen permission: Android asks you to share the screen
 - The black hole: when a job opens an app, Orvima's own window falls into a small one at the bottom of the screen and
   becomes the sun, on Windows and on Android. Settings turns it off, and it stays still where the system asks for less motion
 - Drawing on the screen: Orvima can circle, underline, point at and label things anywhere on your screen, and say a line
@@ -65,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The phone app never says it did something it did not do, shows you how when you ask in any words, and says so when the
   phone itself switches its permission off in the middle of a job
 - A yes always counts, also when it comes at once or the computer is slow to write it down
+- A call from Orvima speaks as soon as you answer, and the report is no longer read aloud in the app as well
+- Ask Orvima who made it, and it says A V Sachitt
 - The phone app rings and vibrates for a call by itself. Some phones silence calls from apps that are not from a store
 - The phone app needs only an AI key: it knows the service from it, says plainly what is missing, and never guesses an
   address. A key is no longer sent to Orvima's server. Linked to your computer, the phone speaks with Orvima's own voice
