@@ -295,7 +295,7 @@ def test_a_mail_password_is_not_shown_with_the_question():
     assert asked["args"] == {"to": "a@example.com", "password": "***"}
 
 
-@pytest.mark.parametrize("url", ["tel:+100", " SMS:100?body=hi", "whatsapp://send?text=hi", "intent://x#Intent;end"])
+@pytest.mark.parametrize("url", ["tel:100", " SMS:100?body=hi", "whatsapp://send?text=hi", "intent://x#Intent;end"])
 def test_an_address_that_calls_or_messages_is_held_on_the_phone(url):
     gate = make_gate()
     assert not gate.check("android_open_url", {"url": url}).allowed

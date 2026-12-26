@@ -346,8 +346,9 @@ def _browser_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] 
     """`(risk, reason)` when a browser call does more than its tool name says."""
     a = args or {}
     if tool == "android_open_url":
-        other = re.match(r"\s*([a-z][a-z0-9+.-]*):(?!\d)", str(a.get("url") or ""), re.I)
-        if other and other.group(1).lower() not in ("http", "https"):
+        other = re.match(r"\s*([a-z][a-z0-9+.-]*):(\d)?", str(a.get("url") or ""), re.I)
+        port = other and other.group(2) and ("." in other.group(1) or other.group(1).lower() == "localhost")
+        if other and not port and other.group(1).lower() not in ("http", "https"):
             return "outward", f"a {other.group(1).lower()}: address can call, message or start another app"
     if tool in ("browse_navigate", "browse_open_tab"):
         # Browsers ignore whitespace and control characters inside a scheme.
