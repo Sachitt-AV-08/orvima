@@ -401,6 +401,7 @@ class MainActivity : Activity(), UnderSky {
         OrvimaColors.use(isEvening())
         visible = true
         PcLink.start(this)
+        laptopShown()
         OwnVoice.fetchQuietly(this, http)
         // The setup may have just saved a key.
         val key = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getString("brain_key", "").orEmpty()
@@ -703,6 +704,9 @@ class MainActivity : Activity(), UnderSky {
     }
 
     /** Sends what was typed to the phone, or to the chat. */
+    /** The laptop's card, written again after linking and unlinking. */
+    private var laptopShown: () -> Unit = {}
+
     private fun submit(text: String, aloud: Boolean = false) {
         val svc = OrvimaAccessibilityService.instance
         if (!onPhone && !aloud && !Doing.needsToday(text)) return sendMobileChat(text, chatApiInput.text.toString(), brainKeyInput.text.toString())
@@ -715,8 +719,15 @@ class MainActivity : Activity(), UnderSky {
         val app = Brain.appToOpen(text)
         val pointing = Doing.wantsGuide(text) && (svc == null || getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getBoolean("cut_off_before", false))
         val maker = About.answer(text)
+        val onLaptop = Laptop.jobFor(text)
         if (maker != null) {
             answer.content = maker
+        } else if (onLaptop != null && Laptop.linked(this)) {
+            answer.content = "Asking ${Laptop.name(this)}: $onLaptop"
+            startActivity(LaptopActivity.job(this, onLaptop))
+        } else if (onLaptop != null) {
+            answer.content = "I can do that once your laptop is linked. Open Orvima on it, then Settings, then “Link my phone”, and scan the code here."
+            startActivity(Intent(this, LaptopActivity::class.java))
         } else if (pointing && !Brain.ready(brainKeyInput.text.toString(), brainUrlInput.text.toString())) {
             answer.content = Brain.why(Brain.NotSet())
             openSetup(0)
@@ -1539,6 +1550,35 @@ class MainActivity : Activity(), UnderSky {
         devBanner.setOnClickListener { if (OrvimaAccessibilityService.instance == null) selectTab("settings") }
         phoneWrap.addView(devBanner)
 
+        phoneWrap.addView(sectionLabel("Your laptop"))
+        val laptopSays = TextView(this).apply {
+            textSize = 16f
+            typeface = face(400)
+            setTextColor(OrvimaColors.TEXT_2)
+        }
+        val laptopOpen = Button(this).apply {
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 17f
+            typeface = face(500)
+            setTextColor(OrvimaColors.ON_KEY)
+            background = roundedBox(OrvimaColors.KEY, radiusDp = 18f)
+            setOnClickListener { startActivity(Intent(this@MainActivity, LaptopActivity::class.java)) }
+        }
+        laptopShown = {
+            val linked = Laptop.linked(this)
+            laptopSays.text = if (linked) "${Laptop.name(this)}. ${PcLink.state.words}." else "See and use your laptop from here, and let it ring you."
+            laptopOpen.text = if (linked) "Open my laptop" else "Link to my computer"
+        }
+        laptopShown()
+        phoneWrap.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 20f)
+            setPadding(dp(16f), dp(14f), dp(16f), dp(16f))
+            addView(laptopSays)
+            addView(laptopOpen, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52f)).apply { topMargin = dp(12f) })
+        })
+
         phoneWrap.addView(sectionLabel("Orvima's sun"))
         val sunPlace = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun sunRow() {
@@ -1931,7 +1971,7 @@ class MainActivity : Activity(), UnderSky {
         // A phone on the network links with the owner's token (ORVIMA_API_TOKEN on the computer). There was
         // nowhere to type it, so only a phone the computer already trusted could link.
         val linkKeyInput = cleanInput("Link key (ORVIMA_API_TOKEN on the computer)", prefs.getString("api_key", "") ?: "", password = true)
-        settingsWrap.addView(sectionLabel("Link to your computer"))
+        settingsWrap.addView(sectionLabel("Link by address, without a code"))
         val relayCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBox(OrvimaColors.SURFACE_LOW, OrvimaColors.HAIRLINE, 20f)
@@ -1944,7 +1984,10 @@ class MainActivity : Activity(), UnderSky {
             setTextColor(OrvimaColors.TEXT_2)
             setPadding(dp(4f), 0, dp(4f), dp(10f))
         }
-        PcLink.onChange = { linkSays.text = PcLink.state.words }
+        PcLink.onChange = {
+            linkSays.text = PcLink.state.words
+            laptopShown()
+        }
         relayCard.addView(linkSays)
         relayCard.addView(serverInput)
         relayCard.addView(deviceInput)

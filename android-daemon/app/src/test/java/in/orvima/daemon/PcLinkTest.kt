@@ -30,6 +30,11 @@ class PcLinkTest {
 
     @Test fun `without the screen permission it rings but touches nothing`() {
         assertTrue("task_call" in WITHOUT_SCREEN)
-        for (touch in listOf("tap_xy", "type", "swipe", "key", "snapshot", "screenshot", "open_app", "get_clipboard")) assertFalse(touch in WITHOUT_SCREEN)
+        for (touch in listOf("tap_xy", "type", "swipe", "key", "snapshot", "screenshot", "open_settings", "get_clipboard")) assertFalse(touch in WITHOUT_SCREEN)
+    }
+
+    @Test fun `the computer can only ask to open a web page, and nothing that acts by itself`() {
+        for (page in listOf("https://orvima.in", "http://example.com/a?b=c")) assertEquals(page, TapToOpen.page(page))
+        for (other in listOf("tel:112", "intent://x#Intent;end", "upi://pay?pa=x", "file:///sdcard/a", "javascript:alert(1)", "https://bank.example@evil.example/")) assertEquals(null, TapToOpen.page(other))
     }
 }

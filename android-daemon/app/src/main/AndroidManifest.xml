@@ -120,6 +120,25 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- The owner's computer, seen and used from here. The code on its screen opens this too, and the person is asked. -->
+        <activity
+            android:name=".LaptopActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="adjustResize|stateHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="orvima" android:host="link" />
+            </intent-filter>
+        </activity>
+
+        <!-- Google's own scanner reads the code, so Orvima needs no camera permission. -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
+
         <activity
             android:name=".GuideAsk"
             android:exported="false"

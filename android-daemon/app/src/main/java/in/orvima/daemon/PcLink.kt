@@ -24,6 +24,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** How the link stands, and how that is told to the person. */
 enum class LinkState(val words: String) {
@@ -52,7 +53,7 @@ fun linkWait(failures: Int): Long = longArrayOf(4_000, 4_000, 8_000, 15_000, 30_
 
 /** What the phone can answer without the permission to see the screen. Everything else is refused, in plain words. */
 val WITHOUT_SCREEN = setOf(
-    "task_call", "task_call_sound", "task_call_cancel", "get_notifications", "dismiss_notification", "device_status",
+    "task_call", "task_call_sound", "task_call_cancel", "get_notifications", "dismiss_notification", "device_status", "open_url", "open_app",
 )
 
 const val SCREEN_OFF = "the phone is linked and can ring, but \"See the screen and press things\" is off on it, so it can't do that"
@@ -83,6 +84,7 @@ object PcLink {
     private fun prefs(context: Context) = context.getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
 
     private fun address(context: Context): String? {
+        Laptop.base(context)?.takeIf { Laptop.linked(context) }?.let { return linkAddress(it, Laptop.phoneId(context)) }
         val isEmu = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") || Build.MODEL.contains("sdk_gphone")
         val saved = prefs(context)
         return linkAddress(
@@ -167,13 +169,15 @@ object PcLink {
         val mine = number
         val request = try {
             Request.Builder().url(at).apply {
-                prefs(here).getString("api_key", "").orEmpty().trim().takeIf { it.isNotEmpty() }?.let { header("X-API-Key", it) }
+                if (Laptop.linked(here)) header(Laptop.HEADER, Laptop.key(here))
+                else prefs(here).getString("api_key", "").orEmpty().trim().takeIf { it.isNotEmpty() }?.let { header("X-API-Key", it) }
             }.build()
         } catch (_: IllegalArgumentException) {
             return tell(LinkState.LOOKING) // Not an address, or not a key. Nothing to try until it is changed.
         }
         if (state != LinkState.REFUSED) tell(LinkState.LOOKING)
-        socket = client.newWebSocket(request, object : WebSocketListener() {
+        val with = if (Laptop.linked(here)) Laptop.client(here)?.newBuilder()?.pingInterval(20, TimeUnit.SECONDS)?.readTimeout(0, TimeUnit.MILLISECONDS)?.build() else null
+        socket = (with ?: client).newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val screen = here.resources.displayMetrics
                 webSocket.send(
@@ -216,7 +220,13 @@ object PcLink {
                     socket = null
                     if (refused) failures = 99
                     tell(if (refused) LinkState.REFUSED else LinkState.LOOKING)
-                    main.postDelayed(retry, linkWait(failures++))
+                    val wait = linkWait(failures++)
+                    if (refused || !Laptop.linked(here)) return@post main.postDelayed(retry, wait).let {}
+                    // Its address may have changed. If it says where it is now, there is nothing to wait for.
+                    thread {
+                        val moved = Laptop.lookAgain(here)
+                        main.post { if (mine == number) main.postDelayed(retry, if (moved) 0 else wait) }
+                    }
                 }
             }
         })
@@ -234,6 +244,7 @@ object PcLink {
                 JSONObject().put("ok", true).put("key", key)
             }
             action == "device_status" -> status(context)
+            action == "open_url" || action == "open_app" -> TapToOpen.show(context, action, params)
             else -> OrvimaCalls.handle(context, action, params)
         }
     } catch (e: Exception) {

@@ -47,8 +47,17 @@ private object ComputerVoice {
     @Volatile
     private var restUntil = 0L
 
-    /** The address of the linked computer and its key, or null if none is linked. */
-    fun link(context: Context): Pair<String, String>? {
+    class Way(val base: String, val header: String, val key: String, val laptop: OkHttpClient?)
+
+    /** The way to the linked computer, or null if none is linked. */
+    fun link(context: Context): Way? {
+        if (System.currentTimeMillis() >= restUntil) {
+            val laptop = if (Laptop.linked(context)) Laptop.client(context) else null
+            val at = Laptop.base(context)
+            if (laptop != null && at != null) {
+                return Way(at, Laptop.HEADER, Laptop.key(context), laptop.newBuilder().connectTimeout(2, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build())
+            }
+        }
         val prefs = context.getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
         val key = prefs.getString("api_key", "").orEmpty().trim()
         val saved = prefs.getString("server_url", "").orEmpty().trim().trimEnd('/')
@@ -59,13 +68,13 @@ private object ComputerVoice {
             saved.startsWith("http") -> saved
             else -> "http://$saved"
         }
-        return base to key
+        return Way(base, "X-Orvima-Token", key, null)
     }
 
-    fun say(link: Pair<String, String>, text: String): ByteArray? = try {
-        val request = Request.Builder().url("${link.first}/api/voice/speak").post(FormBody.Builder().add("text", text).build())
-        if (link.second.isNotEmpty()) request.header("X-Orvima-Token", link.second)
-        http.newCall(request.build()).execute().use { if (it.isSuccessful) it.body?.bytes() else null }
+    fun say(link: Way, text: String): ByteArray? = try {
+        val request = Request.Builder().url("${link.base}/api/voice/speak").post(FormBody.Builder().add("text", text).build())
+        if (link.key.isNotEmpty()) request.header(link.header, link.key)
+        (link.laptop ?: http).newCall(request.build()).execute().use { if (it.isSuccessful) it.body?.bytes() else null }
     } catch (_: Exception) {
         null
     }.also { if (it == null) restUntil = System.currentTimeMillis() + 60_000L }

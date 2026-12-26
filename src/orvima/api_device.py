@@ -186,7 +186,11 @@ def register_device_routes(app: FastAPI) -> None:
         return Response(
             content=frame["bytes"],
             media_type=str(frame.get("mime") or "image/jpeg"),
-            headers={"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "cross-origin"},
+            headers={
+                "Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "cross-origin",
+                # Clicks are given in the screen's own points, and the picture is often smaller.
+                "X-Orvima-Screen": f"{frame.get('width') or 0}x{frame.get('height') or 0}",
+            },
         )
 
     @app.get("/api/remote/stream/{peer_id:path}")

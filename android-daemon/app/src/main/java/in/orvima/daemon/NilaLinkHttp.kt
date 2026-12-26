@@ -12,8 +12,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** The owner's computer, at the address and with the link key this phone is already linked with. */
-class NilaLinkHttp(private val base: String, private val key: String) : NilaLink {
-    private val http = OkHttpClient.Builder()
+class NilaLinkHttp(private val base: String, private val key: String, private val laptop: OkHttpClient? = null) : NilaLink {
+    private val http = (laptop?.newBuilder() ?: OkHttpClient.Builder())
         .connectTimeout(4, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
@@ -24,7 +24,7 @@ class NilaLinkHttp(private val base: String, private val key: String) : NilaLink
     /** The answer to a plain question comes at once or not at all. */
     private val quick = http.newBuilder().readTimeout(12, TimeUnit.SECONDS).build()
 
-    private fun request(path: String) = Request.Builder().url(base + path).apply { if (key.isNotEmpty()) header("X-Orvima-Token", key) }
+    private fun request(path: String) = Request.Builder().url(base + path).apply { if (key.isNotEmpty()) header(if (laptop != null) Laptop.HEADER else "X-Orvima-Token", key) }
 
     private fun ask(client: OkHttpClient, path: String, body: RequestBody? = null): PcReply = try {
         client.newCall(request("/api/meeting$path").apply { if (body != null) post(body) }.build()).execute().use { got ->

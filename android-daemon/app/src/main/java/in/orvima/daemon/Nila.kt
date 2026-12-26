@@ -152,14 +152,15 @@ object Nila {
     /** The way to the linked computer. Null when none is linked: then nothing is asked of anybody. */
     fun connect(context: Context): NilaSession? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val base = pcAddress(prefs.getString("server_url", "").orEmpty())
-        val key = prefs.getString("api_key", "").orEmpty().trim()
+        val laptop = if (Laptop.linked(context)) Laptop.client(context) else null
+        val base = if (laptop != null) Laptop.base(context) else pcAddress(prefs.getString("server_url", "").orEmpty())
+        val key = if (laptop != null) Laptop.key(context) else prefs.getString("api_key", "").orEmpty().trim()
         val to = "$base $key"
         if (session != null && to == linkedTo) return session
         stopListening()
         session?.close()
         linkedTo = to
-        session = base?.let { NilaSession(NilaLinkHttp(it, key), PhoneMouth(), changed = ::changed) }
+        session = base?.let { NilaSession(NilaLinkHttp(it, key, laptop), PhoneMouth(), changed = ::changed) }
         return session
     }
 

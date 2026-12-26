@@ -731,6 +731,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
     }
 
     private fun executeOnDeviceTool(tool: String, args: JSONObject): JSONObject {
+        if (LaptopActivity.onlyPeople && tool.removePrefix("android_") in TOUCHING + "tap") {
+            return JSONObject().put("ok", false).put("error", "the laptop is asking its owner a question on this screen. Only they may answer.")
+        }
         return when (tool) {
             "tap", "android_tap" -> resolveAndGesture(args, longPress = false)
             "long_press", "android_long_press" -> resolveAndGesture(args, longPress = true)
@@ -874,7 +877,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
     }
 
     fun handleAction(action: String, params: JSONObject): JSONObject {
-        if (pendingGate != null && action in TOUCHING) {
+        if ((pendingGate != null || LaptopActivity.onlyPeople) && action in TOUCHING) {
             return JSONObject().put("ok", false).put("error", "the phone is waiting for its owner to answer a question")
         }
         return try {
