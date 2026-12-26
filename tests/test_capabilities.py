@@ -311,8 +311,7 @@ class TestDownloadsWork:
         )
         result = tool_browse_download(ctl, ref=ref)
         assert result["ok"], result
-        # The test before it saved the same name, and a file that is there is never written over.
-        assert result["filename"].startswith("invoice-42") and result["filename"].endswith(".txt")
+        assert result["filename"] == "invoice-42.txt"
         assert Path(result["savedTo"]).is_file()
 
 
