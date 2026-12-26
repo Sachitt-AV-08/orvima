@@ -142,8 +142,18 @@ def _transcribe(audio: np.ndarray, sample_rate: int = 16000, language: str = "en
     return _transcribe_with_language(audio, language)[0]
 
 
-# English, the languages of India that Orvima has a voice for, and a few more that it hears well.
-_SPOKEN = {"en", "hi", "te", "ta", "kn", "ml", "bn", "mr", "gu", "ur", "pa", "es", "fr", "de", "it", "pt", "ja", "ko", "zh", "ar", "ru"}
+# What the speech model on this computer writes down well.
+_SPOKEN = {"en", "hi", "ta", "es", "fr", "de", "it", "pt", "ja", "ko", "zh", "ru"}
+
+# What it recognises but turns into nonsense, and slowly. It is better to say so.
+_NOT_YET = {
+    "te": "Telugu", "kn": "Kannada", "ml": "Malayalam", "bn": "Bengali", "mr": "Marathi", "gu": "Gujarati",
+    "ur": "Urdu", "pa": "Punjabi",
+}
+
+
+class NotHeardYet(ValueError):
+    """The language was recognised, but it can't be written down well on this computer."""
 
 
 def _transcribe_with_language(audio: np.ndarray, language: str = "", hotwords: str = "Orvima") -> tuple[str, str]:
@@ -153,11 +163,16 @@ def _transcribe_with_language(audio: np.ndarray, language: str = "", hotwords: s
         )
 
     segments, info = hear(language)
+    code, sure = getattr(info, "language", ""), getattr(info, "language_probability", 1.0)
+    if code in _NOT_YET and (language or sure >= 0.8):
+        name = _NOT_YET[code]
+        raise NotHeardYet(
+            f"I can't understand spoken {name} well on the laptop yet. "
+            f"Say it in Hindi, Tamil or English, or type it in {name}."
+        )
     # A few English words with an accent can pass for anything. Unless it is sure, or it is a language that Orvima
     # answers in, it is taken as English.
-    if not language and getattr(info, "language", "") != "en" and (
-        info.language not in _SPOKEN or getattr(info, "language_probability", 1.0) < 0.6
-    ):
+    if not language and code != "en" and (code not in _SPOKEN or sure < 0.6):
         segments, info = hear("en")
     return " ".join(seg.text.strip() for seg in segments).strip(), str(getattr(info, "language", language) or "")
 

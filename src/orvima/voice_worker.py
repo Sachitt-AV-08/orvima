@@ -41,7 +41,10 @@ def _hear(raw: bytes, language: str) -> tuple[str, float]:
         audio = decode_audio(io.BytesIO(raw), sampling_rate=16000)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"this is not a sound file Orvima can read: {exc}") from exc
-    heard = voice_call._heard(audio, language if language != "auto" else "")
+    try:
+        heard = voice_call._heard(audio, language if language != "auto" else "")
+    except voice_call.NotHeardYet as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return heard["transcript"], (time.perf_counter() - started) * 1000
 
 

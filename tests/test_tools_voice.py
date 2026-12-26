@@ -282,7 +282,8 @@ def test_the_language_is_recognised_when_none_is_given(monkeypatch):
 
 @pytest.mark.parametrize(
     ("heard", "sure", "again"),
-    [("te", 0.9, False), ("te", 0.4, True), ("en", 0.3, False), ("cy", 0.95, True), ("nn", 0.5, True)],
+    [("ta", 0.9, False), ("hi", 0.4, True), ("te", 0.5, True),
+     ("en", 0.3, False), ("cy", 0.95, True), ("nn", 0.5, True)],
 )
 def test_a_language_it_is_not_sure_of_is_taken_as_english(monkeypatch, heard, sure, again):
     """English with an accent, or two words of it, is often taken for something else."""
@@ -301,10 +302,27 @@ def test_a_language_it_is_not_sure_of_is_taken_as_english(monkeypatch, heard, su
     assert (said["language"], said["text"]) == (("en", "in en") if again else (heard, f"in {heard}"))
 
 
+def test_a_language_it_cannot_write_down_is_said_plainly(monkeypatch):
+    class _Model:
+        def transcribe(self, _audio, **_kw):
+            def never():
+                raise AssertionError("it was written down anyway")
+                yield
+
+            return never(), SimpleNamespace(language="te", language_probability=0.97)
+
+    monkeypatch.setattr(voice_call, "_get_whisper_model", _Model)
+    monkeypatch.setattr(voice_call, "_record_audio", lambda duration=5.0: np.full(1600, 0.3, np.float32))
+    said = voice.voice_listen(1)
+    assert said["ok"] is False
+    assert "Telugu" in said["error"]
+
+
 @pytest.mark.parametrize(
     ("text", "code"),
     [
-        ("Good evening. It is seven.", "en"), ("", "en"), ("123 — ok!", "en"), ("శుభ సాయంత్రం", "te"), ("नमस्ते, यह ओर्विमा है।", "hi"),
+        ("Good evening. It is seven.", "en"), ("", "en"),
+        ("123 — ok!", "en"), ("శుభ సాయంత్రం", "te"), ("नमस्ते, यह ओर्विमा है।", "hi"),
         ("வணக்கம்", "ta"), ("ನಮಸ್ಕಾರ", "kn"), ("നമസ്കാരം", "ml"), ("নমস্কার", "bn"), ("નમસ્તે", "gu"),
         ("YouTube తెరుస్తున్నాను", "te"),
     ],
