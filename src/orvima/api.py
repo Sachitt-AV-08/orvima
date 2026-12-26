@@ -21,6 +21,7 @@ from .api_crew import register_crew_routes
 from .api_device import register_device_routes
 from .api_live import register_live_routes
 from .api_meeting import register_meeting_routes
+from .api_phones import register_phone_routes
 from .api_schemas import (  # noqa: F401
     AUTH_PARAM,
     DEFAULT_HOST,
@@ -693,6 +694,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     register_meeting_routes(app)
     register_work_routes(app)
     register_sun_routes(app)
+    register_phone_routes(app)
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

@@ -33,7 +33,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote_plus, unquote_plus
 
-from . import device_approvals, doing, front_window, guide, overlay, screen_draw, window_only
+from . import device_approvals, doing, front_window, guide, overlay, phone_door, screen_draw, window_only
 from .api_access import APPROVAL_PAGE_REFUSED
 from .instant_grammar import BROWSERS, SEARCH
 
@@ -179,6 +179,7 @@ def capture_desktop_frame(
     try:
         from PIL import ImageGrab
 
+        for_ai = only_window
         only_window = only_window and not window_only.whole_screen_allowed()
         empty = ""
         with overlay.unseen():  # Orvima's own sun and drawings are not part of what is on the screen
@@ -186,6 +187,10 @@ def capture_desktop_frame(
                 img, empty = window_only.grab(lambda: ImageGrab.grab(all_screens=False), hide=TALKING_FROM.get())
             else:
                 img = ImageGrab.grab(all_screens=False)
+        if for_ai and phone_door.being_linked():  # asked after the picture, so there is no moment in between
+            img, empty = window_only.only(img, []), (
+                "Nothing is shown while the user links a phone: its code is on the screen. Try again when that is done."
+            )
         phys_w, phys_h = img.size
         send_img = img
         if max_width > 0 and phys_w > max_width:

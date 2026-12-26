@@ -17,7 +17,8 @@ for name in ("call_room.html", "meeting.html", "picture_engine.py"):  # the last
 for name in ("playwright", "yt_dlp", "faster_whisper"):
     more = collect_all(name)
     datas += more[0]; binaries += more[1]; hidden += more[2]
-hidden += collect_submodules("uvicorn") + collect_submodules("mcp.server") + ["edge_tts", "sounddevice", "soundfile", "redis"]
+hidden += collect_submodules("uvicorn") + collect_submodules("mcp.server") + ["edge_tts", "sounddevice", "soundfile", "redis",
+    "segno", "cryptography.hazmat.bindings._rust", "cryptography.hazmat.primitives.asymmetric.ec"]
 for name in ("orvima", "mcp"):
     datas += copy_metadata(name)
 

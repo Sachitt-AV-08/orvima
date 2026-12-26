@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import sun
+from . import phone_door, sun
 
 #: Not 8301: `orvima serve` may be running there, with somebody else's password or none.
 PORTS = range(8311, 8321)
@@ -144,6 +144,7 @@ class Server:
     def stop(self) -> None:
         from .api import store  # noqa: PLC0415
 
+        phone_door.door.close()
         for session in list(store.list()):
             try:
                 store.delete(session.id)
@@ -236,6 +237,8 @@ class App:
         #: Another program already uses the key that calls Orvima.
         self.key_taken = False
         self.tray = self._tray()
+        # The owner made this link, or finds out here that somebody else did.
+        phone_door.door.on_linked.append(lambda name: self.tell(f"{name} is linked to this computer"))
 
     def _tray(self) -> Any:
         import pystray  # noqa: PLC0415
