@@ -18,6 +18,8 @@ from fractions import Fraction
 
 import numpy as np
 
+from . import cache
+
 try:
     import edge_tts
     _EDGE_AVAILABLE = True
@@ -279,6 +281,8 @@ def _generate_audio_bytes(text: str, voice: str, rate: str, emotion: str | None 
     return result["value"]
 
 
+#: How long the sound of a sentence is kept, to say it again at once.
+KEEP_SAID_SECONDS = 3600
 #: Counts the calls to `hush`. Words prepared before the last one are not spoken.
 _hushed = 0
 _playing = False
@@ -339,7 +343,13 @@ def voice_say(text: str, style: str | None = None, play: bool = True,
 
     try:
         voice_engine = _EDGE_VOICES.get(style, _EDGE_VOICES["vision"])
-        audio_bytes = _generate_audio_bytes(text, voice_engine, rate, emotion=emotion)
+        # The same words sound the same, so what was said lately is not asked for again.
+        kept = cache.name("said", text, voice_engine, rate)
+        audio_bytes = cache.get(kept)
+        if not audio_bytes:
+            audio_bytes = _generate_audio_bytes(text, voice_engine, rate, emotion=emotion)
+            if audio_bytes:
+                cache.put(kept, audio_bytes, KEEP_SAID_SECONDS)
         # Save to temp file and read back as numpy
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
             f.write(audio_bytes)

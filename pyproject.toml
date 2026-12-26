@@ -48,6 +48,8 @@ voice = [
   # faster-whisper 1.2 cannot open files with a newer one.
   "av>=11,<18",
 ]
+# Keeps what was worked out lately in Redis too. Set ORVIMA_REDIS_URL to use it.
+cache = ["redis>=5.0"]
 app = ["pywebview>=6.0", "pystray>=0.19"]
 image = [
   "torch>=2.4",
@@ -61,6 +63,7 @@ dev = [
   "pytest>=7.4",
   "pytest-cov>=4.1",
   "ruff>=0.6",
+  "redis>=5.0",
   "mcp>=1.2",
   "nest-asyncio>=1.6",
 ]

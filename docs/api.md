@@ -542,6 +542,22 @@ name, number, or chat id. Requires `PARLEY_ALLOW_TO` allowlist for sends.
 Microsoft's free online voices speak, shaped into Orvima's own. OpenAI's Whisper listens, on this computer.
 Set `ORVIMA_WHISPER_MODEL` to `base` for speed or `medium` for accuracy; `small` is the default.
 
+In a call, Orvima speaks each sentence as soon as the AI has written it. Sentences spoken in the last hour are kept, so
+saying one again is immediate.
+
+### Redis
+
+Orvima keeps these in its own memory. With `ORVIMA_REDIS_URL` set (for example `redis://localhost:6379/0`) it keeps them
+in Redis too, so they outlive a restart and several servers share them. Install it with `pip install "orvima[cache]"`;
+`docker compose up` starts a Redis of its own.
+
+- **What is kept:** the sound of spoken sentences, for an hour, and the answers to the example questions on Orvima
+  Chat's empty page, for six hours. Nobody's own questions or answers are kept.
+- **Who can read it:** the keys are hashes, but the sounds can be played by anyone who can open that Redis. Don't open its
+  port to a network. `rediss://` and a password work.
+- **When Redis is down:** Orvima does the work itself and tries Redis again after 30 seconds. `GET /api/health` says
+  `"redis"`: `off`, `on` or `not answering`.
+
 ### `voice_say`
 
 **Description:** Speak text in Orvima's voice.

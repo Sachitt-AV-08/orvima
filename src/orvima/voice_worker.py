@@ -16,6 +16,7 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -72,6 +73,55 @@ def _turns(history: str) -> list[dict]:
     ]
 
 
+def turn(raw: bytes, *, language: str = "en", history: str = "[]", provider: str = "auto", api_key: str = "",
+         saved_keys: bool = False, heard: tuple[str, float] | None = None) -> Iterator[str]:
+    """One turn of a call, a line of JSON for each thing as it happens.
+
+    Speaking starts with the first sentence, while the AI still writes the next. `heard` is what was said and how long
+    that took, when somebody has listened already.
+    """
+    from . import talk  # noqa: PLC0415
+    from .voice_call import _answer_bits  # noqa: PLC0415
+
+    def line(**event) -> str:
+        return json.dumps(event) + "\n"
+
+    try:
+        text, stt_ms = heard or _hear(raw, language)
+        if not text:
+            yield line(type="text", transcript="", reply="", stt_ms=round(stt_ms, 1), llm_ms=0.0)
+            yield line(type="done", tts_ms=0.0)
+            return
+        started = time.perf_counter()
+        parts = _answer_bits(
+            [*_turns(history), {"role": "user", "text": text}],
+            provider=provider, api_key=api_key, saved_keys=saved_keys,
+        )
+        index, tts_ms = 0, 0.0
+        for kind, what in talk.spoken(parts, _speak):
+            if kind == "text":
+                llm_ms = (time.perf_counter() - started) * 1000
+                yield line(type="text", transcript=text, reply=what, stt_ms=round(stt_ms, 1), llm_ms=round(llm_ms, 1))
+            elif what:
+                tts_ms += what[1]
+                yield line(type="audio", index=index, audio_url=what[0], tts_ms=round(what[1], 1))
+                index += 1
+        yield line(type="done", tts_ms=round(tts_ms, 1))
+    except HTTPException as exc:
+        yield line(type="error", detail=exc.detail)
+    except Exception as exc:  # noqa: BLE001 - the page shows the reason
+        yield line(type="error", detail=str(exc)[:300])
+
+
+def warm() -> None:
+    """Get ready for a call while the person is still saying hello."""
+    from . import planner, voice_call  # noqa: PLC0415
+
+    if voice_call._WHISPER_AVAILABLE:
+        voice_call._get_whisper_model()
+    planner.resolve_chat_backend()
+
+
 def make_app() -> FastAPI:
     app = FastAPI()
 
@@ -98,38 +148,11 @@ def make_app() -> FastAPI:
         api_key: str = Form(""),
         saved_keys: str = Form(""),
     ) -> StreamingResponse:
-        raw = file.file.read()
-
-        def events():
-            from .voice_call import _answer  # noqa: PLC0415
-
-            def line(**event) -> str:
-                return json.dumps(event) + "\n"
-
-            try:
-                text, stt_ms = _hear(raw, language)
-                if not text:
-                    yield line(type="text", transcript="", reply="", stt_ms=round(stt_ms, 1), llm_ms=0.0)
-                    yield line(type="done", tts_ms=0.0)
-                    return
-                started = time.perf_counter()
-                reply = _answer(
-                    [*_turns(history), {"role": "user", "text": text}],
-                    provider=provider, api_key=api_key, saved_keys=bool(saved_keys),
-                )
-                llm_ms = (time.perf_counter() - started) * 1000
-                yield line(
-                    type="text", transcript=text, reply=reply, stt_ms=round(stt_ms, 1), llm_ms=round(llm_ms, 1)
-                )
-                url, tts_ms = _speak(reply)
-                yield line(type="audio", index=0, audio_url=url, tts_ms=round(tts_ms, 1))
-                yield line(type="done", tts_ms=round(tts_ms, 1))
-            except HTTPException as exc:
-                yield line(type="error", detail=exc.detail)
-            except Exception as exc:  # noqa: BLE001 - the page shows the reason
-                yield line(type="error", detail=str(exc)[:300])
-
-        return StreamingResponse(events(), media_type="application/x-ndjson")
+        return StreamingResponse(
+            turn(file.file.read(), language=language, history=history, provider=provider, api_key=api_key,
+                 saved_keys=bool(saved_keys)),
+            media_type="application/x-ndjson",
+        )
 
     @app.get("/artifacts/{name}")
     def artifact(name: str) -> FileResponse:

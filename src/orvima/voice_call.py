@@ -57,7 +57,9 @@ def _get_whisper_model():
     with _whisper_lock:
         if _whisper_model is None:
             try:
-                _whisper_model = WhisperModel(size, device="cpu", compute_type="int8")
+                _whisper_model = WhisperModel(
+                    size, device="cpu", compute_type="int8", cpu_threads=min(8, max(4, (os.cpu_count() or 4) // 2)),
+                )
             except Exception as exc:
                 raise RuntimeError(f"Failed to load whisper model: {exc}") from None
     return _whisper_model
@@ -276,6 +278,41 @@ _CALL_MANNERS = (
     "their computer, say that Orvima Chat or their AI app can do it. Never claim to have done it. "
     "If you do not know, say so. It is now {now}."
 )
+
+
+def _answer_bits(turns: list[dict], *, provider: str = "auto", api_key: str = "", saved_keys: bool = True):
+    """What the user's own AI model says next, sentence by sentence, each as soon as it is written."""
+    from . import talk  # noqa: PLC0415
+    from .planner import resolve_chat_backend  # noqa: PLC0415
+    from .pool import pool_for_talk  # noqa: PLC0415
+
+    msgs = [{"role": "system", "content": _CALL_MANNERS.format(now=time.strftime("%A %d %B %Y, %H:%M"))}]
+    for t in turns[-12:]:
+        role = "user" if t["role"] == "user" else "assistant"
+        if msgs[-1]["role"] == role:  # some services want the two to take turns
+            msgs[-1] = {"role": role, "content": f"{msgs[-1]['content']}\n{t['text']}"}
+        elif role == "user" or len(msgs) > 1:
+            msgs.append({"role": role, "content": t["text"]})
+    said = False
+    try:
+        pool = pool_for_talk() if saved_keys and not api_key else None
+        if pool:
+            bits = talk.from_pool(pool, msgs)
+        else:
+            protocol, base, key, model = resolve_chat_backend(provider=provider, api_key=api_key)
+            if not base:
+                yield "I heard you, but no AI model is set up, so I can't answer. You can add a free one in a minute."
+                return
+            bits = talk.pieces(protocol, base, key, model, msgs)
+        for part in talk.sentences(talk.without_thoughts(bits)):
+            said = True
+            yield part
+    except Exception:  # noqa: BLE001 - a busy model should not end the conversation
+        yield "Sorry, I lost my train of thought there." if said else (
+            "Sorry, the AI model did not answer. Could you say that again?")
+        return
+    if not said:
+        yield "Sorry, could you say that again?"
 
 
 def _answer(turns: list[dict], *, provider: str = "auto", api_key: str = "", saved_keys: bool = True) -> str:

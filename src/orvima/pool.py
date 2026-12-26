@@ -162,6 +162,8 @@ class Slot:
     rank: int
     busy: int = 0
     seconds: float = 0.0
+    #: Whether `seconds` was measured here, and is not only the usual time.
+    timed: bool = False
     #: Text and pictures rest apart: image models are often refused pictures
     #: for a while and still answer text.
     rest_until: dict[bool, float] = field(default_factory=lambda: {False: 0.0, True: 0.0})
@@ -280,8 +282,11 @@ class ModelPool:
         picture: bool = False,
         prefer: Slot | None = None,
         stopped: Callable[[], bool] = lambda: False,
+        timed: bool = True,
     ) -> tuple[T, Slot]:
-        """Run `fn` on the best model that is up; returns its answer and the model."""
+        """Run `fn` on the best model that is up; returns its answer and the model.
+
+        `timed=False` when `fn` gives only the start of an answer: that time says nothing about whole ones."""
         if not self.slots:
             raise NoModelError("no AI keys saved. Add one with: orvima keys add gemini")
         # A step with a picture waits for a model that can see it. Handing it to
@@ -304,7 +309,8 @@ class ModelPool:
                     tried.add(id(slot))
                     asked += 1
                     patience = now + (SECOND_OPINION_SECONDS_PICTURE if picture else SECOND_OPINION_SECONDS)
-                    threading.Thread(target=self._ask_one, args=(slot, fn, picture, answers), daemon=True).start()
+                    ask = (slot, fn, picture, answers, timed)
+                    threading.Thread(target=self._ask_one, args=ask, daemon=True).start()
                 elif asked == 0:
                     with self._lock:
                         soonest = min(s.rest_until[picture] for s in self.slots if s.sees or not picture)
@@ -328,7 +334,9 @@ class ModelPool:
             if asked == 0 and time.monotonic() > deadline:
                 raise NoModelError("no free model is available right now: " + self._troubles(picture)) from problem
 
-    def _ask_one(self, slot: Slot, fn: Callable[[Slot], Any], picture: bool, answers: queue.SimpleQueue) -> None:
+    def _ask_one(
+        self, slot: Slot, fn: Callable[[Slot], Any], picture: bool, answers: queue.SimpleQueue, timed: bool = True,
+    ) -> None:
         """Ask one model and note how it did, even if a rival has answered by then."""
         started = time.monotonic()
         try:
@@ -342,7 +350,9 @@ class ModelPool:
         took = time.monotonic() - started
         with self._lock:
             slot.busy -= 1
-            slot.seconds = took if not slot.answered else 0.7 * slot.seconds + 0.3 * took
+            if timed:
+                slot.seconds = 0.7 * slot.seconds + 0.3 * took if slot.timed else took
+                slot.timed = True
             slot.answered += 1
             slot.in_a_row = 0
             slot.trouble = ""

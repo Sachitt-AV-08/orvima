@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__, webchat, work_record
+from . import __version__, cache, webchat, work_record
 from .agent import AgentLoop, SessionStore  # noqa: F401
 from .api_access import RemoteAccessMiddleware
 from .api_crew import register_crew_routes
@@ -225,6 +225,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             "version": __version__,
             "sessions": len(store.list()),
             "mode": _default_session_mode(),
+            "redis": cache.status()["redis"],
         }
 
     @app.get("/api/tools")

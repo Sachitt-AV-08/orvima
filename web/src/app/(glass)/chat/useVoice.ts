@@ -34,8 +34,11 @@ interface VoiceProps {
 
 const BAR_COUNT = 14;
 const SPEECH_RMS_THRESHOLD = 0.025;
-const SILENCE_HANGOVER_MS = 1150;
+/** How long a pause ends your turn. Shorter feels quicker, but cuts off people who stop to think. */
+const SILENCE_HANGOVER_MS = 850;
 const MIN_TURN_MS = 550;
+/** A pause this long may be the end, so what was said is read already. Going on talking throws that away. */
+const EARLY_MS = 350;
 
 function pickSupportedMime(): { mimeType?: string; ext: string } {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
@@ -91,6 +94,8 @@ export function useVoice({
   const replyAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioQueueRef = useRef<string[]>([]);
   const streamDoneRef = useRef(true);
+  /** Which reply may be heard. It changes when one is cut short, so what still arrives of it stays silent. */
+  const replyIdRef = useRef(0);
   const startingRef = useRef(false);
   const mountedRef = useRef(true);
   const callActiveRef = useRef(false);
@@ -101,6 +106,7 @@ export function useVoice({
   const startListeningRef = useRef<() => Promise<void>>(async () => {});
   const uploadRecordingRef = useRef<(blob: Blob, ext: string) => Promise<void>>(async () => {});
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const earlyRef = useRef<{ words: Promise<string>; stop: AbortController } | null>(null);
   const historyRef = useRef(history);
 
   useEffect(() => {
@@ -108,6 +114,7 @@ export function useVoice({
   }, [history]);
 
   const disposeReplyAudio = useCallback(() => {
+    replyIdRef.current += 1;
     audioQueueRef.current = [];
     streamDoneRef.current = true;
     const audio = replyAudioRef.current;
@@ -118,6 +125,29 @@ export function useVoice({
     audio.src = "";
     replyAudioRef.current = null;
   }, []);
+
+  const dropEarly = useCallback(() => {
+    earlyRef.current?.stop.abort();
+    earlyRef.current = null;
+  }, []);
+
+  const readEarly = useCallback(() => {
+    const stop = new AbortController();
+    const form = new FormData();
+    const type = mediaRecorderRef.current?.mimeType || "audio/webm";
+    form.append("file", new Blob(chunksRef.current, { type }), `wispr_mic.${type.includes("mp4") ? "m4a" : "webm"}`);
+    form.append("language", "en");
+    const words = fetch(`${backendUrl.replace(/\/+$/, "")}/api/voice/transcribe`, {
+      method: "POST",
+      headers: orvimaApiKey.trim() ? { "X-API-Key": orvimaApiKey.trim() } : {},
+      signal: stop.signal,
+      body: form,
+    })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((d: { text?: string }) => (d.text || "").trim())
+      .catch(() => "");
+    earlyRef.current = { words, stop };
+  }, [backendUrl, orvimaApiKey]);
 
   const cleanupAudioGraph = useCallback(() => {
     if (rafRef.current !== null) {
@@ -144,6 +174,7 @@ export function useVoice({
 
   const endCall = useCallback(() => {
     callActiveRef.current = false;
+    dropEarly();
     fetchAbortRef.current?.abort();
     fetchAbortRef.current = null;
     const rec = mediaRecorderRef.current;
@@ -162,7 +193,7 @@ export function useVoice({
     cleanupAudioGraph();
     disposeReplyAudio();
     if (mountedRef.current) setState("idle");
-  }, [cleanupAudioGraph, disposeReplyAudio]);
+  }, [cleanupAudioGraph, disposeReplyAudio, dropEarly]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -255,7 +286,12 @@ export function useVoice({
           u ? (u.startsWith("http") ? u : `${base}${u}`) : null;
 
         // Use NDJSON streaming endpoint in Call mode for sub-second first-sentence playback
+        const early = earlyRef.current;
+        earlyRef.current = null;
         if (voiceModeRef.current === "call" && mode === "chat") {
+          const words = early ? await early.words : "";
+          if (controller.signal.aborted) return;
+          if (words) form.append("transcript", words);
           const streamRes = await fetch(`${base}/api/voice/converse/stream`, {
             method: "POST",
             headers,
@@ -265,6 +301,7 @@ export function useVoice({
           if (streamRes.ok && streamRes.body) {
             disposeReplyAudio();
             streamDoneRef.current = false;
+            const replyId = replyIdRef.current;
             let gotAnyAudio = false;
             let emittedTurn = false;
 
@@ -346,7 +383,7 @@ export function useVoice({
                   });
                 } else if (ev.type === "audio" && ev.audio_url) {
                   const url = resolveUrl(String(ev.audio_url));
-                  if (url) {
+                  if (url && replyIdRef.current === replyId) {
                     gotAnyAudio = true;
                     audioQueueRef.current.push(url);
                     if (!replyAudioRef.current) {
@@ -356,6 +393,7 @@ export function useVoice({
                 }
               }
             }
+            if (replyIdRef.current !== replyId) return; // you spoke over it, and are being heard already
             streamDoneRef.current = true;
             if (!gotAnyAudio && emittedTurn) {
               setState("idle");
@@ -517,6 +555,7 @@ export function useVoice({
 
       const freqData = new Uint8Array(analyser.frequencyBinCount);
       const timeData = new Uint8Array(analyser.fftSize);
+      dropEarly();
       hasSpeechRef.current = false;
       speechStreakRef.current = 0;
       turnStartedAtRef.current = performance.now();
@@ -583,9 +622,13 @@ export function useVoice({
             }
             if (hasSpeechRef.current) {
               lastSpeechAtRef.current = now;
+              if (speechStreakRef.current >= 3) dropEarly();
             }
           } else {
             speechStreakRef.current = 0;
+            if (hasSpeechRef.current && !earlyRef.current && mode === "chat" && now - lastSpeechAtRef.current >= EARLY_MS) {
+              readEarly();
+            }
             if (
               hasSpeechRef.current &&
               now - turnStartedAtRef.current >= MIN_TURN_MS &&
@@ -617,7 +660,7 @@ export function useVoice({
     } finally {
       startingRef.current = false;
     }
-  }, [cleanupAudioGraph, onError, stopListening]);
+  }, [cleanupAudioGraph, dropEarly, mode, onError, readEarly, stopListening]);
 
   useEffect(() => {
     startListeningRef.current = startListening;
@@ -628,9 +671,14 @@ export function useVoice({
       if (state !== "idle") return;
       voiceModeRef.current = next;
       setCalling(next === "call");
+      // The first answer would otherwise wait for the program that hears to load.
+      void fetch(`${backendUrl.replace(/\/+$/, "")}/api/voice/warm`, {
+        method: "POST",
+        headers: orvimaApiKey.trim() ? { "X-API-Key": orvimaApiKey.trim() } : {},
+      }).catch(() => {});
       void startListening();
     },
-    [startListening, state]
+    [backendUrl, orvimaApiKey, startListening, state]
   );
   const hangUp = useCallback(() => {
     setCalling(false);

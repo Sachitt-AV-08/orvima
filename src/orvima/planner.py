@@ -16,6 +16,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from . import tools
@@ -145,8 +146,31 @@ class DemoPlanner(Planner):
         return {"tool": plan[idx]["tool"], "args": plan[idx]["args"]}
 
 
+#: How long to remember which AIs run on this computer. Looking takes up to half a second, and each message looked.
+LOCAL_SECONDS = 20.0
+_local_seen: dict[str, tuple[float, Any]] = {}
+
+
+def forget_local() -> None:
+    """Look again for the AIs on this computer: one of them did not answer."""
+    _local_seen.clear()
+
+
+def _lately(what: str, look: Callable[[], Any]) -> Any:
+    seen = _local_seen.get(what)
+    if seen and seen[0] > time.monotonic():
+        return seen[1]
+    found = look()
+    _local_seen[what] = (time.monotonic() + LOCAL_SECONDS, found)
+    return found
+
+
 def _ollama_models() -> list[str]:
     """Return list of installed Ollama model tags on localhost:11434."""
+    return list(_lately("ollama", _look_for_ollama))
+
+
+def _look_for_ollama() -> list[str]:
     import httpx
 
     try:
@@ -175,6 +199,11 @@ def _bhaasm_available() -> tuple[str, str]:
 
     Returns (base_url, model) if reachable, else ("", "").
     """
+    asked = os.environ.get("ORVIMA_BHAASM_URL", ""), os.environ.get("ORVIMA_BHAASM_MODEL", "")
+    return _lately(f"bhaasm {asked}", _look_for_bhaasm)
+
+
+def _look_for_bhaasm() -> tuple[str, str]:
     import httpx
 
     raw = os.environ.get("ORVIMA_BHAASM_URL", "").strip()

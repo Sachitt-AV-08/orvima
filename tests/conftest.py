@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+os.environ.pop("ORVIMA_REDIS_URL", None)  # tests keep nothing outside this program
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
@@ -125,3 +127,12 @@ def no_real_devices(monkeypatch):
     monkeypatch.setattr(webbrowser, "open", lambda url, *_a, **_k: opened.append(url) or True)
     monkeypatch.setattr(android, "find_adb", _no_phone)
     return opened
+
+
+@pytest.fixture(autouse=True)
+def _nothing_kept_from_the_last_test():
+    from orvima import api_voice_chat, cache, planner
+
+    cache.clear()
+    planner.forget_local()
+    api_voice_chat._no_worker_until.clear()
