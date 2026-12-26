@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 const COMMANDS = [
   ["orvima mcp --watch", "Connects Orvima to an AI app. --watch also opens the page where you say yes."],
-  ["orvima serve --mode real", "Runs Orvima on its own, for Orvima Chat and the Studio, at 127.0.0.1:8301."],
+  ["orvima serve --mode real", "Runs Orvima on its own, for Orvima Chat and the IDE, at 127.0.0.1:8301."],
   ['orvima run "your request"', "Does one job from the terminal. This one doesn’t stop to ask, so use it with care."],
   ['orvima crew "your request"', "Splits a request into tasks and runs them side by side."],
   ["orvima keys", "Saves free AI keys on your computer, or checks them."],
