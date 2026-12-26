@@ -361,6 +361,15 @@ class LaptopActivity : Activity(), UnderSky {
                         screen?.alpha = 1f
                         if (misses > 0) say("")
                         misses = 0
+                    } else if (got.code == 401) {
+                        // Removed there. The old key is worth nothing now, so it isn't tried over and over.
+                        looking++
+                        run = ""
+                        ask("", "")
+                        Laptop.forget(this)
+                        PcLink.again(this)
+                        draw()
+                        say("Your laptop no longer knows this phone. Link it again to go on.")
                     } else if (++misses >= 2) {
                         screen?.alpha = .35f // an old picture must not look like the laptop now
                         say(got.why(Laptop.name(this)))

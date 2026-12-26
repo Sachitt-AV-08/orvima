@@ -23,7 +23,7 @@ object Direct {
     )
 
     fun of(asked: String): Job? {
-        val text = asked.trim().trimEnd('.', '!', '?').replace(Regex("^(?:hey |ok )?(?:orvima[, ]+)?(?:can you |could you |please )*", RegexOption.IGNORE_CASE), "")
+        val text = Doing.bare(asked).trimEnd('.', '!', '?', ' ').replace(Regex(",? (?:please|for me|now)$", RegexOption.IGNORE_CASE), "")
         way(text)?.let { return it }
         for ((names, label, url) in places) {
             val inside = Regex("^(?:open|go to|launch)\\s+(?:the\\s+)?(?:$names)(?:\\s+app)?\\s*(?:,|and|then|to)?\\s*(?:then\\s+)?$LOOK\\s+(.+)$", RegexOption.IGNORE_CASE)
@@ -32,6 +32,8 @@ object Direct {
             val hit = at.find(text) ?: inside.find(text) ?: named.find(text) ?: continue
             return made(hit.groupValues[1], label, url, hit.groupValues.getOrElse(2) { "" }.isNotBlank())
         }
+        // Only the first part of it: which one to play is left to the person, or to a job.
+        Regex("^play\\s+(?!store\\b)(.{2,})$", RegexOption.IGNORE_CASE).find(text)?.let { return made(it.groupValues[1], "YouTube", places.first().third, true) }
         val anywhere = Regex("^(?:google|search for|search up|look up|search)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text) ?: return null
         return made(anywhere.groupValues[1], "Google", places.last().third, false)
     }

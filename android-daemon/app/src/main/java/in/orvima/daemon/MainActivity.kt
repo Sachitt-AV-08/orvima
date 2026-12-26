@@ -280,7 +280,7 @@ class MainActivity : Activity(), UnderSky {
                     return
                 }
                 setVoiceUi(VoiceOrbState.THINKING, "Thinking", "Working on it", "You", "\"$spoken\"")
-                if (Doing.isJob(spoken) || Doing.needsToday(spoken)) doByVoice(spoken) else {
+                if (Route.of(spoken, OrvimaAccessibilityService.instance != null, cutOffBefore()) != Route.ANSWER) doByVoice(spoken) else {
                     sendMobileChat(spoken, chatApiInput.text.toString(), brainKeyInput.text.toString(), fromVoice = true)
                 }
             }
@@ -703,25 +703,27 @@ class MainActivity : Activity(), UnderSky {
         whereRef?.choose(if (phone) 0 else 1)
     }
 
-    /** Sends what was typed to the phone, or to the chat. */
     /** The laptop's card, written again after linking and unlinking. */
     private var laptopShown: () -> Unit = {}
 
+    private fun cutOffBefore() = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getBoolean("cut_off_before", false)
+
+    /** Sends what was typed to the phone, or to the chat. */
     private fun submit(text: String, aloud: Boolean = false) {
         val svc = OrvimaAccessibilityService.instance
-        if (!onPhone && !aloud && !Doing.needsToday(text)) return sendMobileChat(text, chatApiInput.text.toString(), brainKeyInput.text.toString())
+        val route = Route.of(text, svc != null, cutOffBefore())
+        if (route == Route.ANSWER || !onPhone && !aloud && !Doing.needsToday(text)) return sendMobileChat(text, chatApiInput.text.toString(), brainKeyInput.text.toString())
         if (chatStreaming) return
         val now = System.currentTimeMillis()
         chatHistory.add(MobileChatMsg("u-$now", "user", text))
         val answer = MobileChatMsg("a-$now", "assistant", "")
         chatHistory.add(answer)
-        val direct = Direct.of(text) ?: if (Doing.needsToday(text) && !Doing.wantsGuide(text)) Direct.web(text) else null
+        val direct = Route.link(text)
         val app = Brain.appToOpen(text)
-        val pointing = Doing.wantsGuide(text) && (svc == null || getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getBoolean("cut_off_before", false))
-        val maker = About.answer(text)
-        val onLaptop = Laptop.jobFor(text)
-        if (maker != null) {
-            answer.content = maker
+        val pointing = route == Route.GUIDE
+        val onLaptop = if (route == Route.LAPTOP) Laptop.jobFor(text) else null
+        if (route == Route.MAKER) {
+            answer.content = About.answer(text).orEmpty()
         } else if (onLaptop != null && Laptop.linked(this)) {
             answer.content = "Asking ${Laptop.name(this)}: $onLaptop"
             startActivity(LaptopActivity.job(this, onLaptop))
@@ -742,7 +744,7 @@ class MainActivity : Activity(), UnderSky {
                 if (visible) renderChatMessages()
             }
             ScreenGuide.start(this, text, Doing.before(chatHistory.dropLast(2).map { it.role to it.content }))
-        } else if (direct != null && (direct.whole || svc == null)) {
+        } else if (route == Route.LINK && direct != null) {
             // An ordinary link does it: quicker, and no permission or AI is needed.
             Leaving.by(this) {
                 if (!Apps.link(this, direct.url)) {
@@ -836,7 +838,7 @@ class MainActivity : Activity(), UnderSky {
                             http, providerKey, "", brainModelInput.text.toString(),
                             "${About.FACT} Now it is ${java.text.SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.US).format(java.util.Date())}. You are Orvima, " +
                                 "a calm and capable assistant on the person's phone. Answer the person's last message in plain words, shortly, " +
-                                "with no headings. You can only talk here; to do jobs in apps they choose “Do it”. You can't look " +
+                                "with no headings. This answer is only words: never say that you did, or will do, something on the phone. You can't look " +
                                 "anything up: never guess a score, a price or news.",
                             before, "", asJson = false,
                         ).trim().removePrefix("Orvima:").trim(),

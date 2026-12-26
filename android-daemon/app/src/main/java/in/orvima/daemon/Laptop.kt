@@ -192,13 +192,15 @@ object Laptop {
     // ---------------------------------------------- finding it when it has moved --
 
     /** Asks the network where the computer is now. What answers is still checked by its certificate. */
-    private fun find(who: String): List<Pair<String, Int>> = try {
+    private fun find(who: String, last: String = ""): List<Pair<String, Int>> = try {
         DatagramSocket().use { socket ->
             socket.broadcast = true
             socket.soTimeout = 900
             val ask = JSONObject().put("orvima", "find").put("id", who).toString().toByteArray()
             val everyone = mutableSetOf<InetAddress>(InetAddress.getByName("255.255.255.255"))
             for (card in NetworkInterface.getNetworkInterfaces()) if (card.isUp && !card.isLoopback) card.interfaceAddresses.mapNotNullTo(everyone) { it.broadcast }
+            // Some routers don't pass on what is said to everyone. Often only the port has changed.
+            if (LinkCode.near(last)) everyone += InetAddress.getByName(last)
             for (to in everyone) try {
                 socket.send(DatagramPacket(ask, ask.size, to, FIND_PORT))
             } catch (_: IOException) {
@@ -225,7 +227,7 @@ object Laptop {
     fun lookAgain(context: Context): Boolean {
         val saved = prefs(context)
         val print = saved.getString(PRINT, "").orEmpty().ifEmpty { return false }
-        val (host, port) = find(print.take(16)).firstOrNull() ?: return false
+        val (host, port) = find(print.take(16), saved.getString(HOSTS, "").orEmpty()).firstOrNull() ?: return false
         if (host == saved.getString(HOSTS, "") && port == saved.getInt(PORT, 0)) return false
         saved.edit().putString(HOSTS, host).putInt(PORT, port).apply()
         return true
@@ -275,8 +277,8 @@ object Laptop {
     /** "On my laptop, open Notepad": the job, or null when it isn't meant for the computer. */
     fun jobFor(text: String): String? {
         val where = "(?:on|in|using|with|from) (?:my |the )?(?:laptop|computer|pc|desktop)"
-        val first = Regex("^(?:(?:please|hey orvima|orvima|can you|could you)[, ]+)*$where[,:]? +(?:please )?(.+)$", RegexOption.IGNORE_CASE).find(text.trim())
-        val last = Regex("^(.+?),? $where[.!?]*$", RegexOption.IGNORE_CASE).find(text.trim())
+        val first = Regex("^$where[,:]? +(?:please )?(.+)$", RegexOption.IGNORE_CASE).find(Doing.bare(text))
+        val last = Regex("^(.+?),? $where(?: please)?[.!?]*$", RegexOption.IGNORE_CASE).find(Doing.bare(text))
         return (first ?: last)?.groupValues?.get(1)?.trim()?.takeIf { it.length > 2 && !Doing.wantsGuide(text) }
     }
 }

@@ -31,7 +31,7 @@ enum class LinkState(val words: String) {
     NONE("Not linked to a computer"),
     LOOKING("Looking for your computer"),
     LINKED("Linked to your computer. It can ring you here"),
-    REFUSED("Your computer refused the link. Check the link key"),
+    REFUSED("Your computer no longer knows this phone. Link it again"),
     STOPPED("You stopped the link"),
 }
 
@@ -64,8 +64,11 @@ const val SCREEN_OFF = "the phone is linked and can ring, but \"See the screen a
  */
 object PcLink {
     private const val STOPPED = "link_stopped"
+
+    /** For opening the link only. Once it is open it may stay silent, but something else at the old address may be silent for ever. */
+    private const val OPENING = 12L
     private val client by lazy {
-        OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+        OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).callTimeout(OPENING, TimeUnit.SECONDS).build()
     }
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private var socket: WebSocket? = null
@@ -176,7 +179,7 @@ object PcLink {
             return tell(LinkState.LOOKING) // Not an address, or not a key. Nothing to try until it is changed.
         }
         if (state != LinkState.REFUSED) tell(LinkState.LOOKING)
-        val with = if (Laptop.linked(here)) Laptop.client(here)?.newBuilder()?.pingInterval(20, TimeUnit.SECONDS)?.readTimeout(0, TimeUnit.MILLISECONDS)?.build() else null
+        val with = if (Laptop.linked(here)) Laptop.client(here)?.newBuilder()?.pingInterval(20, TimeUnit.SECONDS)?.readTimeout(0, TimeUnit.MILLISECONDS)?.callTimeout(OPENING, TimeUnit.SECONDS)?.build() else null
         socket = (with ?: client).newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val screen = here.resources.displayMetrics

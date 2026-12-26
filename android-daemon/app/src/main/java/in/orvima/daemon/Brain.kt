@@ -60,8 +60,8 @@ object Brain {
 
     /** The app to open when that is all that was asked for, or null. */
     fun appToOpen(goal: String): String? {
-        val asked = Regex("^(?:please\\s+)?(?:open|launch|start)\\s+(?:the\\s+|my\\s+)?(.{2,30}?)(?:\\s+app)?(?:\\s+please)?[.!]?$", RegexOption.IGNORE_CASE)
-        val name = asked.find(goal.trim())?.groupValues?.get(1)?.trim() ?: return null
+        val asked = Regex("^(?:open(?: up)?|launch|start|go to)\\s+(?:the\\s+|my\\s+)?(.{2,30}?)(?:\\s+app)?(?:\\s+(?:please|now|for me))*[.!?]*$", RegexOption.IGNORE_CASE)
+        val name = asked.find(Doing.bare(goal))?.groupValues?.get(1)?.trim() ?: return null
         val more = Regex("\\b(and|then|to|for|with|in|on|https?|www)\\b|/", RegexOption.IGNORE_CASE)
         return name.takeIf { !more.containsMatchIn(it) }
     }
