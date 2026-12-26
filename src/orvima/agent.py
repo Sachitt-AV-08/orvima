@@ -180,6 +180,10 @@ def _redact_html(html: str) -> str:
     return html
 
 
+#: Held while a session's status changes, so a cancel and the run cannot pass each other.
+_STATUS = threading.Lock()
+
+
 @dataclass
 class Session:
     id: str
@@ -202,6 +206,20 @@ class Session:
 
     def __post_init__(self) -> None:
         self._paused.set()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """A cancel stays. The run writes its own state as it goes, and one such write used to undo a cancel."""
+        if name != "status":
+            object.__setattr__(self, name, value)
+            return
+        with _STATUS:
+            if self.__dict__.get("status") != "cancelled":
+                object.__setattr__(self, name, value)
+
+    def begin(self) -> None:
+        """A new run: the only thing that ends a cancel."""
+        with _STATUS:
+            object.__setattr__(self, "status", "running")
 
     def pause(self) -> None:
         self._paused.clear()
@@ -297,7 +315,7 @@ class AgentLoop:
     def _run(self, goal: str) -> dict:
         sess = self.session
         sess.goal = goal
-        sess.status = "running"
+        sess.begin()
         sess.bus.emit({"type": "status", "status": "running"})
         sess.log("goal", goal=goal)
 
@@ -570,6 +588,9 @@ class AgentLoop:
             return False
 
         sess.status = "running"
+        if sess.status == "cancelled":  # after the yes, before the step
+            sess.log("approval_abandoned", step=step, request_id=request_id, why="cancelled")
+            return False
         sess.bus.emit({"type": "status", "status": sess.status})
         sess.log("approval_resolved", step=step, request_id=request_id, approved=True)
         return True

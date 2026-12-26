@@ -58,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Delete key, script and `data:` addresses, phone addresses that call or message, and video addresses read as options
 - The saved mail password is sent to your own mail server only, and is not shown with a question
 - A cancelled run stays cancelled when you ask for something new. One session does one thing at a time
+- A cancel in the moment around a question could be lost. The run then waited on, and right after a yes the step still
+  happened. Now a cancel always wins
 - Chat says in plain words why the AI did not answer, instead of stopping without a word
 - An AI has to ask before it turns on the microphone, and before it presses `#`, which deletes in Gmail
 - The page where you answer another AI asks in plain words, has the glass look by day and night, and shows in its tab how many questions wait

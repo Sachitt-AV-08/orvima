@@ -18,7 +18,7 @@ APP = front_window.Window(1, 10, "Leave form")
 HOME = front_window.Window(2, 20, "Terminal")
 
 
-def _wait(what, seconds=5.0):
+def _wait(what, seconds=30.0):  # only a run that is stuck waits this long
     end = time.monotonic() + seconds
     while not what():
         assert time.monotonic() < end, "waited too long"
@@ -330,7 +330,7 @@ def test_esc_twice_stops_it(pc, monkeypatch):
 
     monkeypatch.setattr(remote_desktop._UserInterruptMonitor, "_is_esc_down", staticmethod(pressed))
     gate = threading.Event()
-    run, _ = _start(lambda _g: gate.wait(5) or _type("a"))
+    run, _ = _start(lambda _g: gate.wait(30) or _type("a"))
     _wait(lambda: run._stop)
     gate.set()
     assert _over(run).status == "stopped"

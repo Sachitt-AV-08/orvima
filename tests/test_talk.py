@@ -187,7 +187,8 @@ class _Talk(socketserver.StreamRequestHandler):
 
 def test_redis_is_shared_and_never_needed(monkeypatch):
     pytest.importorskip("redis")
-    with _Redis() as server:
+    with _Redis() as server, monkeypatch.context() as patient:
+        patient.setattr(cache, "REDIS_SECONDS", 10)  # a slow test machine is not what is tried here
         monkeypatch.setenv("ORVIMA_REDIS_URL", f"redis://127.0.0.1:{server.server_address[1]}/0")
         cache.put("orvima:x:1", b"\x00sound", 10)
         assert server.held == {b"orvima:x:1": b"\x00sound"}

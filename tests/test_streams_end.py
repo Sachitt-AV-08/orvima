@@ -67,6 +67,7 @@ def test_a_slow_watcher_keeps_only_the_newest_picture():
 
 @pytest.mark.parametrize("mode", ["chat", "agent"])
 def test_a_spoken_question_that_fails_says_why(mode, monkeypatch):
+    pytest.importorskip("faster_whisper")
     monkeypatch.delenv("ORVIMA_VOICE_WORKER_URL", raising=False)
     client = TestClient(api.create_app())
     answer = client.post(

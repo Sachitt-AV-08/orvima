@@ -1,5 +1,7 @@
 """Show me how: Orvima points and waits, and never presses anything itself."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from orvima import doing, front_window, guide, remote_desktop, screen_draw, sun
@@ -32,7 +34,7 @@ class Brain:
 @pytest.fixture
 def screen(monkeypatch, tmp_path):
     did: list = []
-    monkeypatch.setattr(guide.os, "name", "nt")
+    monkeypatch.setattr(guide, "os", SimpleNamespace(name="nt"))  # only here: the rest must see the real system
     monkeypatch.setattr(sun, "_file", lambda: tmp_path / "sun.json")
     monkeypatch.setattr(guide.time, "sleep", lambda s: None)
     monkeypatch.setattr(front_window, "front_window", lambda: front_window.Window(5, -1, "Settings"))
