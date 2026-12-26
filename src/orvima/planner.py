@@ -16,11 +16,14 @@ import json
 import os
 import re
 import time
+from typing import Any
 
 from . import tools
 from .agent import _redact_sensitive
 from .context import render_transcript
 
+#: Steps a model may name beyond the next one.
+MAX_THEN = 4
 MAX_SNAPSHOT_ITEMS = 40
 MAX_SNAPSHOT_BODY = 1200
 DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-6"
@@ -705,6 +708,8 @@ class LLMPlanner(Planner):
         return rows
 
     def _in_pixels(self, decision: dict, size: tuple[int, int]) -> dict:
+        if decision.get("then"):
+            decision = {**decision, "then": [self._in_pixels(row, size) for row in decision["then"]]}
         args = decision.get("args") or {}
         if not self._points_on_grid or args.get("x") is None or args.get("y") is None:
             return decision
@@ -756,7 +761,20 @@ class LLMPlanner(Planner):
         raw_args = parsed.get("args") or {}
         if not isinstance(raw_args, dict):
             raise PlannerReplyError("planner args must be a JSON object")
-        return {"tool": tool, "args": raw_args}
+        decision = {"tool": tool, "args": raw_args}
+        then = cls._then(parsed.get("then"), valid)
+        return {**decision, "then": then} if then else decision
+
+    @staticmethod
+    def _then(rows: Any, valid: Any) -> list[dict]:
+        """Further steps the model was sure of, up to the first one that makes no sense."""
+        steps: list[dict] = []
+        for row in rows[:MAX_THEN] if isinstance(rows, list) else []:
+            args = (row.get("args") or {}) if isinstance(row, dict) else None
+            if not isinstance(args, dict) or row.get("tool") not in valid:
+                break
+            steps.append({"tool": row["tool"], "args": args})
+        return steps
 
     @staticmethod
     def _render(history: list[dict]) -> tuple[str, str]:
