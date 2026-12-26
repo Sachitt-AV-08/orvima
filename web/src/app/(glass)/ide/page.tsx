@@ -30,8 +30,8 @@ const VIEWS: [View, string, IconName][] = [
   ["web", "Browser", "web"],
   ["make", "Make", "cube"],
   ["safe", "Safety", "lock"],
-  ["keys", "Keys", "gear"],
-  ["setup", "Setup", "home"],
+  ["keys", "Keys", "key"],
+  ["setup", "Setup", "gear"],
 ];
 const LOOKS: [Look, string][] = [
   ["day", "Day"],
@@ -52,6 +52,7 @@ const BRAINS = [
   ["claude", "Claude"],
   ["openai", "OpenAI or Groq"],
   ["bhaasm", "Bhaasm"],
+  ["pool", "The free AIs you saved keys for"],
 ];
 const PUBLIC = "https://api.orvima.in";
 const HERE = "http://127.0.0.1:8301";
@@ -128,6 +129,7 @@ export default function OrvimaIde() {
   const [brain, setBrain] = useState("auto");
   const [model, setModel] = useState("");
   const [aiKey, setAiKey] = useState("");
+  const [editor, setEditor] = useState("pool");
 
   const say = useCallback((s: string) => setToast(s), []);
   useEffect(() => {
@@ -142,16 +144,18 @@ export default function OrvimaIde() {
     const was = get("orvima_ide_backend") || "";
     const old = /\.lhr\.life|\.serveousercontent\.com/.test(was);
     const far = /^https?:\/\/(127\.0\.0\.1|localhost)/.test(was) && !local && get("orvima_where") !== "local";
-    const start = was && !old && !far ? was : local ? HERE : PUBLIC;
-    setBase(start);
-    setAddress(start);
     let own: string | null = null;
     try {
-      own = sessionStorage.getItem("orvima_own_run");
+      own = local ? sessionStorage.getItem("orvima_own_run") : null;
     } catch {}
+    // Inside the laptop app the page and Orvima share one address.
+    const start = own !== null ? location.origin : was && !old && !far ? was : local ? HERE : PUBLIC;
+    setBase(start);
+    setAddress(start);
     setPassword(own || get("orvima_ide_api_key") || "");
     setToken(get("orvima_ide_session_token") || "");
     setAiKey(get("orvima_ide_provider_key") || "");
+    setEditor(get("orvima-ide-ai") || "pool");
     const l = get("orvima-look") as Look | null;
     setLook(LOOKS.some(([v]) => v === l) ? l : matchMedia("(prefers-color-scheme: dark)").matches ? "eve" : "day");
     try {
@@ -302,17 +306,38 @@ export default function OrvimaIde() {
 
   const ask = useCallback(
     async (system: string, prompt: string, signal: AbortSignal) => {
+      // Where the file goes is the person's choice, so nothing here falls back to another AI.
+      const own = !onPublic && editor === "key" && aiKey.trim();
       const r = await post(
         "/api/chat",
-        { system, prompt, provider: brain, model: model.trim(), max_tokens: 4096, temperature: 0.2 },
-        { signal, headers: aiKey.trim() ? { "X-Provider-Key": aiKey.trim() } : {} }
+        { system, prompt, provider: onPublic || own ? "auto" : editor, max_tokens: 4096, temperature: 0.2 },
+        { signal, headers: own ? { "X-Provider-Key": own } : {} }
       );
+      if (r.status === 503 && !onPublic)
+        throw new Error(editor === "pool" ? "No free AI keys are saved yet. Add one in Orvima Chat, under Settings, or pick another AI below." : "That AI isn’t running. Pick another one below.");
       if (!r.ok) throw new Error(words(r.data, "Orvima couldn’t answer just now."));
       return String(r.data.reply || "").trim();
     },
-    [post, brain, model, aiKey]
+    [post, editor, aiKey, onPublic]
   );
-  const reader = onPublic ? "Orvima’s public server, so leave out anything private" : aiKey.trim() ? "the AI your key is for" : "the AI your Orvima uses";
+  const reader = onPublic ? (
+    <p className="fine">This goes to a small AI on Orvima’s public server. It’s often wrong about code, so check the change, and leave out anything private.</p>
+  ) : (
+    <label className="fine">
+      This text goes to
+      <select
+        value={editor}
+        onChange={(e) => {
+          setEditor(e.target.value);
+          put("orvima-ide-ai", e.target.value);
+        }}
+      >
+        <option value="pool">the free AIs you saved keys for</option>
+        <option value="ollama">an AI on this computer</option>
+        {(aiKey.trim() || editor === "key") && <option value="key">the AI your own key is for</option>}
+      </select>
+    </label>
+  );
 
   /* ---- keys and small doors ---- */
   const go = useCallback((v: View) => {
@@ -558,7 +583,7 @@ export default function OrvimaIde() {
                   )}
                   <h3>Orvima on your computer</h3>
                   <p>It runs there, so it can use your screen, phone and browser.</p>
-                  <a className="btn f" href="/docs/">
+                  <a className="btn f" href="https://orvima.in/docs/" target="_blank" rel="noopener">
                     See the steps
                   </a>
                 </div>
@@ -1037,7 +1062,8 @@ function Make({ post, base, password, host, caller, after, openCode, onPublic }:
     setReply(null);
     setThing(null);
     setSound("");
-    const counted = password.startsWith("orv_");
+    // On this computer the person is the owner, so what is made can be shown. Elsewhere a key pays for it.
+    const counted = password.startsWith("orv_") && !/^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(base);
     const r =
       kind === "chat"
         ? await post(counted ? "/api/v1/chat" : "/api/chat", { prompt, max_tokens: 900 })
@@ -1122,7 +1148,7 @@ function Make({ post, base, password, host, caller, after, openCode, onPublic }:
           ) : reply && kind === "chat" && reply.ok ? (
             <p className="text">{String(reply.data.reply || "")}</p>
           ) : reply ? (
-            <Answer reply={reply} good="It’s made." />
+            <Answer reply={reply} good="It’s made, and kept on the computer that made it." />
           ) : kind === "3d" && forma.trim() ? (
             <Part text={forma} />
           ) : (

@@ -1438,6 +1438,16 @@ export default function OrvimaChatPage() {
             </button>
             <button
               type="button"
+              title={slim ? "IDE" : undefined}
+              onClick={() => {
+                window.location.href = "/ide/";
+              }}
+            >
+              <Icon n="code" />
+              <span>IDE</span>
+            </button>
+            <button
+              type="button"
               title={slim ? "Settings" : undefined}
               onClick={() => {
                 setRailOpen(false);
