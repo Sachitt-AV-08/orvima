@@ -63,6 +63,9 @@ def _get_whisper_model():
     return _whisper_model
 
 
+_NO_MICROPHONE = "No microphone could be used. Connect one, or allow it in the privacy settings, then try again"
+
+
 def _record_audio(duration: float = 5.0, sample_rate: int = 16000) -> np.ndarray:
     """Record audio from the default microphone."""
     if not _AUDIO_AVAILABLE:
@@ -72,7 +75,7 @@ def _record_audio(duration: float = 5.0, sample_rate: int = 16000) -> np.ndarray
         sd.wait()
         return audio.flatten()
     except Exception as exc:
-        raise RuntimeError(f"Microphone recording failed: {exc}") from None
+        raise RuntimeError(f"{_NO_MICROPHONE} ({exc})") from None
 
 
 def _play_audio(audio_path: str):
@@ -84,7 +87,7 @@ def _play_audio(audio_path: str):
         sd.play(data, sr)
         sd.wait()
     except Exception as exc:
-        raise RuntimeError(f"Audio playback failed: {exc}") from None
+        raise RuntimeError(f"The sound could not be played. Check the speakers in the sound settings ({exc})") from None
 
 
 def _record_turn(
@@ -98,7 +101,7 @@ def _record_turn(
         with sd.InputStream(samplerate=sample_rate, channels=1, dtype="float32", blocksize=block) as mic:
             return _until_quiet(lambda: mic.read(block)[0].flatten(), max_seconds, patience, going=going)
     except Exception as exc:
-        raise RuntimeError(f"Microphone recording failed: {exc}") from None
+        raise RuntimeError(f"{_NO_MICROPHONE} ({exc})") from None
 
 
 def _until_quiet(
@@ -281,10 +284,10 @@ def _answer(turns: list[dict], *, provider: str = "auto", api_key: str = "", sav
     said = "\n".join(f"{'Them' if t['role'] == 'user' else 'You'}: {t['text']}" for t in turns[-12:])
     ask = f"The conversation so far:\n{said}\n\nSay your next turn, and only that."
     from .planner import LLMPlanner, resolve_chat_backend  # noqa: PLC0415
-    from .pool import shared_pool  # noqa: PLC0415
+    from .pool import pool_for_talk  # noqa: PLC0415
 
     try:
-        pool = shared_pool() if saved_keys and not api_key else None
+        pool = pool_for_talk() if saved_keys and not api_key else None
         if pool:
             reply = pool.ask(system, ask)
         else:

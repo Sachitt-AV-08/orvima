@@ -166,3 +166,46 @@ def test_a_spoken_command_uses_the_saved_key(monkeypatch):
     client = TestClient(api.create_app())
     got = client.post("/api/voice/converse", files={"file": ("a.webm", b"x", "audio/webm")}, data={"mode": "agent"})
     assert got.json()["reply"] == "done" and asked["provider"] == "auto"
+
+
+def test_a_model_on_this_computer_needs_no_key_and_keeps_the_talk_here(web, service, monkeypatch, tmp_path):
+    # As in the README. Without a key it was passed over, and the talk went to an online service instead.
+    monkeypatch.setenv("ORVIMA_KEYS_DIR", str(tmp_path))
+    monkeypatch.setattr(pool, "_shared", None)
+    pool.save_key(pool.SERVICES[0].name, "made-up-key")
+    monkeypatch.setattr(pool.ModelPool, "ask", lambda *_a, **_kw: pytest.fail("asked an online service"))
+    monkeypatch.delenv("ORVIMA_LLM_KEY", raising=False)
+    monkeypatch.setenv("ORVIMA_LLM_BASE", service.url)
+    monkeypatch.setenv("ORVIMA_LLM_MODEL", "llama3.1")
+    service.code, service.body = 200, {"choices": [{"message": {"content": "from here"}}]}
+    asks = planner.make_planner("real")
+    assert (asks._base, asks._model) == (service.url, "llama3.1")
+    assert web.post("/api/chat", json={"prompt": "hi"}).json()["reply"] == "from here"
+    from orvima import meeting, voice_call
+
+    assert voice_call._answer([{"role": "user", "text": "hi"}]) == "from here"
+    assert meeting._ask("s", "u", str, lambda: False) == "from here"
+
+
+def test_no_browser_and_a_second_copy_are_said_in_words():
+    # What Playwright and Chromium really said on Windows, shortened.
+    from orvima.browser import _why_not_started
+
+    none = "BrowserType.launch_persistent_context: Executable doesn't exist at C:\\x\\chrome.exe\n╔══╗\n║ Looks like"
+    assert "Install Chrome" in _why_not_started(none) and "╔" not in _why_not_started(none)
+    logs = "\nBrowser logs:\n\n<launching> chrome.exe --disable-sync\n  - <process did exit: exitCode={}, signal=null>"
+    closed = "BrowserType.launch_persistent_context: Target page, context or browser has been closed" + logs
+    assert "another Orvima has it open" in _why_not_started(closed.format(21))
+    other = _why_not_started(closed.format(127))
+    assert other.endswith("has been closed") and "--disable" not in other
+
+
+def test_no_microphone_is_said_in_words(monkeypatch):
+    from orvima import voice_call
+
+    def none(*_a, **_kw):
+        raise OSError("Error querying device -1")
+
+    monkeypatch.setattr(voice_call, "_AUDIO_AVAILABLE", True)
+    monkeypatch.setattr(voice_call, "sd", SimpleNamespace(rec=none, InputStream=none, play=none), raising=False)
+    assert "No microphone could be used" in voice_call.voice_call_record(0.1)["error"]

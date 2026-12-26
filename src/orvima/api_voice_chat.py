@@ -67,9 +67,9 @@ def _saved_keys_pool(request: Request, provider: str, provider_key: str) -> Any:
     """The owner's saved free AI keys, for the owner's own chat when nothing else is set up."""
     if provider_key or not is_owner(request) or (provider or "auto").strip().lower() not in ("auto", "bhaasm", "pool"):
         return None
-    from .pool import shared_pool  # noqa: PLC0415
+    from .pool import pool_for_talk  # noqa: PLC0415
 
-    return shared_pool() or None
+    return pool_for_talk()
 
 
 def _ask_pool(pool: Any, msgs: list[dict[str, str]]) -> str:

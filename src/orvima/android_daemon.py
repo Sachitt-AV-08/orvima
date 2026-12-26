@@ -88,6 +88,11 @@ class AndroidDaemonHub:
             if client is not None and (ws is None or client.ws is ws):
                 del self._clients[device_id]
 
+    def is_owners(self, device_id: str) -> bool:
+        with self._lock:
+            client = self._clients.get(device_id)
+            return client is not None and client.owner
+
     def update_meta(self, device_id: str, meta: dict[str, Any]) -> None:
         with self._lock:
             client = self._clients.get(device_id)
@@ -133,8 +138,8 @@ class AndroidDaemonHub:
             clients = [c for c in self._clients.values() if c.owner or not owner_only]
             if not clients:
                 return None
-            # Prefer most recently active daemon
-            latest = max(clients, key=lambda c: c.last_seen)
+            # The owner's own phone before a guest's, then the most recently active one.
+            latest = max(clients, key=lambda c: (c.owner, c.last_seen))
             return latest.device_id
 
     def call(

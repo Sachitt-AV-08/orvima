@@ -142,6 +142,10 @@ def register_device_routes(app: FastAPI) -> None:
         if configured_token() and not (is_owner(websocket) or _has_user_key(websocket)):
             await websocket.close(code=4401)
             return
+        # Somebody with a key of their own must not take the place of the owner's phone.
+        if HUB.is_owners(device_id) and not is_owner(websocket):
+            await websocket.close(code=4403)
+            return
 
         await websocket.accept()
         loop = asyncio.get_running_loop()
@@ -272,10 +276,13 @@ def register_device_routes(app: FastAPI) -> None:
         if configured_token() and not (is_owner(websocket) or _has_user_key(websocket)):
             await websocket.close(code=4401)
             return
+        if REMOTE_HUB.is_owners(peer_id) and not is_owner(websocket):
+            await websocket.close(code=4403)
+            return
 
         await websocket.accept()
         loop = asyncio.get_running_loop()
-        REMOTE_HUB.register(peer_id, ws=websocket, loop=loop)
+        REMOTE_HUB.register(peer_id, ws=websocket, loop=loop, owner=is_owner(websocket))
         try:
             await websocket.send_json({"type": "welcome", "peer_id": peer_id})
             while True:
@@ -292,5 +299,5 @@ def register_device_routes(app: FastAPI) -> None:
         except WebSocketDisconnect:
             pass
         finally:
-            REMOTE_HUB.unregister(peer_id)
+            REMOTE_HUB.unregister(peer_id, websocket)
 

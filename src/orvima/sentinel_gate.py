@@ -49,6 +49,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote
 
 from . import work_record
 
@@ -343,9 +344,21 @@ def _label_commits(label: str, *, is_selector: bool = False) -> bool:
     return any(w in _COMMITTING_VERBS for w in (words if all_count else words[:1]))
 
 
+_PLAIN_DATA = re.compile(r"data:(,|;|text/plain|image/(png|jpeg|gif|webp))")
+#: Spaces are gone by the time this looks.
+_DATA_THAT_ACTS = re.compile(
+    r";base64|<(script|form|meta|base|svg|iframe|object|embed)|src=|on\w{3,}=|javascript:"
+)
+
+
 def _browser_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] | None:
     """`(risk, reason)` when a browser call does more than its tool name says."""
     a = args or {}
+    if tool == "android_open_url":
+        other = re.match(r"\s*([a-z][a-z0-9+.-]*):(\d)?", str(a.get("url") or ""), re.I)
+        port = other and other.group(2) and ("." in other.group(1) or other.group(1).lower() == "localhost")
+        if other and not port and other.group(1).lower() not in ("http", "https"):
+            return "outward", f"a {other.group(1).lower()}: address can call, message or start another app"
     if tool in ("browse_navigate", "browse_open_tab"):
         # Browsers ignore whitespace and control characters inside a scheme.
         url = re.sub(r"[\x00-\x20]+", "", str(a.get("url") or "")).lower()
@@ -354,6 +367,8 @@ def _browser_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] 
         port = scheme and scheme.group(2) and (scheme.group(1) == "localhost" or "." in scheme.group(1))
         if scheme and not port and scheme.group(1) not in ("http", "https", "about", "data"):
             return "outward", f"a {scheme.group(1)}: address can run code or open files on this computer"
+        if url.startswith("data:") and not _PLAIN_DATA.match(url) and _DATA_THAT_ACTS.search(unquote(url)):
+            return "outward", "this page is written in the address itself, and it runs code or sends something"
     if tool == "browse_type" and re.search(r"[\r\n]", str(a.get("text") or "")) and not (
         a.get("target_label") == NOTHING_SENT and _presses_enter(tool, a)
     ):

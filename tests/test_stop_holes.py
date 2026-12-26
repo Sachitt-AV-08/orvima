@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
@@ -210,6 +211,34 @@ def test_a_download_does_not_replace_the_one_before(browser, ai):
     assert [open(path).read() for path in saved] == ["one", "two"]
 
 
+def test_a_page_written_in_an_address_cannot_send_by_itself(browser, ai):
+    import http.server
+
+    got = []
+
+    class Shop(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(self.path)
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    shop = http.server.HTTPServer(("127.0.0.1", 0), Shop)
+    threading.Thread(target=shop.serve_forever, daemon=True).start()
+    form = f"<form id=f method=post action='http://127.0.0.1:{shop.server_port}/order'></form><script>f.submit()</script>"
+    try:
+        for url in (f"data:text/html,{form}", f"data:text/html,{quote(form)}", f" DATA:text/html,{form}"):
+            assert ai("browse_navigate", url=url).get("held"), url
+        time.sleep(0.5)
+        assert got == []
+        assert ai("browse_navigate", url="data:text/html,<title>Hello</title><p>only words")["ok"]
+    finally:
+        shop.shutdown()
+        shop.server_close()
+
+
 # -------------------------------------------- tools that never ask -------
 
 def test_a_video_address_is_never_read_as_an_option(monkeypatch, tmp_path):
@@ -264,3 +293,11 @@ def test_a_mail_password_is_not_shown_with_the_question():
     gate.request_approval("s", "mail_send", args, gate.check("mail_send", args))
     asked = gate.pending("s")[0].public()
     assert asked["args"] == {"to": "a@example.com", "password": "***"}
+
+
+@pytest.mark.parametrize("url", ["tel:100", " SMS:100?body=hi", "whatsapp://send?text=hi", "intent://x#Intent;end"])
+def test_an_address_that_calls_or_messages_is_held_on_the_phone(url):
+    gate = make_gate()
+    assert not gate.check("android_open_url", {"url": url}).allowed
+    for page in ("https://a.example", "a.example:8080/x", "a.example"):
+        assert gate.check("android_open_url", {"url": page}).allowed

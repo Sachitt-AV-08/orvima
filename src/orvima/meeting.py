@@ -143,9 +143,9 @@ def _speak(text: str) -> str:
 
 def _ask(system: str, user: str, parse: Callable[[str], Any], stopped: Callable[[], bool]) -> Any:
     from .planner import LLMPlanner, resolve_chat_backend  # noqa: PLC0415
-    from .pool import shared_pool  # noqa: PLC0415
+    from .pool import pool_for_talk  # noqa: PLC0415
 
-    pool = shared_pool()
+    pool = pool_for_talk()
     if pool:
         return pool.ask(system, user, stopped=stopped, parse=parse)
     protocol, base, key, model = resolve_chat_backend(provider="auto", api_key="")
