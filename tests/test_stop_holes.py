@@ -332,3 +332,38 @@ def test_orvimas_own_yes_button_is_the_persons(tool):
     assert label in page
     named = {"target": label} if tool.startswith("android") else {"target_label": label, "x": 1, "y": 1}
     assert not make_gate().check(tool, named).allowed
+
+
+@pytest.fixture
+def phone(monkeypatch):
+    """A phone with a Send button and a message box. Remembers where it was touched."""
+    touched = []
+    rows = {
+        "a1": {"ref": "a1", "label": "Send now", "resource_id": "x:id/btn_7", "center": (5, 5), "clickable": True},
+        "a2": {"ref": "a2", "label": "Send message", "resource_id": "x:id/box", "center": (9, 9), "editable": True},
+        "a3": {"ref": "a3", "label": "Settings", "resource_id": "x:id/set", "center": (1, 1), "clickable": True},
+    }
+    monkeypatch.setattr(android, "_resolve_backend", lambda device="": ("adb", "p"))
+    monkeypatch.setattr(android, "android_snapshot", lambda *a, **k: {"ok": True, "elements": list(rows.values())})
+    monkeypatch.setitem(android._LAST_REFS, "p", rows)
+    monkeypatch.setattr(android, "_adb", lambda *a, **k: touched.append(a) or "")
+    return touched
+
+
+@pytest.mark.parametrize("part", ["d now", "x:id/btn_7"])
+def test_a_part_of_a_name_does_not_press_send_on_the_phone(phone, part):
+    assert make_gate().check("android_tap", {"target": part}).allowed  # nothing in it to judge
+    for press in (android.android_tap, android.android_long_press):
+        said = press(part, settle_s=0)
+        assert not said["ok"] and "Send now" in said["error"] and phone == []
+    assert not make_gate().check("android_tap", {"target": "Send now"}).allowed
+    assert android.android_tap("Send now", settle_s=0)["ok"] and phone  # after the yes
+    assert android.android_tap("Settin", settle_s=0)["ok"]
+
+
+@pytest.mark.parametrize("target", ["Send now", "a1"])
+def test_typing_on_the_phone_never_presses_a_button_that_sends(phone, target):
+    said = android.android_type("hello", target=target)
+    assert not said["ok"] and "android_tap" in said["error"] and phone == []
+    android.android_type("hello", target="d mess")
+    assert phone[0][-2:] == ("9", "9")  # into the box, whatever it is called
