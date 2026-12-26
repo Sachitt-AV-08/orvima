@@ -6,6 +6,9 @@ import * as move from "./movement";
 import { Icon, IconName, Ring } from "./icons";
 import Made, { type MadeThing } from "./Made";
 import Keys, { type KeyState } from "./Keys";
+import Guide from "./Guide";
+import Work from "./Work";
+import Sun from "./Sun";
 import Stage, { GeneratedArtifact, LiveApproval } from "./Stage";
 import { useVoice } from "./useVoice";
 import "./chat.css";
@@ -94,6 +97,7 @@ const STORAGE_THREADS = "orvima_chat_threads_v2";
 const LOCAL_BACKEND = "http://127.0.0.1:8301";
 const STORAGE_LOOK = "orvima-look";
 const STORAGE_SLIM = "orvima-slim";
+const STORAGE_SET_UP = "orvima-set-up";
 
 const STORAGE_OWN = "orvima_own_run";
 
@@ -130,6 +134,14 @@ const BRAINS: { id: ProviderChoice; label: string; desc: string; icon: IconName 
   { id: "claude", label: "Claude", desc: "Needs your key", icon: "web" },
   { id: "openai", label: "OpenAI or Groq", desc: "Needs your key", icon: "web" },
 ];
+
+/** "Show me how to turn on battery saver on this laptop": Orvima points at each thing on the screen, and the person presses it. */
+function wantsShowing(text: string) {
+  return (
+    /\b(show me (how|where)|teach me|(guide|walk) me)\b/i.test(text) &&
+    /\b(laptop|computer|pc|windows|screen|settings?|desktop|app|wi-?fi|bluetooth|battery|printer)\b/i.test(text)
+  );
+}
 
 /** "/home/me/models/bhaasm-v2-q4_k_m.gguf" is nobody's idea of a name. */
 function modelName(raw?: string) {
@@ -301,6 +313,10 @@ export default function OrvimaChatPage() {
   const [drawerTab, setDrawerTab] = useState<"screen" | "artifact" | "gate">("artifact");
   const [artifact, setArtifact] = useState<GeneratedArtifact | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [workOpen, setWorkOpen] = useState(false);
+  const [news, setNews] = useState(0);
+  /** The setup guide, for someone opening their own Orvima for the first time. */
+  const [guide, setGuide] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   /** On a wide screen, the chats folded down to a strip of icons. */
   const [slim, setSlim] = useState(false);
@@ -378,6 +394,7 @@ export default function OrvimaChatPage() {
       setLook(picked || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "eve" : "day"));
 
       const raw = localStorage.getItem(STORAGE_THREADS);
+      setGuide(!localStorage.getItem(STORAGE_SET_UP) && !/"role":/.test(raw || ""));
       if (raw) {
         const parsed = JSON.parse(raw) as ChatThread[];
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -393,10 +410,14 @@ export default function OrvimaChatPage() {
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_THREADS, JSON.stringify(threads.slice(0, 20)));
-    } catch {
-      // ignore quota errors
+    // A browser keeps about 5 MB. When that is full, the oldest chats go, not every new one from then on.
+    for (let keep = 20; keep > 0; keep = Math.floor(keep / 2)) {
+      try {
+        localStorage.setItem(STORAGE_THREADS, JSON.stringify(threads.slice(0, keep)));
+        break;
+      } catch {
+        // too much: try with fewer
+      }
     }
   }, [threads]);
 
@@ -474,6 +495,12 @@ export default function OrvimaChatPage() {
   useEffect(() => {
     // An app opens ready to type.
     if (home) composerRef.current?.focus({ preventScroll: true });
+    // And is ready again when the shortcut key calls it, unless something else is being filled in.
+    const called = () => {
+      if (!document.activeElement?.matches("input, textarea, select")) composerRef.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener("orvima-called", called);
+    return () => window.removeEventListener("orvima-called", called);
   }, [home]);
 
   useEffect(() => {
@@ -865,7 +892,8 @@ export default function OrvimaChatPage() {
 
   async function sendPrompt(overridePrompt?: string, overrideMode?: ChatMode, overrideMedia?: MediaKind) {
     const promptText = (overridePrompt ?? input).trim();
-    const targetMode = overrideMode ?? mode;
+    const showing = Boolean(home) && mode === "chat" && activePeer === "local:desktop" && wantsShowing(promptText);
+    const targetMode = overrideMode ?? (showing ? "agent" : mode);
     const targetMedia = overrideMedia ?? mediaKind;
     if (!promptText || streaming) return;
 
@@ -1286,7 +1314,17 @@ export default function OrvimaChatPage() {
       ),
       run: () => sendPrompt("Plan a simple Indian dinner for six people with no nuts. List the dishes and how much of each to make.", "chat"),
     },
-    {
+    home
+      ? {
+          text: "Show me how to save battery",
+          art: (
+            <div className="art dev-art">
+              <Icon n="pc" />
+            </div>
+          ),
+          run: () => sendPrompt("Show me how to turn on battery saver on this laptop", "agent"),
+        }
+      : {
       text: "Build me a 25 minute timer",
       art: <div className="art clock">25:00</div>,
       run: () =>
@@ -1336,6 +1374,14 @@ export default function OrvimaChatPage() {
             ? "I can hear you"
             : "I’m listening"
           : "Connecting";
+
+  const hasAi = !!keys?.some((k) => k.saved) || ollamaModels.length > 0 || !!providerKey.trim();
+
+  function guideDone() {
+    setGuide(false);
+    save(STORAGE_SET_UP, "1");
+    composerRef.current?.focus({ preventScroll: true });
+  }
 
   function fold(on: boolean) {
     setSlim(on);
@@ -1436,6 +1482,37 @@ export default function OrvimaChatPage() {
                 </small>
               </span>
             </button>
+            {home && (
+              <button
+                type="button"
+                title={slim ? "Your work" : undefined}
+                onClick={() => {
+                  setRailOpen(false);
+                  setWorkOpen(true);
+                }}
+              >
+                <Icon n="tick" />
+                <span>Your work</span>
+                {news > 0 && (
+                  <i className="new-n" aria-label={`${news} new`}>
+                    {news > 99 ? "99+" : news}
+                  </i>
+                )}
+              </button>
+            )}
+            {home && (
+              <button
+                type="button"
+                title={slim ? "Meeting" : undefined}
+                onClick={() => {
+                  // Only Orvima on this computer has it, and it needs the same password as this page.
+                  window.location.href = `${home}/meeting#token=${encodeURIComponent(ownPassword() || "")}`;
+                }}
+              >
+                <Icon n="mic" />
+                <span>Meeting</span>
+              </button>
+            )}
             <button
               type="button"
               title={slim ? "IDE" : undefined}
@@ -1510,8 +1587,24 @@ export default function OrvimaChatPage() {
           >
             {activeThread.messages.length === 0 ? (
               <div className="hello">
+                {guide && home && keys ? (
+                  <Guide
+                    home={home}
+                    password={orvimaApiKey.trim()}
+                    keys={keys}
+                    hasAi={hasAi}
+                    jobs={[
+                      { text: tiles[0].text, icon: "chat", run: tiles[0].run },
+                      { text: tiles[2].text, icon: "call", run: tiles[2].run },
+                      { text: tiles[3].text, icon: "device", run: tiles[3].run },
+                    ]}
+                    onKeys={loadKeys}
+                    onDone={guideDone}
+                  />
+                ) : (
+                <>
                 <h2>What shall we get done?</h2>
-                {home && keys && !keys.some((k) => k.saved) && ollamaModels.length === 0 && !providerKey.trim() && (
+                {home && keys && !hasAi && (
                   <div className="first">
                     <p>
                       <b>One thing first: Orvima needs an AI</b>
@@ -1530,6 +1623,8 @@ export default function OrvimaChatPage() {
                     </button>
                   ))}
                 </div>
+                </>
+                )}
               </div>
             ) : (
               <div className="in">
@@ -1809,6 +1904,13 @@ export default function OrvimaChatPage() {
         />
       )}
 
+      {home && ready && (
+        <Work home={home} password={orvimaApiKey.trim()} open={workOpen} onClose={() => setWorkOpen(false)} onNews={setNews} onAgain={(goal) => {
+          setInput(goal);
+          setTimeout(() => composerRef.current?.focus(), 20);
+        }} />
+      )}
+
       <dialog
         ref={settingsRef}
         aria-labelledby="sett"
@@ -1848,6 +1950,7 @@ export default function OrvimaChatPage() {
               ))}
             </div>
           </div>
+          {home && <Sun home={home} password={orvimaApiKey.trim()} />}
           <div>
             <span>
               <b>Movement in the chat</b>
@@ -1876,6 +1979,17 @@ export default function OrvimaChatPage() {
                 <small>One is enough. With more, Orvima moves on when one is busy. They’re saved on this computer only. Free services may keep what you send them, so leave out anything private.</small>
               </span>
               <Keys home={home} password={orvimaApiKey.trim()} keys={keys} onChange={loadKeys} />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  settingsRef.current?.close();
+                  newThread();
+                  setGuide(true);
+                }}
+              >
+                Show the setup again
+              </button>
             </div>
           )}
           {!home && (

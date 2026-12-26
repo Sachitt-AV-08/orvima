@@ -21,12 +21,14 @@ Run: pytest tests/test_dashboard_dom.py -q
 from __future__ import annotations
 
 import json
+from functools import partial
 
 import pytest
 
 playwright_api = pytest.importorskip("playwright.sync_api")
 
 from orvima.dashboard import PAGE  # noqa: E402
+from orvima.hud import HUD_PAGE  # noqa: E402
 
 ORIGIN = "http://localhost"
 TOKEN = "hunter2"
@@ -326,3 +328,27 @@ class TestNoNetworkBeyondThisMachine:
         _open(dash, token=TOKEN, settle=900)
         dash.wait_for_timeout(600)
         assert dash.offsite == [], f"the dashboard contacted: {dash.offsite}"
+
+
+def _serve(html, route):
+    route.fulfill(content_type="text/html; charset=utf-8", body=html)
+
+
+def test_the_page_shows_all_that_a_yes_would_do(browser) -> None:
+    page = browser.new_page()
+    message = "<img src=x onerror=window.bad=1> The total is 18,500 rupees."
+    ask = {"id": "a1", "tool": "whatsapp_send", "risk": "outward", "reason": "this sends a message",
+           "args": {"to": "Asha", "message": message}, "detail": {}}
+    for html, box in ((HUD_PAGE, "#hold-drawer"), (PAGE, "#queue .card")):
+        assert "QUESTIONS" not in html
+        page.unroute_all()
+        page.route("**/api/**", lambda route: route.fulfill(
+            json={"sessions": [], "approvals": [ask], "available": True}))
+        page.route("**/glass/**", lambda route: route.fulfill(status=404, body=""))
+        page.route("**/here", partial(_serve, html))
+        page.goto("http://localhost/here")
+        page.wait_for_selector(box)
+        said = page.inner_text(box)
+        assert "Send this WhatsApp message?" in said and "Asha" in said and message in said
+        assert not page.evaluate("!!window.bad")
+    page.close()

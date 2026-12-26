@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "orvima"
-version = "0.3.0"
+version = "0.4.0"
 description = "An agent-operated browser with a human-grade UI. Any AI tool gets eyes and hands on the web, on your machine."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -23,6 +23,8 @@ classifiers = [
 dependencies = [
   "playwright>=1.45",
   "fastapi>=0.111",
+  # Sound files sent from the chat and the meeting room. FastAPI will not start without it.
+  "python-multipart>=0.0.9",
   "uvicorn>=0.30",
   "websockets>=13",
   "sse-starlette>=1.8",
@@ -43,13 +45,25 @@ voice = [
   "sounddevice>=0.4",
   "soundfile>=0.12",
   "faster-whisper>=1.0",
-  "openai-whisper>=20231117",
+  # faster-whisper 1.2 cannot open files with a newer one.
+  "av>=11,<18",
+]
+# Keeps what was worked out lately in Redis too. Set ORVIMA_REDIS_URL to use it.
+cache = ["redis>=5.0"]
+app = ["pywebview>=6.0", "pystray>=0.19"]
+image = [
+  "torch>=2.4",
+  "diffusers>=0.30",
+  "transformers>=4.44",
+  "accelerate>=0.33",
+  "safetensors>=0.4",
 ]
 saas = ["psutil>=5.9"]
 dev = [
   "pytest>=7.4",
   "pytest-cov>=4.1",
   "ruff>=0.6",
+  "redis>=5.0",
   "mcp>=1.2",
   "nest-asyncio>=1.6",
 ]

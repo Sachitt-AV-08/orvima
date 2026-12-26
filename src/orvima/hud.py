@@ -15,53 +15,51 @@ import json
 import sys
 import urllib.error
 import urllib.request
+import webbrowser
 
 from fastapi.responses import HTMLResponse
+
+from .phone import PAGE_HEADERS, QUESTION_JS
 
 HUD_PAGE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
-<meta name="description" content="Orvima ambient HUD: live session status, quick commands, and Sentinel approvals.">
-<title>orvima &middot; hud</title>
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Orvima in a small window: what it is doing, and questions for you.">
+<title>orvima &middot; small window</title>
+<link rel="stylesheet" href="/glass/fonts.css">
 <style>
-/* Hallmark · v2.0.0 · genre: modern-minimal · scope: app · Orvima Ambient HUD */
+/* The same glass as Orvima Chat. */
   :root {
-    --bg: #07090d;
-    --card: #12161f;
-    --input-bg: #0a0c10;
-    --btn-bg: #181c26;
-    --line: rgba(255, 255, 255, 0.10);
-    --line-strong: rgba(255, 255, 255, 0.24);
-    --line-hi: rgba(245, 165, 36, 0.45);
-    --stage-glow: rgba(245, 165, 36, 0.06);
-    --meta-bg: rgba(255, 255, 255, 0.03);
-    --ink: #f0f2f5;
-    --ink-soft: rgba(240, 242, 245, 0.35);
-    --dim: #8b949e;
-    --accent: #F5A524;
-    --accent-soft: rgba(245, 165, 36, 0.16);
-    --accent-border: rgba(245, 165, 36, 0.35);
-    --accent-ink: #141004;
-    --ok: #3fb950;
-    --no: #f85149;
-    --no-btn-bg: #b82c25;
-    --no-soft: rgba(248, 81, 73, 0.16);
-    --no-border: rgba(248, 81, 73, 0.45);
-    --no-ink: #f7f2f2;
-    --disabled-bg: #151821;
-    --disabled-ink: #7d8594;
+    --card: #ffffffc4; --input-bg: #ffffff; --btn-bg: #ffffffc4; --line: #06282c24; --line-strong: #06282c55;
+    --line-hi: #c9701f8c; --edge: #ffffffe0; --solid: #f6fbfa; --meta-bg: #ffffff80; --ink: #06282c;
+    --ink-soft: #06282c66; --dim: #2f5a5f; --accent: #0a6b72; --accent-soft: #ffdf6b; --accent-border: #c9701f66;
+    --accent-ink: #ffffff; --badge-ink: #06282c; --ok: #0a6b72; --no: #b83112; --no-btn-bg: #ffffff;
+    --no-soft: #b83112; --no-border: #b8311266; --no-ink: #8a2a10;
+    --disabled-bg: #ffffff80; --disabled-ink: #4a7075;
+    --sky: linear-gradient(#a9dedd, #dff2f0 46%, #f3faf6 62%); --water: linear-gradient(#7fc8c8, #2f9aa0);
+    --sun: radial-gradient(circle at 50% 32%, #ffc14d, #ff7440 62%, #f8552a); --glow: #ff94487a;
     --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --card: #0c2c35d9; --input-bg: #08222a; --btn-bg: #17414b; --line: #ffffff2b; --line-strong: #ffffff66;
+      --line-hi: #ffdf6b70; --edge: #ffffff30; --solid: #0c2c35; --meta-bg: #ffffff0f; --ink: #eef6f3;
+      --ink-soft: #eef6f366; --dim: #a9c6c9; --accent: #ffdf6b; --accent-ink: #06282c; --ok: #8fe0d2; --no: #ffab91;
+      --no-btn-bg: #17414b; --no-border: #ffab9170; --no-ink: #ffc9a8; --disabled-bg: #ffffff14;
+      --disabled-ink: #9dbcc0;
+      --sky: linear-gradient(#04161f, #0b2f3a 60%, #14434d); --water: linear-gradient(#0c333d, #04161f);
+      --sun: radial-gradient(circle at 42% 36%, #ffffff, #dfeae6 60%, #b9cfcd); --glow: #dff2f052;
+    }
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0; min-height: 100vh; overflow-x: clip;
-    background: radial-gradient(circle at 50% 85%, var(--stage-glow), transparent 55%), var(--bg);
     color: var(--ink);
-    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    font: 16px/1.45 Geologica, system-ui, -apple-system, "Segoe UI", sans-serif;
     display: flex; align-items: flex-end; justify-content: center;
     padding-bottom: max(28px, env(safe-area-inset-bottom));
   }
@@ -73,9 +71,11 @@ HUD_PAGE = """<!doctype html>
   .drawer {
     width: 100%;
     background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 16px;
-    padding: 16px;
+    border: 1px solid var(--edge);
+    border-radius: 26px;
+    padding: 18px;
+    box-shadow: inset 0 1px 0 var(--edge), 0 18px 44px #04363c29;
+    -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3);
     transition: opacity .22s var(--ease-spring), transform .24s var(--ease-spring), border-color .18s ease;
     animation: drawerIn .24s var(--ease-spring) both;
   }
@@ -87,21 +87,26 @@ HUD_PAGE = """<!doctype html>
   .badge {
     font-size: 12px; font-weight: 600;
     padding: 2px 8px; border-radius: 999px;
-    background: var(--accent-soft); color: var(--accent);
+    background: var(--accent-soft); color: var(--badge-ink, #06282c);
     border: 1px solid var(--accent-border);
   }
   .badge.destructive {
-    background: var(--no-soft); color: var(--no);
+    background: #b83112; color: #ffffff;
     border-color: var(--no-border);
   }
-  .tool { font-family: var(--mono); font-size: 12px; color: var(--ink); font-weight: 600; }
-  .reason { margin: 8px 0 12px; color: var(--dim); font-size: 13px; }
+  .tool { font-size: 17px; color: var(--ink); font-weight: 500; letter-spacing: -.01em; }
+  .reason { margin: 8px 0 12px; color: var(--dim); font-size: 15px; }
   .meta-line {
-    font-family: var(--mono); font-size: 11px; color: var(--dim);
+    font-size: 14px; color: var(--ink); white-space: pre-wrap; max-height: 40vh; overflow-y: auto;
     background: var(--meta-bg); border: 1px solid var(--line);
     border-radius: 8px; padding: 8px 12px; word-break: break-word;
   }
+  .reason::first-letter { text-transform: uppercase; }
+  .badge { white-space: nowrap; }
+  ::placeholder { color: var(--dim); opacity: 1; }
   .row { display: flex; gap: 8px; margin-top: 12px; }
+  .row button { flex: 1; }
+  #cmd-form button { flex: none; padding-inline: 20px; }
   input.cmd {
     flex: 1; min-width: 0; border-radius: 12px; min-height: 44px;
     border: 1px solid var(--line); background: var(--input-bg); color: var(--ink);
@@ -110,8 +115,8 @@ HUD_PAGE = """<!doctype html>
   input.cmd:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button {
     border: 1px solid var(--line); background: var(--btn-bg); color: var(--ink);
-    border-radius: 12px; padding: 8px 12px; font-size: 13px; font-weight: 600;
-    cursor: pointer; min-height: 44px; transition: transform .14s var(--ease-spring), border-color .15s ease;
+    border-radius: 16px; padding: 8px 12px; font-size: 16px; font-weight: 600; font-family: inherit;
+    cursor: pointer; min-height: 50px; transition: transform .14s var(--ease-spring), border-color .15s ease;
   }
   button:hover { border-color: var(--line-strong); }
   button:active { transform: scale(0.97); }
@@ -127,10 +132,12 @@ HUD_PAGE = """<!doctype html>
   /* Wispr-style ambient pill */
   .pill {
     display: inline-flex; align-items: center; gap: 12px;
-    height: 44px; padding: 0 16px; white-space: nowrap;
+    height: 56px; padding: 0 20px 0 12px; white-space: nowrap;
     border-radius: 999px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid var(--edge);
+    box-shadow: inset 0 1px 0 var(--edge), 0 14px 34px #04363c2e;
+    -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3);
     cursor: pointer; user-select: none;
     transition: transform .24s var(--ease-spring), border-color .2s ease, background-color .2s ease;
     max-width: 100%;
@@ -140,13 +147,12 @@ HUD_PAGE = """<!doctype html>
   .pill.hold { border-color: var(--no-border); }
 
   .dot {
-    width: 8px; height: 8px; border-radius: 50%;
-    background: var(--dim); flex-shrink: 0;
+    width: 32px; height: 32px; border-radius: 50%;
+    background: linear-gradient(#ffbe45, #ff5a34); box-shadow: 0 0 18px #ff783c80; flex-shrink: 0;
     transition: background-color .2s ease, transform .24s var(--ease-spring);
   }
-  .pill.idle .dot { background: var(--accent); opacity: 0.72; }
-  .pill.active .dot { background: var(--ok); transform: scale(1.15); }
-  .pill.hold .dot { background: var(--no); transform: scale(1.25); }
+  .pill.active .dot { transform: scale(1.08); }
+  .pill.hold .dot { box-shadow: 0 0 0 4px #ffdf6b, 0 0 22px #ff783cb0; }
 
   .bars { display: inline-flex; align-items: center; gap: 4px; height: 14px; }
   .bars span {
@@ -166,7 +172,7 @@ HUD_PAGE = """<!doctype html>
   .pill.active .bars span:nth-child(5) { animation-delay: .32s; }
 
   .label {
-    font-size: 13px; color: var(--dim);
+    font-size: 16px; color: var(--ink); font-weight: 500;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;
   }
   .pill.active .label, .pill.hold .label { color: var(--ink); }
@@ -174,7 +180,20 @@ HUD_PAGE = """<!doctype html>
     font-family: var(--mono); font-size: 11px; color: var(--dim);
     border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
   }
+
+  /* The sky behind the glass: a sun by day, a moon by night. */
+  html { min-height: 100%; background: var(--sky) fixed; }
+  .sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .sky i { position: absolute; display: block; }
+  .sun { width: 190px; height: 190px; right: -34px; top: 76px; border-radius: 50%;
+    background: var(--sun); box-shadow: 0 0 90px 34px var(--glow); }
+  .water { left: -10%; right: -10%; bottom: 0; height: 13vh; background: var(--water);
+    border-radius: 50% 50% 0 0 / 34px 34px 0 0; }
+  .ridges { inset: 0; background: repeating-linear-gradient(90deg, #ffffff38 0 1px, #ffffff12 1px 9px,
+    #06282c0d 17px 18px); }
+  .sun { top: 24px; }
   [hidden] { display: none !important; }
+  @media (prefers-reduced-transparency: reduce) { .drawer, .pill { background: var(--solid); backdrop-filter: none; } }
 
   @keyframes drawerIn {
     from { opacity: 0; transform: translateY(10px) scale(0.985); }
@@ -190,25 +209,27 @@ HUD_PAGE = """<!doctype html>
 </style>
 </head>
 <body>
+<div class="sky" aria-hidden="true"><i class="sun"></i><i class="water"></i><i class="ridges"></i></div>
 <div class="stage">
   <div id="hold-drawer" class="drawer hold" hidden></div>
 
   <div id="cmd-drawer" class="drawer" hidden>
     <div class="drawer-head">
-      <span class="tool">orvima &middot; quick command</span>
-      <a href="/" style="color: var(--accent); font-size: 13px; text-decoration: none;">Open control</a>
+      <span class="tool">A quick task</span>
+      <a href="/control" style="color: var(--accent); font-size: 13px; text-decoration: none;">Open control</a>
     </div>
     <form id="cmd-form" class="row">
-      <input id="cmd-input" class="cmd" type="text" placeholder="Tell Orvima what to do..." autocomplete="off">
+      <input id="cmd-input" class="cmd" type="text" aria-label="Your task"
+        placeholder="What should I do?" autocomplete="off">
       <button type="submit" class="primary">Run</button>
     </form>
     <div id="hud-msg" style="font-size: 12px; color: var(--dim); margin-top: 8px;"></div>
   </div>
 
-  <button id="pill" type="button" class="pill idle" aria-expanded="false" aria-label="Orvima ambient HUD">
+  <button id="pill" type="button" class="pill idle" aria-expanded="false" aria-label="Orvima">
     <span class="dot" aria-hidden="true"></span>
     <span class="bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
-    <span id="pill-label" class="label">orvima &middot; idle</span>
+    <span id="pill-label" class="label">Ready</span>
     <span class="kbd">Ctrl+K</span>
   </button>
 </div>
@@ -216,6 +237,7 @@ HUD_PAGE = """<!doctype html>
 <script>
 (() => {
   "use strict";
+  /* QUESTIONS */
   const TOKEN_KEY = "orvima.token";
   const el = (id) => document.getElementById(id);
   const token = () => localStorage.getItem(TOKEN_KEY) || "";
@@ -263,7 +285,7 @@ HUD_PAGE = """<!doctype html>
     e.preventDefault();
     const goal = el("cmd-input").value.trim();
     if (!goal) return;
-    el("hud-msg").textContent = "starting...";
+    el("hud-msg").textContent = "Starting...";
     try {
       const r = await api("/api/sessions", {
         method: "POST",
@@ -276,10 +298,10 @@ HUD_PAGE = """<!doctype html>
         body: JSON.stringify({ goal }),
       });
       el("cmd-input").value = "";
-      el("hud-msg").textContent = "running session " + r.session.id;
+      el("hud-msg").textContent = "Started.";
       tick();
     } catch (err) {
-      el("hud-msg").textContent = "failed: " + (err.message || "error");
+      el("hud-msg").textContent = "That did not start: " + (err.message || "error");
     }
   });
 
@@ -289,16 +311,20 @@ HUD_PAGE = """<!doctype html>
     if (!req) { box.hidden = true; return; }
     box.hidden = false;
 
+    const detail = req.detail || {};
     const head = node("div", "drawer-head");
-    head.appendChild(node("span", "tool", req.tool));
-    head.appendChild(node("span", "badge" + (req.risk === "destructive" ? " destructive" : ""), req.risk));
+    head.appendChild(node("span", "tool", question(req, detail)));
+    head.appendChild(node("span", "badge" + (req.risk === "destructive" ? " destructive" : ""),
+      req.risk === "destructive" ? "Cannot be undone" : "Needs your yes"));
     box.appendChild(head);
 
     if (req.reason) box.appendChild(node("p", "reason", req.reason));
-    const detail = req.detail || {};
-    const info = [detail.page_url, detail.element && (detail.element.label || detail.element.text)]
-      .filter(Boolean).join(" — ");
-    if (info) box.appendChild(node("div", "meta-line", info));
+    // Everything the AI gave: nobody should say yes to a message or an amount they cannot see.
+    const info = [detail.page_url, detail.element && (detail.element.label || detail.element.text)].filter(Boolean);
+    for (const [k, v] of Object.entries(req.args || {})) {
+      info.push(k.replace(/_/g, " ") + ": " + (typeof v === "string" ? v : JSON.stringify(v)));
+    }
+    if (info.length) box.appendChild(node("div", "meta-line", info.join("\\n")));
 
     const row = node("div", "row");
     const approve = node("button", "primary", "Approve");
@@ -335,20 +361,20 @@ HUD_PAGE = """<!doctype html>
       const label = el("pill-label");
       if (approvals.length > 0) {
         pill.className = "pill hold";
-        label.textContent = "hold: " + approvals[0].tool + " (" + approvals[0].risk + ")";
+        label.textContent = approvals.length > 1 ? approvals.length + " questions for you" : "Needs your yes";
         renderHold(approvals[0]);
       } else if (active) {
         pill.className = "pill active";
-        label.textContent = active.goal ? active.goal : ("running · " + active.id);
+        label.textContent = active.goal ? active.goal : "Working";
         renderHold(null);
       } else {
         pill.className = "pill idle";
-        label.textContent = "orvima · idle";
+        label.textContent = "Ready";
         renderHold(null);
       }
     } catch (e) {
       el("pill").className = "pill idle";
-      el("pill-label").textContent = "orvima · offline";
+      el("pill-label").textContent = "Orvima is closed";
     }
   }
 
@@ -358,12 +384,12 @@ HUD_PAGE = """<!doctype html>
 </script>
 </body>
 </html>
-"""
+""".replace("  /* QUESTIONS */\n", QUESTION_JS)
 
 
 def hud_page() -> HTMLResponse:
     """Serve the Wispr-style ambient HUD page at `/hud`."""
-    return HTMLResponse(HUD_PAGE)
+    return HTMLResponse(HUD_PAGE, headers=PAGE_HEADERS)
 
 
 def _fetch_json(url: str, timeout: float = 1.5) -> dict:
@@ -392,21 +418,21 @@ def compute_hud_state(base_url: str = "http://127.0.0.1:8301") -> dict:
         sessions = (_fetch_json(f"{base}/api/sessions") or {}).get("sessions", [])
         approvals = (_fetch_json(f"{base}/api/approvals?gate=1") or {}).get("approvals", [])
     except (OSError, urllib.error.URLError, ValueError):
-        return {"state": "offline", "label": "orvima · offline", "approval": None}
+        return {"state": "offline", "label": "Orvima is closed", "approval": None}
 
     if approvals:
         req = approvals[0]
         return {
             "state": "hold",
-            "label": f"hold: {req.get('tool')} ({req.get('risk')})",
+            "label": f"Needs your yes: {str(req.get('tool') or 'a step').replace('_', ' ')}",
             "approval": req,
         }
     active = next((s for s in sessions if s.get("status") in ("running", "awaiting_approval")), None)
     if active:
         goal = (active.get("goal") or "").strip()
-        label = goal[:36] + ("…" if len(goal) > 36 else "") if goal else f"running · {active.get('id')}"
+        label = goal[:36] + ("…" if len(goal) > 36 else "") if goal else "Working"
         return {"state": "active", "label": label, "approval": None}
-    return {"state": "idle", "label": "orvima · idle", "approval": None}
+    return {"state": "idle", "label": "Ready", "approval": None}
 
 
 def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "") -> int:
@@ -425,13 +451,15 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
     except tk.TclError:
         pass
 
-    bg = "#0b0d12"
-    border = "#262d38"
-    accent = "#F5A524"
-    fg = "#f0f2f5"
-    dim = "#8b949e"
-    ok_col = "#3fb950"
-    no_col = "#f85149"
+    # The colours of Orvima at night, and its sun.
+    bg = "#0c2c35"
+    border = "#2c4c55"
+    accent = "#ffdf6b"
+    sun = "#ff7440"
+    fg = "#eef6f3"
+    dim = "#a9c6c9"
+    ok_col = "#8fe0d2"
+    no_col = "#17414b"
     trans_key = "#010203"
     use_capsule = sys.platform.startswith("win") and hasattr(tk, "Canvas")
 
@@ -457,11 +485,11 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
     top = tk.Frame(inner, bg=bg)
     top.pack(fill="x")
 
-    dot = tk.Label(top, text="●", bg=bg, fg=accent, font=("Segoe UI", 10))
+    dot = tk.Label(top, text="●", bg=bg, fg=sun, font=("Segoe UI", 15))
     dot.pack(side="left", padx=(0, 7))
 
-    status_var = tk.StringVar(value="orvima · idle")
-    lbl = tk.Label(top, textvariable=status_var, bg=bg, fg=dim, font=("Consolas", 10))
+    status_var = tk.StringVar(value="Ready")
+    lbl = tk.Label(top, textvariable=status_var, bg=bg, fg=dim, font=("Segoe UI", 10))
     lbl.pack(side="left")
 
     cmd_open = {"on": False}
@@ -472,7 +500,7 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
         goal_entry = tk.Entry(
             cmd_frame,
             textvariable=goal_var,
-            bg="#12161f",
+            bg="#08222a",
             fg=fg,
             insertbackground=accent,
             relief="flat",
@@ -502,7 +530,7 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
             cmd_frame,
             text="Run",
             bg=accent,
-            fg="#141004",
+            fg="#06282c",
             relief="flat",
             padx=9,
             command=_submit_goal,
@@ -511,24 +539,28 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
     action_frame = tk.Frame(inner, bg=bg)
     current_approval: dict = {"id": None}
 
-    def _answer(approved: bool) -> None:
+    def _deny() -> None:
         rid = current_approval.get("id")
         if not rid:
             return
         try:
-            _post_json(f"{base_url.rstrip('/')}/api/approvals/{rid}", {"approved": approved}, token=token)
+            _post_json(f"{base_url.rstrip('/')}/api/approvals/{rid}", {"approved": False}, token=token)
         except Exception:
             pass
         _refresh()
 
+    def _show_question() -> None:
+        # Only a name fits here, and a name is not enough to say yes to. The page shows the whole step.
+        webbrowser.open(f"{base_url.rstrip('/')}/phone" + (f"#token={token}" if token else ""))
+
     tk.Button(
         action_frame,
-        text="Approve",
+        text="See the question",
         bg=accent,
-        fg="#141004",
+        fg="#06282c",
         relief="flat",
         padx=10,
-        command=lambda: _answer(True),
+        command=_show_question,
     ).pack(side="left", padx=(0, 6))
     tk.Button(
         action_frame,
@@ -537,7 +569,7 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
         fg="#ffffff",
         relief="flat",
         padx=10,
-        command=lambda: _answer(False),
+        command=_deny,
     ).pack(side="left")
 
     def _draw_capsule(width: int, height: int, stroke: str) -> None:
@@ -601,7 +633,7 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
         beat["i"] = (beat["i"] + 1) % len(bars)
         if st == "hold" and info["approval"]:
             status_var.set(info["label"])
-            dot.configure(fg=no_col)
+            dot.configure(fg=accent)
             lbl.configure(fg=fg)
             current_approval["id"] = info["approval"].get("id")
             cmd_frame.pack_forget()
@@ -609,8 +641,8 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
                 action_frame.pack(pady=(8, 0))
             _place_pill(370, 84, accent)
         elif cmd_open["on"]:
-            status_var.set("orvima · ask Jarvis")
-            dot.configure(fg=accent)
+            status_var.set("What should I do?")
+            dot.configure(fg=sun)
             lbl.configure(fg=fg)
             current_approval["id"] = None
             action_frame.pack_forget()
@@ -619,7 +651,7 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
             _place_pill(370, 82, accent)
         elif st == "active":
             status_var.set(f"{bars[beat['i']]} {info['label']}")
-            dot.configure(fg=ok_col)
+            dot.configure(fg=sun)
             lbl.configure(fg=fg)
             current_approval["id"] = None
             cmd_frame.pack_forget()
@@ -627,7 +659,7 @@ def launch_desktop_hud(base_url: str = "http://127.0.0.1:8301", token: str = "")
             _place_pill(300, 40, ok_col)
         else:
             status_var.set(info["label"])
-            dot.configure(fg=accent if st == "idle" else dim)
+            dot.configure(fg=sun if st == "idle" else dim)
             lbl.configure(fg=dim)
             current_approval["id"] = None
             cmd_frame.pack_forget()

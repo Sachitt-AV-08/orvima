@@ -50,6 +50,9 @@ class EventBus:
         event = {**event, "ts": time.time()}
         with self._lock:
             for q in self._queues:
+                if event.get("type") == "frame":
+                    # A watcher that cannot keep up needs only the newest picture.
+                    q[:] = [e for e in q if e.get("type") != "frame"]
                 q.append(event)
 
 
@@ -177,6 +180,10 @@ def _redact_html(html: str) -> str:
     return html
 
 
+#: Held while a session's status changes, so a cancel and the run cannot pass each other.
+_STATUS = threading.Lock()
+
+
 @dataclass
 class Session:
     id: str
@@ -199,6 +206,20 @@ class Session:
 
     def __post_init__(self) -> None:
         self._paused.set()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """A cancel stays. The run writes its own state as it goes, and one such write used to undo a cancel."""
+        if name != "status":
+            object.__setattr__(self, name, value)
+            return
+        with _STATUS:
+            if self.__dict__.get("status") != "cancelled":
+                object.__setattr__(self, name, value)
+
+    def begin(self) -> None:
+        """A new run: the only thing that ends a cancel."""
+        with _STATUS:
+            object.__setattr__(self, "status", "running")
 
     def pause(self) -> None:
         self._paused.clear()
@@ -250,6 +271,7 @@ class AgentLoop:
         max_attempts: int | None = None,
         gate=None,
         approval_timeout: float = 300.0,
+        caller=None,
     ):
         """Run a goal under a step budget and a separate attempt budget.
 
@@ -262,6 +284,9 @@ class AgentLoop:
         ``gate`` is an optional Sentinel gate (see :mod:`orvima.sentinel_gate`).
         With one, each step is classified and only the actions that warrant it
         wait for a human; without one, every step waits, exactly as before.
+
+        ``caller`` rings the owner's phone when the run stops to ask or ends
+        (see :mod:`orvima.task_call`). Pass one only for the owner's own tasks.
         """
         from .planner import planner_for
 
@@ -279,14 +304,22 @@ class AgentLoop:
         self._lock = threading.Lock()
         #: how long a run waits for a human before giving up on the step
         self.approval_timeout = approval_timeout
+        self.caller = caller
 
     def run(self, goal: str) -> dict:
+        result = self._run(goal)
+        if self.caller is not None:
+            self.caller.finished(result, self.history)
+        return result
+
+    def _run(self, goal: str) -> dict:
         sess = self.session
         sess.goal = goal
-        sess.status = "running"
+        sess.begin()
         sess.bus.emit({"type": "status", "status": "running"})
         sess.log("goal", goal=goal)
 
+        asked = goal if self.caller is None else self.caller.told(goal)
         # Try Errands recipe match first (no generative planning needed).
         errand_result = self._try_errand(goal)
         if errand_result is not None:
@@ -302,7 +335,7 @@ class AgentLoop:
                         break
                 if sess.status == "cancelled":
                     return self._cancelled(step - 1, goal)
-                decision = self.planner.decide(goal, self.history)
+                decision = self.planner.decide(asked, self.history)
                 if sess.status == "cancelled":
                     # Cancelled while the model was thinking: do not act on it.
                     return self._cancelled(step - 1, goal)
@@ -496,14 +529,17 @@ class AgentLoop:
         sess = self.session
         # plan text flows through to the gate (sentinel's plan-aware escalation).
         plan_text = args.pop("plan", "") if isinstance(args, dict) else ""
-        result = self.gate.check(name, args, session_id=sess.id, user_requested=user_requested, plan=plan_text)
+        from .sentinel_gate import with_label  # noqa: PLC0415
+
+        judged = with_label(getattr(sess, "browser", None), name, args) if isinstance(args, dict) else args
+        result = self.gate.check(name, judged, session_id=sess.id, user_requested=user_requested, plan=plan_text)
         sess.log("gate", step=step, tool=name, **result.as_log())
         sess.bus.emit({"type": "gate", "step": step, "tool": name, **result.as_log()})
         if result.allowed:
             return True
 
         request_id = self.gate.request_approval(
-            sess.id, name, args, result, self._safe_snapshot()
+            sess.id, name, judged, result, self._safe_snapshot()
         )
         sess.status = "awaiting_approval"
         sess.bus.emit(
@@ -518,47 +554,15 @@ class AgentLoop:
             }
         )
         sess.log("approval_requested", step=step, tool=name, request_id=request_id)
+        answered = None
+        if self.caller is not None:
+            answered = self.caller.waiting(name, str(judged.get("target_label") or ""), result.reason)
+        approved = self._wait_for_answer(step, request_id)
+        if answered is not None:
+            answered(approved)
 
-        # Bounded wait. The loop previously ran until a verdict arrived or the
-        # session was explicitly cancelled, which meant a session deleted out
-        # from under it - `store.delete()` never sets `cancelled` - left this
-        # thread spinning at 20 Hz for the life of the process. A run that is
-        # nobody's business any more should stop being anybody's business.
-        deadline = time.monotonic() + self.approval_timeout
-        while True:
-            with self._lock:
-                if request_id in self._approvals:
-                    approved = self._approvals.pop(request_id)
-                    break
-            if sess.status in ("cancelled", "error", "done"):
-                sess.log("approval_abandoned", step=step, request_id=request_id, why=sess.status)
-                self._withdraw(request_id)
-                return False
-            if self.gate is not None:
-                # Leaving the queue is not itself a signal: `resolve()` pops the
-                # request before this loop wakes, so an answered request looks
-                # identical to an expired one from here. The gate records which
-                # it was.
-                if self.gate.lapsed(request_id):
-                    sess.log("approval_expired", step=step, request_id=request_id)
-                    return False
-                if not any(r.id == request_id for r in self.gate.pending(sess.id)):
-                    with self._lock:
-                        answered = request_id in self._approvals
-                    if not answered:
-                        sess.log("approval_dropped", step=step, request_id=request_id)
-                        return False
-            if time.monotonic() > deadline:
-                sess.log(
-                    "approval_timeout",
-                    step=step,
-                    request_id=request_id,
-                    timeout=self.approval_timeout,
-                )
-                self._withdraw(request_id)
-                return False
-            time.sleep(0.05)
-
+        if approved is None:
+            return False
         if not approved:
             sess.status = "running"
             sess.bus.emit({"type": "status", "status": sess.status})
@@ -569,7 +573,9 @@ class AgentLoop:
         # request was queued, which may be minutes ago. Classify once more
         # against the page as it is now, so an approval cannot be spent on an
         # element that has since been replaced.
-        recheck = self.gate.revalidate(sess.id, name, args, approved_risk=result.risk)
+        now = with_label(getattr(sess, "browser", None), name, args) if isinstance(args, dict) else args
+        extra = {"approved_args": judged} if now != args or judged != args else {}
+        recheck = self.gate.revalidate(sess.id, name, now, approved_risk=result.risk, **extra)
         sess.log("gate_recheck", step=step, tool=name, **recheck.as_log())
         if not recheck.allowed:
             sess.log(
@@ -582,9 +588,56 @@ class AgentLoop:
             return False
 
         sess.status = "running"
+        if sess.status == "cancelled":  # after the yes, before the step
+            sess.log("approval_abandoned", step=step, request_id=request_id, why="cancelled")
+            return False
         sess.bus.emit({"type": "status", "status": sess.status})
         sess.log("approval_resolved", step=step, request_id=request_id, approved=True)
         return True
+
+    def _wait_for_answer(self, step: int, request_id: str) -> bool | None:
+        """The human's yes or no, or None if there was no answer to act on."""
+        sess = self.session
+        # Bounded wait. The loop previously ran until a verdict arrived or the
+        # session was explicitly cancelled, which meant a session deleted out
+        # from under it - `store.delete()` never sets `cancelled` - left this
+        # thread spinning at 20 Hz for the life of the process. A run that is
+        # nobody's business any more should stop being anybody's business.
+        deadline = time.monotonic() + self.approval_timeout
+        gone_since = None
+        while True:
+            with self._lock:
+                if request_id in self._approvals:
+                    return self._approvals.pop(request_id)
+            if sess.status in ("cancelled", "error", "done"):
+                sess.log("approval_abandoned", step=step, request_id=request_id, why=sess.status)
+                self._withdraw(request_id)
+                return None
+            if self.gate is not None:
+                # Leaving the queue is not itself a signal: `resolve()` pops the
+                # request before this loop wakes, so an answered request looks
+                # identical to an expired one from here. The gate records which
+                # it was.
+                if self.gate.lapsed(request_id):
+                    sess.log("approval_expired", step=step, request_id=request_id)
+                    return None
+                if not any(r.id == request_id for r in self.gate.pending(sess.id)):
+                    # Whoever answers takes it off the list first and tells this run second.
+                    # Dropping it in between turned a yes into "was not approved".
+                    gone_since = gone_since or time.monotonic()
+                    if time.monotonic() - gone_since > 2.0:
+                        sess.log("approval_dropped", step=step, request_id=request_id)
+                        return None
+            if time.monotonic() > deadline:
+                sess.log(
+                    "approval_timeout",
+                    step=step,
+                    request_id=request_id,
+                    timeout=self.approval_timeout,
+                )
+                self._withdraw(request_id)
+                return None
+            time.sleep(0.05)
 
     def resolve_approval(self, request_id: str, approved: bool) -> bool:
         """Hand a verdict back to a blocked run. True if it was waiting."""
@@ -769,18 +822,19 @@ class LazyBrowser:
     profile, and a profile can only be open once, so real MCP calls failed.
     """
 
+    #: Shared by all of them: every tool group has a LazyBrowser of its own, and they need the same browser.
+    _opening = threading.Lock()
+
     def __init__(self, session: Session) -> None:
         self._session = session
         self._browser = None
-        self._lock = threading.Lock()
 
     def resolve(self) -> Any:
         if self._browser is None:
-            with self._lock:
-                if self._browser is None:
-                    self._browser = getattr(self._session, "browser", None) or _make_browser(
-                        self._session.mode, self._session.start_url
-                    )
+            with self._opening:
+                if getattr(self._session, "browser", None) is None:
+                    self._session.browser = _make_browser(self._session.mode, self._session.start_url)
+                self._browser = self._session.browser
         return self._browser
 
     def __getattr__(self, name: str) -> Any:
@@ -810,6 +864,8 @@ class ThreadedBrowser:
     def __init__(self, factory: Any) -> None:
         self._factory = factory
         self._real: Any = None
+        #: On another page than the caller last saw, because the tab or the browser was closed.
+        self._moved = False
         self._closed = False
         self._owner: int | None = None
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orvima-browser")
@@ -823,10 +879,40 @@ class ThreadedBrowser:
             raise BrowserError("the browser for this session is closed")
         return self._pool.submit(fn).result()
 
-    def _target(self) -> Any:
+    #: Calls that show the caller the page it is on, and calls that change nothing.
+    _LOOKS = frozenset({"snapshot", "navigate", "extract", "open_tab", "switch_tab"})
+    #: Calls that still work on Orvima's own approval page: the ones that get away from it.
+    _LEAVES = frozenset({"navigate", "open_tab", "switch_tab", "list_tabs", "close_tab"})
+    _PASSIVE = frozenset({"words_on_target", "in_text_box", "screenshot", "list_tabs", "eval_audit_trail"})
+
+    def _target(self, call: str = "") -> Any:
+        if call and callable(getattr(type(self._real), "check_page", None)):
+            self._moved = self._real.check_page() or self._moved
+            if call not in self._LEAVES and not self._real.gone and self._real.shows_approvals():
+                from .api_access import APPROVAL_PAGE_REFUSED
+                from .errors import BrowserError
+
+                raise BrowserError(f"{APPROVAL_PAGE_REFUSED} Go to another page or tab.")
+        if getattr(self._real, "gone", False) is True:
+            # The browser was closed, crashed or updated itself. Open it again.
+            self._moved = True
+            dead, self._real = self._real, None
+            try:
+                dead.close()
+            except Exception:  # noqa: BLE001 - it is already gone
+                pass
         if self._real is None:
             self._owner = threading.get_ident()
             self._real = self._factory()
+        if self._moved and call and call not in self._PASSIVE:
+            self._moved = False
+            if call not in self._LOOKS:
+                from .errors import BrowserError
+
+                raise BrowserError(
+                    "the page Orvima was working on was closed, so nothing was done. "
+                    "Orvima is on another page now: take a snapshot, then go on from there."
+                )
         return self._real
 
     def start(self) -> None:
@@ -846,7 +932,7 @@ class ThreadedBrowser:
             return value
 
         def call(*args: Any, **kwargs: Any) -> Any:
-            return self._on_owner(lambda: value(*args, **kwargs))
+            return self._on_owner(lambda: getattr(self._target(name), name)(*args, **kwargs))
 
         return call
 

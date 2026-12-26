@@ -1,80 +1,297 @@
 package `in`.orvima.daemon
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
-class OrvimaTts(context: Context, private val onStateChanged: () -> Unit = {}) {
+object Speech {
+    const val MOST = 260
+
+    fun plain(text: String) = text.replace(Regex("```[\\s\\S]*?```"), " code block ").replace(Regex("[`*_#>]"), "").trim()
+
+    /** Sentences, the first alone so that speaking starts soon, the rest joined up to [MOST] letters. */
+    fun parts(text: String): List<String> {
+        val out = mutableListOf<String>()
+        for (sentence in text.split(Regex("(?<=[.!?।])\\s+|\\n+"))) {
+            var rest = sentence.trim()
+            while (rest.length > MOST) {
+                val cut = rest.lastIndexOf(' ', MOST).takeIf { it > 0 } ?: MOST
+                out += rest.substring(0, cut).trim()
+                rest = rest.substring(cut).trim()
+            }
+            if (rest.isEmpty()) continue
+            if (out.size > 1 && out.last().length + rest.length < MOST) out[out.size - 1] = "${out.last()} $rest" else out += rest
+        }
+        return out
+    }
+}
+
+/** Orvima's own voice, made on the linked computer. */
+private object ComputerVoice {
+    private val http = OkHttpClient.Builder().connectTimeout(2, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+        .followRedirects(false).build() // the link key must not follow one elsewhere
+
+    /** After it could not be reached, the phone speaks by itself for a while instead of waiting each time. */
+    @Volatile
+    private var restUntil = 0L
+
+    /** The address of the linked computer and its key, or null if none is linked. */
+    fun link(context: Context): Pair<String, String>? {
+        val prefs = context.getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
+        val key = prefs.getString("api_key", "").orEmpty().trim()
+        val saved = prefs.getString("server_url", "").orEmpty().trim().trimEnd('/')
+        if (saved.isEmpty() || System.currentTimeMillis() < restUntil) return null
+        val base = when {
+            saved.startsWith("wss://") -> "https://" + saved.removePrefix("wss://")
+            saved.startsWith("ws://") -> "http://" + saved.removePrefix("ws://")
+            saved.startsWith("http") -> saved
+            else -> "http://$saved"
+        }
+        return base to key
+    }
+
+    fun say(link: Pair<String, String>, text: String): ByteArray? = try {
+        val request = Request.Builder().url("${link.first}/api/voice/speak").post(FormBody.Builder().add("text", text).build())
+        if (link.second.isNotEmpty()) request.header("X-Orvima-Token", link.second)
+        http.newCall(request.build()).execute().use { if (it.isSuccessful) it.body?.bytes() else null }
+    } catch (_: Exception) {
+        null
+    }.also { if (it == null) restUntil = System.currentTimeMillis() + 60_000L }
+}
+
+/**
+ * Speaks with Orvima's own voice: from the linked computer, or made on this phone once it has been fetched. Until then
+ * with the best deep voice the phone has.
+ */
+class OrvimaTts(
+    context: Context,
+    private val attributes: AudioAttributes? = null,
+    private val onStateChanged: () -> Unit = {},
+) {
+    private val app = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
+    private var player: MediaPlayer? = null
+    private var rate = USUAL_RATE
+
+    /** Goes up when something new is said or it is stopped, so late sound from before is dropped. */
+    @Volatile
+    private var turn = 0
+    private var lastPart = ""
+
     @Volatile
     var ready: Boolean = false
+        private set
+
+    /** There is no speech engine, or none that knows the language. */
+    @Volatile
+    var failed: Boolean = false
         private set
 
     @Volatile
     var speaking: Boolean = false
         private set
 
+    /** The last thing it was asked to say is over. */
+    @Volatile
+    var finished: Boolean = false
+        private set
+
     init {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val res = tts?.setLanguage(Locale.US)
-                ready = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
-                tts?.setSpeechRate(1.05f)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        speaking = true
-                        onStateChanged()
-                    }
+        // Phone makers often set their own flat voice as the usual one. Google's is on nearly every phone.
+        start(if (has(GOOGLE)) GOOGLE else null)
+    }
 
-                    override fun onDone(utteranceId: String?) {
-                        speaking = false
-                        onStateChanged()
-                    }
+    private fun has(engine: String) = try {
+        app.packageManager.getPackageInfo(engine, 0)
+        true
+    } catch (_: Exception) {
+        false
+    }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        speaking = false
-                        onStateChanged()
-                    }
+    private fun start(engine: String?) {
+        tts = TextToSpeech(app, { status -> main.post { started(status == TextToSpeech.SUCCESS, engine) } }, engine)
+    }
 
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        speaking = false
-                        onStateChanged()
-                    }
-                })
-            } else {
-                ready = false
-            }
-            onStateChanged()
+    private fun started(worked: Boolean, engine: String?) {
+        val voice = tts ?: return
+        val language = if (worked) voice.setLanguage(Locale.US) else TextToSpeech.LANG_NOT_SUPPORTED
+        if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
+            voice.shutdown()
+            if (engine != null) return start(null)
+            tts = null
+            failed = true
+            return onStateChanged()
         }
+        attributes?.let { voice.setAudioAttributes(it) }
+        try {
+            val here = voice.voices.orEmpty().filter { TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
+            DEEP.firstNotNullOfOrNull { name -> here.firstOrNull { it.name == name } }?.let {
+                voice.voice = it
+                voice.setPitch(.93f)
+            }
+        } catch (_: Exception) {
+            // It keeps the engine's own choice.
+        }
+        voice.setSpeechRate(rate)
+        voice.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) = main.post { if (mine(id)) move(true) }.let {}
+            override fun onDone(id: String?) = main.post { if (mine(id) && id == lastPart) move(false) }.let {}
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(id: String?) = onDone(id)
+            override fun onError(id: String?, errorCode: Int) = onDone(id)
+        })
+        ready = true
+        onStateChanged()
+    }
+
+    private fun mine(id: String?) = id?.startsWith("orvima-$turn-") == true
+
+    private fun move(on: Boolean) {
+        speaking = on
+        if (!on) finished = true
+        onStateChanged()
     }
 
     fun setRate(rate: Float) {
-        tts?.setSpeechRate(rate.coerceIn(0.6f, 1.8f))
+        this.rate = rate.coerceIn(0.6f, 1.8f)
+        tts?.setSpeechRate(this.rate)
     }
 
     fun speak(text: String, flush: Boolean = true) {
-        val clean = text
-            .replace(Regex("```[\\s\\S]*?```"), " code block ")
-            .replace(Regex("[`*_#>]"), "")
-            .trim()
+        val clean = Speech.plain(text)
         if (!ready || clean.isEmpty()) return
-        val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        tts?.speak(clean, mode, null, "orvima-${System.currentTimeMillis()}")
+        if (!flush && speaking) {
+            lastPart = "orvima-$turn-more-${System.nanoTime()}"
+            tts?.speak(clean, TextToSpeech.QUEUE_ADD, null, lastPart)
+            return
+        }
+        hush()
+        finished = false
+        val now = turn
+        val link = ComputerVoice.link(app)
+        val own = OwnVoice.ready(app)
+        if (link == null && !own) return phone(Speech.parts(clean), now)
+        speaking = true
+        onStateChanged()
+        val pace = rate / USUAL_RATE
+        // The computer can go away in the middle: then this phone's own voice says the rest.
+        thread {
+            made(Speech.parts(clean), now) { part ->
+                link?.let { ComputerVoice.say(it, part) } ?: if (own) OwnVoice.say(app, part, pace) else null
+            }
+        }
+    }
+
+    private fun phone(parts: List<String>, now: Int) {
+        val voice = tts ?: return move(false)
+        // Named first: a very short text can be over before the call returns.
+        lastPart = "orvima-$now-${parts.size - 1}"
+        parts.forEachIndexed { n, part -> voice.speak(part, if (n == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "orvima-$now-$n") }
+    }
+
+    /** Each part is made while the one before is playing. What can't be made is said by the phone's usual voice. */
+    private fun made(parts: List<String>, now: Int, make: (String) -> ByteArray?) {
+        val got = LinkedBlockingQueue<Pair<Int, ByteArray>>()
+        val none = ByteArray(0)
+        thread {
+            for ((n, part) in parts.withIndex()) {
+                if (turn != now) return@thread
+                val sound = make(part)
+                got.put(n to (sound ?: none))
+                if (sound == null) return@thread
+            }
+        }
+        for (n in parts.indices) {
+            var sound: ByteArray? = null
+            while (sound == null) {
+                if (turn != now) return // nothing more is coming
+                sound = got.poll(200, TimeUnit.MILLISECONDS)?.second
+            }
+            if (turn != now) return
+            if (sound.isEmpty() || !play(sound, now)) {
+                main.post { if (turn == now) phone(parts.drop(n), now) }
+                return
+            }
+        }
+        main.post { if (turn == now) move(false) }
+    }
+
+    private fun play(sound: ByteArray, now: Int): Boolean {
+        val file = File.createTempFile("said", ".wav", app.cacheDir)
+        val over = LinkedBlockingQueue<Boolean>()
+        try {
+            file.writeBytes(sound)
+            val next = MediaPlayer()
+            synchronized(this) {
+                if (turn != now) {
+                    next.release()
+                    return true
+                }
+                player = next
+            }
+            next.setAudioAttributes(attributes ?: AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            next.setDataSource(file.path)
+            next.setOnCompletionListener { over.put(true) }
+            next.setOnErrorListener { _, _, _ -> over.offer(false) }
+            next.prepare()
+            next.start()
+            while (turn == now) over.poll(150, TimeUnit.MILLISECONDS)?.let { return it }
+            return true
+        } catch (_: Exception) {
+            return turn != now
+        } finally {
+            synchronized(this) {
+                player?.release()
+                player = null
+            }
+            file.delete()
+        }
+    }
+
+    private fun hush() {
+        turn++
+        speaking = false
+        tts?.stop()
+        synchronized(this) {
+            try {
+                player?.pause()
+            } catch (_: IllegalStateException) {
+                // It had not started. Its own thread puts it away.
+            }
+        }
     }
 
     fun stop() {
-        speaking = false
-        tts?.stop()
+        hush()
         onStateChanged()
     }
 
     fun shutdown() {
-        speaking = false
-        tts?.stop()
+        hush()
         tts?.shutdown()
         tts = null
         ready = false
+    }
+
+    private companion object {
+        const val USUAL_RATE = 1.02f
+        const val GOOGLE = "com.google.android.tts"
+
+        /** Google's deep American voices, the calmest first. The ones on the phone answer at once. */
+        val DEEP = listOf("iom", "iol", "tpd").flatMap { listOf("en-us-x-$it-local", "en-us-x-$it-network") }
     }
 }

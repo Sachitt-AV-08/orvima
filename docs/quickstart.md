@@ -7,7 +7,7 @@ Get Orvima running in 5 minutes.
 ```bash
 git clone https://github.com/Sachitt-AV-08/orvima.git
 cd orvima
-pip install -e .
+pip install -e ".[mcp]"
 ```
 
 ## 2. Configure
@@ -25,13 +25,13 @@ $env:ORVIMA_MAIL_USE_TLS = "1"
 ## 3. Start MCP Server
 
 ```bash
-orvima mcp --mode real --browser chromium
+orvima --browser chromium mcp --mode real
 ```
 
 Or start the SaaS API for CDP session deployment:
 
 ```bash
-python -m uvicorn orvima.saas_api:app --host 0.0.0.0 --port 8000
+python -m uvicorn orvima.saas_api:app --port 8000
 ```
 
 ## 4. Deploy a Session

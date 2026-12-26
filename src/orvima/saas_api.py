@@ -6,13 +6,16 @@ the CDP WebSocket URL that any Playwright/Puppeteer client can connect to.
 
 Usage:
     python -m orvima.saas_api
-    # or: uvicorn orvima.saas_api:app --host 0.0.0.0 --port 8000
+    # or: uvicorn orvima.saas_api:app --port 8000
+
+From another computer it needs ORVIMA_API_TOKEN, sent as X-Orvima-Token.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import threading
 import time
@@ -23,6 +26,8 @@ from dataclasses import dataclass
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+from .api_access import RemoteAccessMiddleware, cors_origins
 
 # ---------------------------------------------------------------------------
 # Config
@@ -54,11 +59,14 @@ _port_counter = BASE_PORT
 def _next_port() -> int:
     global _port_counter
     with _lock:
-        port = _port_counter
-        _port_counter += 1
-        if _port_counter > BASE_PORT + 999:
-            _port_counter = BASE_PORT
-    return port
+        for _ in range(1000):
+            port = _port_counter
+            _port_counter = BASE_PORT if port >= BASE_PORT + 999 else port + 1
+            # Somebody's own browser may be on 9222. Its address would be handed out as the new one's.
+            with socket.socket() as probe:
+                if probe.connect_ex(("127.0.0.1", port)) != 0:
+                    return port
+    raise RuntimeError("no free port for another browser")
 
 
 def _launch_chromium(port: int, headless: bool = True) -> tuple[int, str]:
@@ -135,9 +143,11 @@ app = FastAPI(
     version="0.1.0",
 )
 
+# From another computer or another website only with ORVIMA_API_TOKEN: this starts browsers.
+app.add_middleware(RemoteAccessMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -177,9 +187,8 @@ def deploy(body: DeployRequest, x_api_key: str = Header(default="demo")) -> Depl
         raise HTTPException(status_code=429, detail="Max sessions reached. Try again later.")
 
     session_id = uuid.uuid4().hex[:12]
-    port = _next_port()
-
     try:
+        port = _next_port()
         pid, ws_url = _launch_chromium(port, headless=body.headless)
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc

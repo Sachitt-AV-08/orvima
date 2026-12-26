@@ -6,29 +6,97 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 
+/** Day and evening. A screen picks one with [use] before it draws anything. */
 object OrvimaColors {
-    val BG = Color.parseColor("#0B0D12")
-    val SURFACE_LOW = Color.parseColor("#12151E")
-    val SURFACE = Color.parseColor("#181C27")
-    val SURFACE_HIGH = Color.parseColor("#212636")
-    val HAIRLINE = Color.parseColor("#17FFFFFF")
-    val HAIRLINE_STRONG = Color.parseColor("#26FFFFFF")
-    val TEXT = Color.parseColor("#F4F6FB")
-    val TEXT_2 = Color.parseColor("#B0B9CC")
-    val TEXT_3 = Color.parseColor("#8D96AD")
-    val ACCENT = Color.parseColor("#3B82F6")
-    val ACCENT_PRIMARY = Color.parseColor("#2563EB")
-    val ACCENT_2 = Color.parseColor("#60A5FA")
-    val ACCENT_TONAL = Color.parseColor("#293B82F6")
-    val OK = Color.parseColor("#22C55E")
-    val OK_TONAL = Color.parseColor("#2422C55E")
-    val WARN = Color.parseColor("#F59E0B")
-    val WARN_STROKE = Color.parseColor("#59F59E0B")
-    val DANGER = Color.parseColor("#EF4444")
-    val DANGER_TONAL = Color.parseColor("#29EF4444")
+    var BG = 0
+        private set
+    var SURFACE_LOW = 0
+        private set
+    var SURFACE = 0
+        private set
+    var SURFACE_HIGH = 0
+        private set
+    var HAIRLINE = 0
+        private set
+    var HAIRLINE_STRONG = 0
+        private set
+    var TEXT = 0
+        private set
+    var TEXT_2 = 0
+        private set
+    var TEXT_3 = 0
+        private set
+    var ACCENT = 0
+        private set
+    var KEY = 0
+        private set
+    var ON_KEY = 0
+        private set
+    var ACCENT_2 = 0
+        private set
+    var ACCENT_TONAL = 0
+        private set
+    var OK = 0
+        private set
+    var OK_TONAL = 0
+        private set
+    var DANGER = 0
+        private set
+    var ON_DANGER = 0
+        private set
+    var DANGER_TONAL = 0
+        private set
+
+    val SUN = Color.parseColor("#FF7F45")
+    val ON_SUN = Color.parseColor("#260B01")
+
+    init {
+        use(false)
+    }
+
+    fun use(evening: Boolean) {
+        fun pick(day: String, eve: String) = Color.parseColor(if (evening) eve else day)
+        BG = pick("#BFE6E4", "#0B2A33")
+        SURFACE_LOW = pick("#B3FFFFFF", "#9E0A2C36")
+        SURFACE = pick("#D9FFFFFF", "#C70F3742")
+        SURFACE_HIGH = pick("#06282C", "#1C4E58")
+        HAIRLINE = pick("#73FFFFFF", "#29FFFFFF")
+        HAIRLINE_STRONG = pick("#40063A40", "#47FFFFFF")
+        TEXT = pick("#06282C", "#EEFAF7")
+        TEXT_2 = pick("#143A3E", "#CBE2E1")
+        TEXT_3 = pick("#2A4E52", "#AECBCA")
+        ACCENT = pick("#0E7C86", "#6FD0D0")
+        KEY = pick("#06282C", "#EEFAF7")
+        ON_KEY = pick("#EEFAF7", "#06282C")
+        ACCENT_2 = pick("#0A5F68", "#8FE0DC")
+        ACCENT_TONAL = pick("#1F06282C", "#26FFFFFF")
+        OK = pick("#0B6B52", "#6FE0BE")
+        OK_TONAL = pick("#2612876C", "#335FD6B4")
+        DANGER = pick("#A82C0E", "#FF9D85")
+        ON_DANGER = pick("#FFFFFF", "#3A0C00")
+        DANGER_TONAL = pick("#26B83212", "#33FF7A5C")
+    }
+}
+
+private val faces = HashMap<Int, android.graphics.Typeface>()
+
+/** Orvima's own type, by weight: 400, 500 or 600. */
+fun Context.face(weight: Int): android.graphics.Typeface = faces.getOrPut(weight) {
+    try {
+        resources.getFont(
+            when (weight) {
+                600 -> R.font.geologica_semibold
+                500 -> R.font.geologica_medium
+                else -> R.font.geologica_regular
+            },
+        )
+    } catch (_: Exception) {
+        if (weight >= 600) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+    }
 }
 
 fun Context.dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
@@ -39,7 +107,10 @@ fun Context.roundedBox(
     strokeColor: Int = Color.TRANSPARENT,
     radiusDp: Float = 18f,
     strokeDp: Float = 1f,
-): GradientDrawable {
+): Drawable {
+    if (fillColor == OrvimaColors.SURFACE || fillColor == OrvimaColors.SURFACE_LOW) {
+        (this as? UnderSky)?.sky?.pane(this, radiusDp, radiusDp, fillColor == OrvimaColors.SURFACE_LOW)?.let { return it }
+    }
     return GradientDrawable().apply {
         setColor(fillColor)
         if (strokeColor != Color.TRANSPARENT) {
@@ -54,7 +125,8 @@ fun Context.groupedRowBox(
     total: Int,
     fillColor: Int = OrvimaColors.SURFACE_LOW,
     strokeColor: Int = OrvimaColors.HAIRLINE,
-): GradientDrawable {
+): Drawable {
+    (this as? UnderSky)?.sky?.pane(this, if (index == 0) 20f else 6f, if (index == total - 1) 20f else 6f, true)?.let { return it }
     val outer = dpF(20f)
     val inner = dpF(6f)
     val top = if (index == 0) outer else inner
@@ -66,24 +138,20 @@ fun Context.groupedRowBox(
     }
 }
 
+/** The logo: a ring with the sun in its gap. */
 class OrvimaMarkView(context: Context) : View(context) {
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = OrvimaColors.ACCENT
+        strokeCap = Paint.Cap.ROUND
     }
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = OrvimaColors.TEXT
-    }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF7440") }
 
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val cx = width / 2f
-        val cy = height / 2f
-        val r = minOf(width, height) * 0.34f
-        ringPaint.strokeWidth = minOf(width, height) * 0.14f
-        canvas.drawCircle(cx, cy, r, ringPaint)
-        canvas.drawCircle(cx, cy, minOf(width, height) * 0.12f, dotPaint)
+        val k = minOf(width, height) / 64f
+        ring.color = OrvimaColors.TEXT
+        ring.strokeWidth = 10.3f * k
+        canvas.drawArc(7f * k, 7f * k, 57f * k, 57f * k, -5f, 280f, false, ring)
+        canvas.drawCircle(49.7f * k, 14.3f * k, 7.7f * k, dot)
     }
 }
 
@@ -170,12 +238,117 @@ class VectorIconView(
                 canvas.drawLine(x(6f), y(11f), x(12f), y(5f), strokePaint)
                 canvas.drawLine(x(18f), y(11f), x(12f), y(5f), strokePaint)
             }
-            "mic" -> {
+            "back", "next" -> {
+                val far = if (kind == "back") 9f else 15f
+                path.reset()
+                path.moveTo(x(24f - far), y(5f))
+                path.lineTo(x(far), y(12f))
+                path.lineTo(x(24f - far), y(19f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "check" -> {
+                path.reset()
+                path.moveTo(x(5f), y(12.5f))
+                path.lineTo(x(10f), y(17.5f))
+                path.lineTo(x(19f), y(7f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "moon" -> {
+                path.reset()
+                path.moveTo(x(13.5f), y(3.2f))
+                path.cubicTo(x(1f), y(2.5f), x(0f), y(20.5f), x(12f), y(20.8f))
+                path.cubicTo(x(16.5f), y(20.8f), x(19.6f), y(18.4f), x(20.6f), y(15.2f))
+                path.cubicTo(x(13f), y(17f), x(8.6f), y(9.5f), x(13.5f), y(3.2f))
+                path.close()
+                canvas.drawPath(path, strokePaint)
+            }
+            "mic", "micoff" -> {
                 rect.set(x(9f), y(3f), x(15f), y(13f))
                 canvas.drawRoundRect(rect, s * 0.13f, s * 0.13f, strokePaint)
                 rect.set(x(6f), y(7f), x(18f), y(16.5f))
                 canvas.drawArc(rect, 0f, 180f, false, strokePaint)
                 canvas.drawLine(x(12f), y(16.5f), x(12f), y(21f), strokePaint)
+                if (kind == "micoff") canvas.drawLine(x(4f), y(3f), x(20f), y(21f), strokePaint)
+            }
+            "pen" -> {
+                path.reset()
+                path.moveTo(x(4f), y(20f))
+                path.lineTo(x(5.2f), y(15.2f))
+                path.lineTo(x(16.2f), y(4.2f))
+                path.lineTo(x(19.8f), y(7.8f))
+                path.lineTo(x(8.8f), y(18.8f))
+                path.close()
+                canvas.drawPath(path, strokePaint)
+            }
+            "board" -> {
+                rect.set(x(3f), y(4f), x(21f), y(16.5f))
+                canvas.drawRoundRect(rect, s * 0.10f, s * 0.10f, strokePaint)
+                canvas.drawLine(x(9f), y(16.5f), x(7f), y(21f), strokePaint)
+                canvas.drawLine(x(15f), y(16.5f), x(17f), y(21f), strokePaint)
+            }
+            "ask" -> {
+                canvas.drawCircle(x(12f), y(12f), s * 0.375f, strokePaint)
+                path.reset()
+                path.moveTo(x(9.4f), y(9.8f))
+                path.cubicTo(x(9.6f), y(6.4f), x(14.8f), y(6.6f), x(14.6f), y(9.8f))
+                path.cubicTo(x(14.5f), y(11.8f), x(12f), y(11.8f), x(12f), y(13.6f))
+                canvas.drawPath(path, strokePaint)
+                canvas.drawPoint(x(12f), y(16.9f), strokePaint)
+            }
+            "undo" -> {
+                path.reset()
+                path.moveTo(x(8f), y(5f))
+                path.lineTo(x(4f), y(9f))
+                path.lineTo(x(8f), y(13f))
+                path.moveTo(x(4f), y(9f))
+                path.lineTo(x(14f), y(9f))
+                path.cubicTo(x(21.5f), y(9f), x(21.5f), y(19f), x(14f), y(19f))
+                path.lineTo(x(10f), y(19f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "bin" -> {
+                canvas.drawLine(x(4f), y(7f), x(20f), y(7f), strokePaint)
+                path.reset()
+                path.moveTo(x(9f), y(7f))
+                path.lineTo(x(9f), y(4f))
+                path.lineTo(x(15f), y(4f))
+                path.lineTo(x(15f), y(7f))
+                path.moveTo(x(6f), y(7f))
+                path.lineTo(x(7f), y(20f))
+                path.lineTo(x(17f), y(20f))
+                path.lineTo(x(18f), y(7f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "close" -> {
+                canvas.drawLine(x(6f), y(6f), x(18f), y(18f), strokePaint)
+                canvas.drawLine(x(18f), y(6f), x(6f), y(18f), strokePaint)
+            }
+            "down" -> {
+                path.reset()
+                path.moveTo(x(5f), y(9f))
+                path.lineTo(x(12f), y(16f))
+                path.lineTo(x(19f), y(9f))
+                canvas.drawPath(path, strokePaint)
+            }
+            "sun" -> {
+                canvas.drawCircle(x(12f), y(12f), s * 0.19f, strokePaint)
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    canvas.drawLine(
+                        x(12f + 8f * Math.cos(a).toFloat()), y(12f + 8f * Math.sin(a).toFloat()),
+                        x(12f + 10f * Math.cos(a).toFloat()), y(12f + 10f * Math.sin(a).toFloat()), strokePaint,
+                    )
+                }
+            }
+            "bell" -> {
+                path.reset()
+                path.moveTo(x(5f), y(17f))
+                path.lineTo(x(19f), y(17f))
+                path.cubicTo(x(16.5f), y(14.5f), x(17.5f), y(12f), x(17f), y(9f))
+                path.cubicTo(x(16f), y(3f), x(8f), y(3f), x(7f), y(9f))
+                path.cubicTo(x(6.5f), y(12f), x(7.5f), y(14.5f), x(5f), y(17f))
+                canvas.drawPath(path, strokePaint)
+                canvas.drawLine(x(10.5f), y(20.5f), x(13.5f), y(20.5f), strokePaint)
             }
             "hangup" -> {
                 path.reset()

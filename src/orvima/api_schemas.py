@@ -187,6 +187,8 @@ class MediaGenerateRequest(BaseModel):
     worker_url: str = ""
     caller_capabilities: dict | None = None
     prefer: str = "auto"
+    provider: str = "auto"  # the AI that writes a 3D model
+    model: str = ""
 
 
 class UserRegisterRequest(BaseModel):
@@ -209,7 +211,8 @@ class ChatV1Request(BaseModel):
     prompt: str = ""
     messages: list[dict[str, str]] = Field(default_factory=list)
     system: str = (
-        "You are Bhaasm, Orvima's direct, unfiltered, capable AI assistant. Be clear, accurate, and practical."
+        "You are Orvima, a direct and capable assistant. Be clear, accurate and practical. "
+        "Say so when you are not sure."
     )
     provider: str = "auto"
     model: str = ""
@@ -237,6 +240,14 @@ class AndroidRunRequest(BaseModel):
     base_url: str = ""
     include_vision: bool = False
     max_steps: int = Field(default=12, ge=1, le=30)
+
+
+class PhoneCallRequest(BaseModel):
+    """A report to read to the owner over their linked phone."""
+
+    text: str = Field(min_length=1, max_length=4000)
+    headline: str = Field(default="Task finished", max_length=80)
+    call_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,64}$")
 
 
 class RemoteInputRequest(BaseModel):

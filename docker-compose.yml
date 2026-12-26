@@ -9,8 +9,18 @@ services:
     environment:
       - ORVIMA_API_TOKEN=${ORVIMA_API_TOKEN:?copy .env.example to .env and set ORVIMA_API_TOKEN}
       - ORVIMA_HEADLESS=1
+      - ORVIMA_REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - redis
     volumes:
       - orvima_data:/root/.orvima
+    restart: unless-stopped
+
+  # Remembers spoken sentences and the answers to the example questions. Orvima works without it, only slower.
+  # No port is opened: only Orvima reaches it. Nothing is written to disk.
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     restart: unless-stopped
 
 volumes:

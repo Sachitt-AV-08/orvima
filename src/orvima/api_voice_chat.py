@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 import time
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from starlette.concurrency import iterate_in_threadpool
 
+from . import cache, doing
 from .api_access import is_owner
 from .api_schemas import (
     ChatV1Request,
@@ -20,6 +26,120 @@ from .api_schemas import (
     _refuse_custom_target,
     _require_token,
 )
+from .errors import ai_trouble
+
+log = logging.getLogger(__name__)
+
+#: Stands for the worker inside this server; nothing listens there.
+OWN_WORKER = "http://orvima.internal"
+
+NO_AI = (
+    "No AI is set up yet. Add a free key in Settings, run `orvima keys add gemini` on the Orvima computer, "
+    "or start Ollama."
+)
+
+
+#: How long to remember that no voice worker runs beside this server. Each look takes a fifth of a second.
+WORKER_SECONDS = 10.0
+_no_worker_until: dict[int, float] = {}
+
+
+def _worker_is_up(port: int = 8766) -> bool:
+    import socket  # noqa: PLC0415
+
+    if _no_worker_until.get(port, 0.0) > time.monotonic():
+        return False
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            return True
+    except OSError:
+        _no_worker_until[port] = time.monotonic() + WORKER_SECONDS
+        return False
+
+
+#: The questions Orvima Chat offers on an empty page. Everybody who presses one asks the same thing and nothing in it
+#: is personal, so its answer is kept and shared. No other question ever is.
+STARTERS = (
+    "Plan a simple Indian dinner for six people with no nuts. List the dishes and how much of each to make.",
+    "Build a 25 minute timer with start, pause and reset, as one self-contained HTML file inside a ```html code block. "
+    "Keep it short.",
+    "Write a short, kind message asking a client to pay an invoice that is two weeks late. Leave blanks for the names "
+    "and the amount.",
+)
+STARTER_SECONDS = 6 * 3600
+
+
+def _starter_key(body: ChatV1Request, *which: str) -> str:
+    """Where the answer to a question from the empty page is kept. Empty for every other question."""
+    alone = not body.messages or [m.get("content", "").strip() for m in body.messages] == [body.prompt.strip()]
+    default = ChatV1Request.model_fields["system"].default
+    if body.prompt.strip() not in STARTERS or not alone or body.system != default:
+        return ""
+    return cache.name("starter", body.prompt.strip(), body.max_tokens, body.temperature, *which)
+
+
+def _whole(reply: str) -> bool:
+    """Whether this answer is good enough to give to the next person too."""
+    return len(reply) > 250 and reply.count("```") % 2 == 0
+
+
+def _why(answer: Any) -> str:
+    """The reason inside a worker's error, without the JSON around it."""
+    try:
+        return str(answer.json()["detail"])
+    except (ValueError, KeyError, TypeError):
+        return str(answer.text)[:300]
+
+
+def _own_worker_extras(request: Request, worker: str, provider: str, api_key: str) -> dict[str, str]:
+    """Which AI may answer. Only for the worker inside this server: a key goes nowhere else."""
+    if worker != OWN_WORKER:
+        return {}
+    return {
+        "provider": provider,
+        "api_key": api_key or request.headers.get("X-Provider-Key", "").strip(),
+        "saved_keys": "yes" if is_owner(request) else "",
+    }
+
+
+def _saved_keys_pool(request: Request, provider: str, provider_key: str) -> Any:
+    """The owner's saved free AI keys, for the owner's own chat when nothing else is set up."""
+    if provider_key or not is_owner(request) or (provider or "auto").strip().lower() not in ("auto", "bhaasm", "pool"):
+        return None
+    from .pool import pool_for_talk  # noqa: PLC0415
+
+    return pool_for_talk()
+
+
+def _talk(pool: Any, proto: str, base: str, key: str, model: str, body: ChatV1Request, msgs: list) -> Iterator[str]:
+    """The answer as it is written, from the saved free keys or from the one AI that was named."""
+    from . import talk  # noqa: PLC0415
+
+    if pool is not None:
+        return talk.without_thoughts(talk.from_pool(pool, msgs))
+    return talk.without_thoughts(talk.pieces(
+        proto, base, key, model, msgs, max_tokens=body.max_tokens,
+        temperature=None if proto == "anthropic" else body.temperature,
+    ))
+
+
+def _ask_pool(pool: Any, msgs: list[dict[str, str]]) -> str:
+    system = "\n".join(m["content"] for m in msgs if m["role"] == "system") or "You are Orvima, a helpful assistant."
+    talk = [m for m in msgs if m["role"] != "system"]
+    if len(talk) == 1:
+        return str(pool.ask(system, talk[0]["content"])).strip()
+    said = "\n\n".join(f"{'User' if m['role'] == 'user' else 'You'}: {m['content']}" for m in talk)
+    return str(pool.ask(system, f"The conversation so far:\n\n{said}\n\nWrite your next reply, and only that.")).strip()
+
+
+def _with_links(out: dict) -> dict:
+    """Add where the page can fetch what was made. A path on this computer is no use to a browser."""
+    folder = Path.home() / ".orvima" / "media"
+    for link, field in (("url", "file"), ("preview_url", "preview_image"), ("model_url", "model")):
+        path = Path(str(out.get(field) or ""))
+        if path.parent == folder:
+            out.setdefault(link, f"/api/media/files/{path.name}")
+    return out
 
 
 def register_voice_and_chat_routes(app: FastAPI) -> None:
@@ -34,45 +154,147 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
     @app.post("/api/media/generate", dependencies=[Depends(_require_token)])
     def generate_media_endpoint(request: Request, body: MediaGenerateRequest) -> dict:
         _refuse_custom_target(request, body.worker_url, str((body.caller_capabilities or {}).get("worker_url") or ""))
-        from .media import media_generate  # noqa: PLC0415
+        from .media import media_generate, model_from_words  # noqa: PLC0415
 
-        return media_generate(
-            body.kind,
-            body.prompt,
-            forma_code=body.forma_code,
-            worker_url=body.worker_url,
-            caller_capabilities=body.caller_capabilities,
-            prefer=body.prefer,
+        kind = "3d" if body.kind in ("cad", "forma") else body.kind
+        making = {"image": "Making your picture", "video": "Making your clip", "3d": "Making your 3D model"}
+        with doing.job(making.get(kind, "Making it")):
+            out = media_generate(
+                kind,
+                body.prompt,
+                forma_code=body.forma_code,
+                worker_url=body.worker_url,
+                caller_capabilities=body.caller_capabilities,
+                prefer=body.prefer,
+                owner_here=is_owner(request),
+            )
+            # Whoever calls this over the web is not an AI that could write the model, so Orvima's own does.
+            cannot = out.get("reason") in ("needs_forma_code", "no_capable_backend")
+            if cannot and kind in ("3d", "image", "video") and not body.forma_code:
+                instead = "" if kind == "3d" else str(out.get("error") or "this computer has no picture engine")
+                pool = _saved_keys_pool(request, body.provider, request.headers.get("X-Provider-Key", "").strip())
+                out = model_from_words(
+                    kind, body.prompt, lambda *asked: _ask_for_code(request, body, pool, *asked),
+                    sees=pool is not None and any(slot.sees for slot in pool.slots),
+                )
+                if instead and out.get("ok"):
+                    out["note"] = instead
+        return _with_links(out)
+
+    @app.get("/api/media/files/{name}")
+    def media_file(request: Request, name: str) -> Response:
+        """Something Orvima made, for the owner's chat to show."""
+        if not is_owner(request):
+            raise HTTPException(status_code=403, detail="Only the owner can open what Orvima made.")
+        path = Path.home() / ".orvima" / "media" / name
+        if not re.fullmatch(r"[0-9a-f]{10}\.(png|mp4|glb)", name) or not path.is_file():
+            raise HTTPException(status_code=404, detail="That file is no longer on this computer.")
+        kinds = {".png": "image/png", ".mp4": "video/mp4", ".glb": "model/gltf-binary"}
+        return FileResponse(path, media_type=kinds[path.suffix], headers={"Cache-Control": "private, max-age=3600"})
+
+    def _ask_for_code(
+        request: Request, body: MediaGenerateRequest, pool: Any, system: str, user: str, picture: str
+    ) -> str:
+        """The saved free keys first: writing a 3D model is too hard for most models small enough to run here."""
+        if pool is not None:
+            from .pool import NoModelError  # noqa: PLC0415
+
+            try:
+                return str(pool.call(
+                    lambda slot: slot.planner(plain=True).reply(system, user, picture or None), picture=bool(picture)
+                )[0])
+            except NoModelError:
+                if picture:
+                    raise
+        chat = ChatV1Request(
+            prompt=user, system=system, provider=body.provider, model=body.model, max_tokens=4000, temperature=0.3,
         )
+        return str(_execute_chat(request, chat)["reply"])
 
-    def _resolve_media_worker_url() -> str:
-        return (os.environ.get("ORVIMA_MEDIA_WORKER_URL") or "http://127.0.0.1:8766").strip().rstrip("/")
+    def _voice_client(request: Request, timeout: float, *, listening: bool = True) -> tuple[Any, str]:
+        """An HTTP client for the voice worker, and its address.
+
+        A worker that is configured or already running is used. Otherwise the
+        one inside this server answers, without going over the network. That one
+        works this computer hard, so it hears nobody but the owner.
+        """
+        import httpx  # noqa: PLC0415
+
+        configured = os.environ.get("ORVIMA_MEDIA_WORKER_URL", "").strip().rstrip("/")
+        if configured or _worker_is_up():
+            return httpx.AsyncClient(timeout=timeout), configured or "http://127.0.0.1:8766"
+        if listening and not is_owner(request):
+            raise HTTPException(status_code=403, detail="Voice on this computer needs the owner's token.")
+        if not hasattr(app.state, "voice_worker"):
+            from .voice_worker import make_app  # noqa: PLC0415
+
+            app.state.voice_worker = make_app()
+        return httpx.AsyncClient(timeout=timeout, transport=httpx.ASGITransport(app=app.state.voice_worker)), OWN_WORKER
+
+    @app.post("/api/voice/warm", dependencies=[Depends(_require_token)])
+    def voice_warm(request: Request) -> dict:
+        """A call is starting: load what hears, so the first answer is as quick as the second."""
+        if not is_owner(request) or os.environ.get("ORVIMA_MEDIA_WORKER_URL", "").strip() or _worker_is_up():
+            return {"ok": True, "warm": False}
+        import threading  # noqa: PLC0415
+
+        from .voice_worker import warm  # noqa: PLC0415
+
+        def go() -> None:
+            try:
+                warm()
+            except Exception:  # noqa: BLE001 - the call itself says what is wrong
+                log.info("could not get ready for a call", exc_info=True)
+
+        threading.Thread(target=go, daemon=True).start()
+        return {"ok": True, "warm": True}
 
     @app.post("/api/voice/transcribe", dependencies=[Depends(_require_token)])
     async def voice_transcribe_proxy(
+        request: Request,
         file: UploadFile = File(...),  # noqa: B008
         language: str = Form("en"),
     ) -> dict:
-        import httpx  # noqa: PLC0415
 
-        worker = _resolve_media_worker_url()
+        http, worker = _voice_client(request, 120.0)
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="empty audio upload")
         try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
+            async with http as client:
                 resp = await client.post(
                     f"{worker}/voice/transcribe",
                     files={"file": (file.filename or "audio.webm", raw, file.content_type or "audio/webm")},
                     data={"language": language},
                 )
             if resp.status_code >= 400:
-                raise HTTPException(status_code=resp.status_code, detail=resp.text)
+                raise HTTPException(status_code=resp.status_code, detail=_why(resp))
             return resp.json()
         except HTTPException:
             raise
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
+
+    @app.post("/api/voice/speak", dependencies=[Depends(_require_token)])
+    async def voice_speak(request: Request, text: str = Form(...)) -> Response:
+        """These words in Orvima's voice, as one sound. The linked phone speaks with it."""
+        words = text.strip()
+        if not words or len(words) > 600:
+            raise HTTPException(status_code=422, detail="send between 1 and 600 letters at a time")
+        http, worker = _voice_client(request, 30.0)
+        try:
+            async with http as client:
+                made = await client.post(f"{worker}/voice/speak", data={"text": words})
+                if made.status_code >= 400:
+                    raise HTTPException(status_code=made.status_code, detail=_why(made))
+                sound = await client.get(f"{worker}{made.json()['audio_url']}")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
+        if sound.status_code >= 400:
+            raise HTTPException(status_code=502, detail="the sound could not be read")
+        return Response(content=sound.content, media_type="audio/wav")
 
     @app.post("/api/voice/converse/stream", dependencies=[Depends(_require_token)])
     async def voice_converse_stream_proxy(
@@ -85,12 +307,12 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         peer_id: str = Form("local:desktop"),
         provider: str = Form("auto"),
         api_key: str = Form(""),
+        transcript: str = Form(""),
     ) -> StreamingResponse:
         import io  # noqa: PLC0415
 
-        import httpx  # noqa: PLC0415
 
-        worker = _resolve_media_worker_url()
+        http, worker = _voice_client(request, 120.0)
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="empty audio upload")
@@ -135,15 +357,18 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 yield json.dumps({"type": "done", "tts_ms": res_dict.get("tts_ms", 0.0)}) + "\n"
                 return
 
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with http as client:
                 # If Chat mode has a spoken device command or PDF request, delegate cleanly
-                stt_probe = await client.post(
+                # The page may have had it read already, while the person was still pausing.
+                stt_probe = None if transcript.strip() else await client.post(
                     f"{worker}/voice/transcribe",
                     files={"file": (fname, raw, ctype)},
                     data={"language": language},
                 )
-                if stt_probe.status_code < 400:
-                    probe_txt = (stt_probe.json().get("text") or "").strip()
+                if stt_probe is None or stt_probe.status_code < 400:
+                    heard = stt_probe.json() if stt_probe else {"text": transcript[:4000], "latency_ms": 0.0}
+                    probe_txt = (heard.get("text") or "").strip()
+                    request.state.heard = heard
                     import re  # noqa: PLC0415
 
                     from .instant_grammar import match_instant_command  # noqa: PLC0415
@@ -190,6 +415,21 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                         yield json.dumps({"type": "done", "tts_ms": res_dict.get("tts_ms", 0.0)}) + "\n"
                         return
 
+                if worker == OWN_WORKER:
+                    # Asked directly: through the client, nothing would arrive before everything was ready.
+                    from .voice_worker import turn  # noqa: PLC0415
+
+                    if stt_probe is not None and stt_probe.status_code >= 400:
+                        yield json.dumps({"type": "error", "detail": _why(stt_probe)}) + "\n"
+                        return
+                    own = _own_worker_extras(request, worker, provider, api_key)
+                    async for line in iterate_in_threadpool(turn(
+                        b"", history=history, provider=own["provider"], api_key=own["api_key"],
+                        saved_keys=bool(own["saved_keys"]), heard=(probe_txt, float(heard.get("latency_ms") or 0.0)),
+                    )):
+                        yield line.replace('"/artifacts/', '"/api/voice/artifacts/')
+                    return
+
                 async with client.stream(
                     "POST",
                     f"{worker}/voice/converse/stream",
@@ -199,11 +439,12 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                         "bhaasm_url": bhaasm_url,
                         "speaker_profile": speaker_profile,
                         "history": history,
+                        **_own_worker_extras(request, worker, provider, api_key),
                     },
                 ) as resp:
                     if resp.status_code >= 400:
-                        err = await resp.aread()
-                        yield json.dumps({"type": "error", "detail": err.decode("utf-8", errors="ignore")}) + "\n"
+                        await resp.aread()
+                        yield json.dumps({"type": "error", "detail": _why(resp)}) + "\n"
                         return
                     async for line in resp.aiter_lines():
                         if not line.strip():
@@ -218,7 +459,17 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                         except Exception:
                             yield line + "\n"
 
-        return StreamingResponse(_stream_ndjson(), media_type="application/x-ndjson")
+        async def _told():
+            """The answer has already begun, so a failure has to be said inside it."""
+            try:
+                async for row in _stream_ndjson():
+                    yield row
+            except HTTPException as exc:
+                yield json.dumps({"type": "error", "detail": str(exc.detail)}) + "\n"
+            except Exception as exc:  # noqa: BLE001 - the page shows the reason
+                yield json.dumps({"type": "error", "detail": f"voice worker unavailable at {worker}: {exc}"}) + "\n"
+
+        return StreamingResponse(_told(), media_type="application/x-ndjson")
 
     @app.post("/api/voice/converse", dependencies=[Depends(_require_token)])
     async def voice_converse_proxy(
@@ -235,9 +486,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         import asyncio  # noqa: PLC0415
         import re  # noqa: PLC0415
 
-        import httpx  # noqa: PLC0415
 
-        worker = _resolve_media_worker_url()
+        http, worker = _voice_client(request, 120.0)
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="empty audio upload")
@@ -246,15 +496,17 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         ctype = file.content_type or "audio/webm"
 
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                stt_resp = await client.post(
-                    f"{worker}/voice/transcribe",
-                    files={"file": (fname, raw, ctype)},
-                    data={"language": language},
-                )
-                if stt_resp.status_code >= 400:
-                    raise HTTPException(status_code=stt_resp.status_code, detail=stt_resp.text)
-                stt_data = stt_resp.json()
+            async with http as client:
+                stt_data = getattr(request.state, "heard", None)  # the streaming route has listened already
+                if stt_data is None:
+                    stt_resp = await client.post(
+                        f"{worker}/voice/transcribe",
+                        files={"file": (fname, raw, ctype)},
+                        data={"language": language},
+                    )
+                    if stt_resp.status_code >= 400:
+                        raise HTTPException(status_code=stt_resp.status_code, detail=_why(stt_resp))
+                    stt_data = stt_resp.json()
                 transcript = (stt_data.get("text") or "").strip()
                 stt_ms = float(stt_data.get("latency_ms") or 0.0)
                 if not transcript:
@@ -300,14 +552,13 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
 
                     t_dev = time.perf_counter()
                     provider_key = api_key or request.headers.get("X-Provider-Key", "").strip()
-                    eff_provider = provider if provider != "auto" else ("ollama" if not provider_key else "auto")
                     try:
                         dev_res = await asyncio.to_thread(
                             run_remote_brain_goal,
                             peer_id or "local:desktop",
                             transcript,
                             api_key=provider_key,
-                            provider=eff_provider,
+                            provider=provider,
                             max_steps=6,
                             gate=app.state.get_gate(),
                         )
@@ -345,20 +596,45 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                         "llm_ms": round(llm_ms, 1),
                         "tts_ms": round(float(tts_data.get("tts_ms") or 0.0), 1),
                     }
+
+                # An ordinary question. The page asks here when it cannot read a stream.
+                said = await client.post(
+                    f"{worker}/voice/converse/stream",
+                    files={"file": (fname, raw, ctype)},
+                    data={
+                        "language": language,
+                        "bhaasm_url": os.environ.get("ORVIMA_VOICE_LLM_URL") or "",
+                        "speaker_profile": speaker_profile,
+                        "history": history,
+                        **_own_worker_extras(request, worker, provider, api_key),
+                    },
+                )
+                if said.status_code >= 400:
+                    raise HTTPException(status_code=said.status_code, detail=said.text[:300])
+                out: dict[str, Any] = {"ok": True, "transcript": transcript, "reply": "", "audio_url": None}
+                for row in said.text.splitlines():
+                    event = json.loads(row) if row.strip() else {}
+                    if event.get("type") == "error":
+                        raise HTTPException(status_code=502, detail=str(event.get("detail")))
+                    out.update({k: v for k, v in event.items() if k not in ("type", "index", "audio_url")})
+                    out["audio_url"] = out["audio_url"] or event.get("audio_url")
+                for key in ("audio_url", "artifact_url", "artifact_html_url"):
+                    if str(out.get(key) or "").startswith("/artifacts/"):
+                        out[key] = f"/api/voice/artifacts/{out[key].split('/artifacts/', 1)[1]}"
+                return out
         except HTTPException:
             raise
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"voice worker unavailable at {worker}: {exc}") from exc
 
     @app.get("/api/voice/artifacts/{filename}")
-    async def voice_artifact_proxy(filename: str, download: int = 0) -> Response:
-        import httpx  # noqa: PLC0415
+    async def voice_artifact_proxy(request: Request, filename: str, download: int = 0) -> Response:
 
         if "/" in filename or "\\" in filename or ".." in filename:
             raise HTTPException(status_code=400, detail="invalid filename")
-        worker = _resolve_media_worker_url()
+        http, worker = _voice_client(request, 30.0, listening=False)
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with http as client:
                 resp = await client.get(f"{worker}/artifacts/{filename}")
             if resp.status_code >= 400:
                 raise HTTPException(status_code=resp.status_code, detail="artifact not found")
@@ -376,13 +652,14 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
     @app.get("/manifest.webmanifest")
     def web_manifest() -> Response:
         manifest = {
-            "name": "Orvima Workbench IDE",
-            "short_name": "Orvima IDE",
-            "description": "Installable browser automation, Bhaasm AI, and capability-aware media IDE.",
+            "name": "Orvima",
+            "short_name": "Orvima",
+            "description": "Tell Orvima what you need. It does the work on this computer and asks before risky steps.",
+            "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
             "start_url": "/",
             "display": "standalone",
-            "background_color": "#090a0f",
-            "theme_color": "#090a0f",
+            "background_color": "#dff2f0",
+            "theme_color": "#a9dedd",
         }
         return Response(json.dumps(manifest), media_type="application/manifest+json")
 
@@ -492,7 +769,6 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
 
     def _execute_chat(request: Request, body: ChatV1Request) -> dict:
         _refuse_custom_target(request, body.base_url)
-        import re  # noqa: PLC0415
         import urllib.request  # noqa: PLC0415
 
         from .planner import resolve_chat_backend  # noqa: PLC0415
@@ -505,7 +781,21 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
             base_url=body.base_url,
         )
         if not base:
-            raise HTTPException(status_code=503, detail="No Bhaasm, Ollama, or provider key configured.")
+            pool = _saved_keys_pool(request, body.provider, provider_key)
+            if pool is None:
+                raise HTTPException(status_code=503, detail=NO_AI)
+            t0 = time.monotonic()
+            try:
+                reply = _ask_pool(pool, _build_chat_messages(body))
+            except HTTPException:
+                raise
+            except Exception as exc:
+                said = str(exc)
+                raise HTTPException(status_code=502, detail=f"{said[:1].upper()}{said[1:]}.") from exc
+            return {
+                "ok": True, "provider": "pool", "model": "your free keys", "backend": "saved keys",
+                "latency_ms": round((time.monotonic() - t0) * 1000), "reply": reply,
+            }
 
         msgs = _build_chat_messages(body)
         t0 = time.monotonic()
@@ -536,11 +826,12 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 ]))
                 reply = ""
                 for gm in gem_cands:
-                    url = f"{base}/models/{gm}:generateContent?key={key}"
+                    url = f"{base}/models/{gm}:generateContent"
                     req = urllib.request.Request(
                         url,
                         data=json.dumps(payload_dict).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
+                        # Not in the address, which error texts repeat.
+                        headers={"Content-Type": "application/json", "x-goog-api-key": key},
                     )
                     try:
                         with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
@@ -560,8 +851,8 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                     f"{base}/messages",
                     data=json.dumps({
                         "model": model_name,
-                        "max_tokens": body.max_tokens,
-                        "temperature": body.temperature,
+                        # Current models think before answering, that counts here, and they refuse `temperature`.
+                        "max_tokens": max(body.max_tokens, 16000),
                         "system": sys_txt,
                         "messages": non_sys,
                     }).encode("utf-8"),
@@ -573,7 +864,10 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 )
                 with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
                     data = json.loads(r.read().decode())
-                reply = str(data["content"][0]["text"]).strip()
+                if data.get("stop_reason") == "refusal":
+                    raise RuntimeError("the model declined this request")
+                blocks = [b for b in data["content"] if b.get("type", "text") == "text"]
+                reply = "".join(str(b.get("text", "")) for b in blocks).strip()
             else:
                 headers = {"Content-Type": "application/json"}
                 if key:
@@ -596,7 +890,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                 raw_reply = msg_obj.get("content") or msg_obj.get("reasoning") or msg_obj.get("reasoning_content") or ""
                 reply = re.sub(r"<think>[\s\S]*?</think>", "", str(raw_reply)).strip() or str(raw_reply).strip()
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"backend chat failed: {exc}") from exc
+            raise HTTPException(status_code=502, detail=ai_trouble(exc, base)) from exc
 
         return {
             "ok": True,
@@ -610,7 +904,7 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
         _refuse_custom_target(request, body.base_url)
         import urllib.request  # noqa: PLC0415
 
-        from .planner import resolve_chat_backend  # noqa: PLC0415
+        from .planner import forget_local, resolve_chat_backend  # noqa: PLC0415
 
         provider_key = request.headers.get("X-Provider-Key", "").strip()
         proto, base, key, model_name = resolve_chat_backend(
@@ -619,14 +913,51 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
             model=body.model,
             base_url=body.base_url,
         )
+        pool = None
         if not base:
-            raise HTTPException(status_code=503, detail="No Bhaasm, Ollama, or provider key configured.")
+            pool = _saved_keys_pool(request, body.provider, provider_key)
+            if pool is None:
+                raise HTTPException(status_code=503, detail=NO_AI)
+            model_name, base = "your free keys", "saved keys"
         msgs = _build_chat_messages(body)
+        starter = _starter_key(body, proto, base, model_name)
 
         def _sse():
             t0 = time.monotonic()
+
+            def row(**what: Any) -> str:
+                return f"data: {json.dumps({**what, 'model': model_name, 'backend': base})}\n\n"
+
+            def ended(reply: str, *, keep: bool = True) -> str:
+                if starter and keep and _whole(reply):
+                    cache.put(starter, reply.encode(), STARTER_SECONDS)
+                return row(done=True, latency_ms=round((time.monotonic() - t0) * 1000), reply=reply)
+
+            known = cache.get(starter) if starter else None
+            if known:
+                reply = known.decode()
+                yield row(delta=reply)
+                yield ended(reply, keep=False)
+                return
             if proto != "openai":
-                res = _execute_chat(request, body)
+                parts: list[str] = []
+                try:
+                    for bit in _talk(pool, proto, base, key, model_name, body, msgs):
+                        parts.append(bit)
+                        yield row(delta=bit)
+                except Exception as exc:  # noqa: BLE001
+                    if "".join(parts).strip():  # it stopped half way; what is there stays, with the reason
+                        yield f"data: {json.dumps({'error': ai_trouble(exc, base), 'done': True})}\n\n"
+                        return
+                if "".join(parts).strip():
+                    yield ended("".join(parts).strip())
+                    return
+                try:  # nothing came that way: ask for the whole answer, which also tries other models
+                    res = _execute_chat(request, body)
+                except HTTPException as exc:
+                    # The answer has already begun, so a refusal has to be said inside it.
+                    yield f"data: {json.dumps({'error': str(exc.detail), 'done': True})}\n\n"
+                    return
                 done_payload = {
                     "done": True,
                     "model": model_name,
@@ -684,16 +1015,11 @@ def register_voice_and_chat_routes(app: FastAPI) -> None:
                     reply_text = str(fb.get("reply") or "")
                     if reply_text.strip():
                         yield f"data: {json.dumps({'delta': reply_text, 'model': model_name, 'backend': base})}\n\n"
-                done_payload = {
-                    "done": True,
-                    "model": model_name,
-                    "backend": base,
-                    "latency_ms": round((time.monotonic() - t0) * 1000),
-                    "reply": reply_text,
-                }
-                yield f"data: {json.dumps(done_payload)}\n\n"
+                yield ended(reply_text)
             except Exception as exc:
-                yield f"data: {json.dumps({'error': str(exc), 'done': True})}\n\n"
+                forget_local()  # an AI on this computer may just have been closed
+                said = str(exc.detail) if isinstance(exc, HTTPException) else ai_trouble(exc, base)
+                yield f"data: {json.dumps({'error': said, 'done': True})}\n\n"
 
         return StreamingResponse(
             _sse(),

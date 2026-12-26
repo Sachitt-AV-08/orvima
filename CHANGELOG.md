@@ -5,6 +5,106 @@ All notable changes to Orvima will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.4.0] - 2026-12-26
+
+### Added
+- Show me how: ask how to do something on your laptop and Orvima circles each thing to press, one step at a time. You press
+- Faster calls and messages: answers are written and spoken as they come, and what was said can be kept for a while, in
+  memory or in Redis with `ORVIMA_REDIS_URL`. Your own questions are never kept
+- A new IDE in Orvima Chat: several files, tabs, search, and changes shown before you take them
+- Movement in the chat and the phone app, which Settings turns off
+- `orvima proxy --watch`: a page where you approve what the proxy holds. Before, nobody could
+- The sun: when the laptop app's window is away, a small sun at the edge of the screen says what Orvima is doing, and
+  when something needs your yes. Click it to come back. It can never say yes for you, and Settings turns it off
+- A shortcut key: Windows + Alt + O calls the laptop app from any program, with the cursor in the message box, and
+  sends it away again. It can be turned off in Settings, which also says when another program already uses it.
+- The same on Android: a button for the pull-down panel opens the chat, ready to type, from any app, and holding
+  Orvima's icon offers a question or a meeting with Nila.
+- The black hole: when a job opens an app, Orvima's own window falls into a small one at the bottom of the screen and
+  becomes the sun, on Windows and on Android. Settings turns it off, and it stays still where the system asks for less motion
+- Drawing on the screen: Orvima can circle, underline, point at and label things anywhere on your screen, and say a line
+  (`screen_point`, `screen_draw`, `screen_clear`). You can draw too, or open a whiteboard. Windows only
+- Nila, a colleague for meetings: listens on your PC, keeps the notes, drafts the work, answers by name and shows ideas as
+  slides. Nothing is sent until you press Send. Open it with Meeting in Orvima Chat
+- Your work, in Orvima Chat on your own Orvima: a list of every job you gave it, what it asked before acting and what you
+  answered, and the time you got back by your own numbers. It downloads as a sheet, and you can clear it or turn it off.
+  It is kept on your computer only. Jobs from other AI apps and from meetings are not in it
+- The same window sets up regular jobs, shows what they found, and shows what Orvima remembers about you
+- A short setup the first time you open Orvima Chat: add a free AI key, choose the voice, try a first job
+- The same setup in the phone app: an AI key, the permissions, its voice with a test call, and a practice question
+- The phone app speaks with a deep voice of its own, made on the phone, once you fetch it (145 MB). Searching, opening apps
+  and showing the way need no screen permission, and it does what you tell it by voice
+- Orvima as a laptop app for Windows: its own window, an icon by the clock, and an installer that needs neither Python nor
+  an administrator (`packaging/laptop`). Every action on its server needs a password made for that run
+- `orvima serve` now opens Orvima Chat. The control page has moved from `/` to `/control`
+- Free AI keys can be added, checked and removed in the chat's Settings
+- 3D models, pictures and clips can be asked for in the chat, shown there and saved. For a 3D model, your AI writes it,
+  looks at the result and corrects it
+- `orvima crew "..."`: one request split into tasks that run side by side, on free models from Gemini, NVIDIA,
+  OpenRouter and Kilo. `orvima keys add|list|test` saves and checks the keys.
+- Desktop control: open apps, type, click, scroll and press keys, with approval before risky steps
+- An action held for approval carries on once it is approved, in the window it was meant for or not at all
+- Voice: hands-free call mode in the chat page
+
+- `orvima live "..."`: a job on your PC that you can steer while it runs. Type or say a change and it changes course,
+  dropping whatever it had decided before it heard you. Touch the mouse or keyboard and the PC is yours until you say
+  go on. Esc twice stops it. Steps it is already sure of are done together
+- `orvima every "weekdays 08:00" "..."`: standing jobs, with `orvima jobs` and `orvima inbox`. They only look unless
+  you add `--mail` or `--browser`, and you hear from one only when it has something to tell
+- `orvima remember` and `orvima forget`: what Orvima keeps in mind. Only you can add to it
+- Routes for all of these under `/api/live`, `/api/standing`, `/api/inbox` and `/api/memory`
+
+### Fixed
+- The stop: button words in many more languages, drawings without words, buttons that changed after being read, the
+  Delete key, script and `data:` addresses, phone addresses that call or message, and video addresses read as options
+- The saved mail password is sent to your own mail server only, and is not shown with a question
+- The phone app never says it did something it did not do, shows you how when you ask in any words, and says so when the
+  phone itself switches its permission off in the middle of a job
+- A yes always counts, also when it comes at once or the computer is slow to write it down
+- The phone app rings and vibrates for a call by itself. Some phones silence calls from apps that are not from a store
+- The phone app needs only an AI key: it knows the service from it, says plainly what is missing, and never guesses an
+  address. A key is no longer sent to Orvima's server. Linked to your computer, the phone speaks with Orvima's own voice
+- A cancelled run stays cancelled when you ask for something new. One session does one thing at a time
+- A cancel in the moment around a question could be lost. The run then waited on, and right after a yes the step still
+  happened. Now a cancel always wins
+- Chat says in plain words why the AI did not answer, instead of stopping without a word
+- An AI has to ask before it turns on the microphone, and before it presses `#`, which deletes in Gmail
+- The page where you answer another AI asks in plain words, has the glass look by day and night, and shows in its tab how many questions wait
+- The control page and the small window show the whole message, address or amount before you say yes. The desktop pill
+  opens that question instead of taking a yes for a name. All three have the glass look and plain words
+- The phone's own stop knows the same words as the laptop's, and refuses a swipe that stays in place
+- `orvima serve` starts after a plain install. A part it needs was not on the list
+- A busy port, a second copy, no browser and no microphone are said in words, with what to do
+- A model set with `ORVIMA_LLM_BASE` needs no key and is used before online ones, in chat, calls and meetings too
+- `orvima proxy` works with servers that report progress, with npx on Windows and with every alphabet
+- A PC that reconnects stays connected, and a guest cannot join under the name of your phone or PC
+- `orvima.saas_api` no longer lets other websites or computers start browsers without `ORVIMA_API_TOKEN`
+- Sound files and downloads never replace a file that is already there
+- The phone app keeps "Answer", the open tab and typed text when it goes dark or is turned. It used to go back to "Do it"
+- An AI working on your PC was sent the whole screen. It now gets the window in front and black for the rest, and
+  never the window you talk to it from. When that cannot be told apart, it gets nothing
+- "Open Notepad" could put new text into a note from before. It now starts an empty one
+- Opened apps are brought to the front before anything is typed, also when they were already open behind the others
+- Windows 11 Notepad received wrong letters. Where the text box can be read, each letter now waits for the one before,
+  and the whole text is read back
+- `orvima live` never started its first step when another program, or Git Bash, started it through a pipe
+- Desktop clicks landed beside their target on scaled screens, and a missed click could be reported as sent
+- The approval gate had gaps for desktop, phone and MCP actions
+- Reading mail marked it as read
+- Installers: work without Git, update an older install, and no longer report success after a failure
+
+### Known limits
+- Desktop control is new. On a real screen only opening an app and typing has been tried
+- `orvima live` has typed one line into Notepad on one real PC, with a change halfway. `--voice` has been tested only
+  with a pretend microphone
+- Taking over with the mouse or keyboard, and Esc twice, work on Windows only. Elsewhere, Ctrl+C or `stop` in the
+  terminal stops `orvima live`
+- Standing jobs run only while an Orvima server is running
+- Desktop jobs send pictures of the window they work in, with its tabs, to the AI service whose key you added.
+  Working across two windows at once needs `ORVIMA_WHOLE_SCREEN=1`, which sends all of the screen
+
 ## [0.3.0] - 2026-10-26
 
 ### Added

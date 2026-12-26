@@ -6,10 +6,12 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 DEFAULT_PROFILE = str(Path.home() / ".orvima" / "profile")
 
@@ -50,12 +52,29 @@ def _type_delay_ms() -> int:
 _DEFAULT_DEBUG_PORTS = (9222, 9223, 9224, 9225, 9229)
 
 
+def nobody_there(url: str) -> bool:
+    """True when nothing on this computer listens at this address. For any other computer: False, so ask it.
+
+    A closed port here takes Windows two seconds to report. An open one takes no time.
+    """
+    try:
+        parts = urlsplit(url)
+        if parts.hostname not in ("127.0.0.1", "localhost"):
+            return False
+        socket.create_connection((parts.hostname, parts.port or 80), timeout=0.25).close()
+        return False
+    except (OSError, ValueError, OverflowError):
+        return True
+
+
 def _cdp_endpoint_alive(attach: str) -> bool:
     """True when something answers on the CDP HTTP endpoint."""
     if attach.startswith(("ws://", "wss://")):
         return True  # can't cheaply probe a websocket URL; let connect try
     base = attach.rstrip("/")
     url = f"{base}/json/version" if base.startswith("http") else attach
+    if nobody_there(url):
+        return False
     try:
         with urllib.request.urlopen(url, timeout=2) as resp:  # noqa: S310 - fixed loopback endpoint
             return resp.status < 500

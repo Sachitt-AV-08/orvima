@@ -10,12 +10,14 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
 import sys
 import time
 import urllib.request
+from collections.abc import Iterator
 
 from . import __version__
 from .browser import DEFAULT_PROFILE, bundled_chromium_path, detect_channel
@@ -104,12 +106,62 @@ def check_bind(host: str) -> str | None:
     )
 
 
+def _orvima_answers(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as resp:
+            told = json.loads(resp.read(10000).decode("utf-8", errors="ignore") or "{}")
+            return resp.status == 200 and told.get("ok") is True and "sessions" in told
+    except Exception:  # noqa: BLE001 - whatever it is, it is not Orvima
+        return False
+
+
+def port_problem(host: str, port: int) -> str | None:
+    """Why Orvima cannot listen there, in words to act on, or None. Asked before it gives out a link."""
+    if not 0 <= port <= 65535:
+        return f"{port} is not a port. Use a number from 1 to 65535, such as --port 8301."
+    try:
+        family = socket.getaddrinfo(host or None, port, type=socket.SOCK_STREAM)[0][0]
+        with socket.socket(family, socket.SOCK_STREAM) as s:
+            if os.name == "nt":  # Windows otherwise lets two programs share a port
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind((host, port))
+        return None
+    except OSError as exc:
+        no_such = (errno.EADDRNOTAVAIL, getattr(errno, "WSAEADDRNOTAVAIL", errno.EADDRNOTAVAIL))
+        if isinstance(exc, socket.gaierror) or exc.errno in no_such:
+            return f"this computer has no address {host}. Use --host 127.0.0.1."
+        if os.name != "nt" and exc.errno == errno.EACCES:
+            return f"port {port} is only for administrators here. Use --port 8301."
+        if _orvima_answers(port):
+            return f"Orvima is already running. Open http://127.0.0.1:{port}, or close that one first."
+        return f"another program is using port {port}. Close it, or choose another one: --port {port % 65535 + 1}"
+
+
+def _cannot_start(host: str, port: int) -> bool:
+    """Say why this address will not do, if it will not. Else keep the AI's own browser off it."""
+    problem = check_bind(host) or port_problem(host, port)
+    if problem:
+        print(f"orvima: {problem}", file=sys.stderr)
+        return True
+    from .api_access import note_approval_port  # noqa: PLC0415
+
+    note_approval_port(port)
+    return False
+
+
+def _keep_jobs(app) -> None:
+    """Standing jobs run for as long as this server does."""
+    from .standing import start_keeper  # noqa: PLC0415
+
+    start_keeper(app)
+
+
 def cmd_serve(host: str, port: int, mode: str) -> int:
     import uvicorn  # noqa: PLC0415
 
-    problem = check_bind(host)
-    if problem:
-        print(f"orvima: {problem}", file=sys.stderr)
+    if _cannot_start(host, port):
         return 1
 
     # mode is per-session when creating a session; server just carries the app
@@ -119,7 +171,15 @@ def cmd_serve(host: str, port: int, mode: str) -> int:
     from .api import create_app  # noqa: PLC0415 - lazy so --version stays light
 
     app = create_app(host)
-    print(f"orvima API listening on http://{host}:{port}  (docs at /docs)")
+    _keep_jobs(app)
+    from . import webchat  # noqa: PLC0415
+
+    if webchat.mounted(app):
+        shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host  # every address: not one a browser can open
+        print(f"Open Orvima in your browser: http://{shown}:{port}")
+        print("The control page is at /control, and the API docs are at /docs")
+    else:
+        print(f"orvima API listening on http://{host}:{port}  (docs at /docs)")
     print("new session -> POST /api/sessions  |  watch -> GET /api/sessions/{id}/events")
     if mode == "demo":
         print("demo mode: every session runs against the offline acme.dev simulator")
@@ -148,16 +208,21 @@ def cmd_mcp(
     watch: bool = False,
     watch_port: int = 8301,
 ) -> int:
+    if not _optional_module("mcp"):
+        print("orvima: the part AI apps talk to is not installed. To add it: orvima doctor --fix", file=sys.stderr)
+        return 1
     from .mcp_server import run  # noqa: PLC0415
 
     return run(demo=(mode == "demo"), name="orvima", packs=packs, watch=watch, watch_port=watch_port)
 
 
-def cmd_proxy(command: list[str], *, trace_dir: str | None = None) -> int:
+def cmd_proxy(
+    command: list[str], *, trace_dir: str | None = None, watch: bool = False, watch_port: int = 8301
+) -> int:
     from .proxy import run_stdio_proxy  # noqa: PLC0415
 
     cmd = command[1:] if command and command[0] == "--" else command
-    return run_stdio_proxy(cmd, trace_dir=trace_dir)
+    return run_stdio_proxy(cmd, trace_dir=trace_dir, watch=watch, watch_port=watch_port)
 
 
 def cmd_trace(action: str, trace_file: str, out: str | None = None) -> int:
@@ -208,14 +273,13 @@ def cmd_jarvis(host: str = "127.0.0.1", port: int = 8301, mode: str = "real") ->
 
     import uvicorn  # noqa: PLC0415
 
-    problem = check_bind(host)
-    if problem:
-        print(f"orvima: {problem}", file=sys.stderr)
+    if _cannot_start(host, port):
         return 1
     _mode_env(mode)
     from .api import create_app  # noqa: PLC0415
 
     app = create_app(host)
+    _keep_jobs(app)
     threading.Thread(
         target=lambda: uvicorn.run(app, host=host, port=port, log_level="warning"),
         daemon=True,
@@ -253,27 +317,30 @@ def _open_app_window(url: str) -> None:
 
 
 def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_hud: bool = False) -> int:
-    """Start the Orvima Studio IDE server and open it in a dedicated app window."""
+    """Orvima in a window of its own. Without the window parts, in a browser window without its bars."""
+    from . import laptop  # noqa: PLC0415
+
+    if laptop.ready() and mode == "real" and not with_hud and is_loopback(host) and port == 8301:
+        return laptop.run()
     import threading  # noqa: PLC0415
     import time  # noqa: PLC0415
 
     import uvicorn  # noqa: PLC0415
 
-    problem = check_bind(host)
-    if problem:
-        print(f"orvima: {problem}", file=sys.stderr)
+    if _cannot_start(host, port):
         return 1
     _mode_env(mode)
     from .api import create_app  # noqa: PLC0415
 
     app = create_app(host)
+    _keep_jobs(app)
     url = f"http://{host}:{port}/"
     threading.Thread(
         target=lambda: (time.sleep(0.7), _open_app_window(url)),
         daemon=True,
         name="orvima-app-window",
     ).start()
-    print(f"orvima app listening on {url} (Studio IDE + Errands + Sentinel + Traces)")
+    print(f"orvima app listening on {url}")
     if with_hud:
         threading.Thread(
             target=lambda: uvicorn.run(app, host=host, port=port, log_level="warning"),
@@ -285,13 +352,33 @@ def cmd_app(host: str = "127.0.0.1", port: int = 8301, mode: str = "real", with_
     return 0
 
 
-def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
+def _phone_said(outcome: str) -> None:
+    print(f"\nphone: {outcome}", file=sys.stderr)
+
+
+def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False, call: bool = False) -> int:
+    from .task_call import for_owner  # noqa: PLC0415
+
+    caller = for_owner(goal, asked=call, tell=_phone_said)
+    try:
+        return _run_here(goal, mode, max_steps, notify, caller)
+    finally:
+        if caller is not None:
+            caller.wait()
+
+
+def _run_here(goal: str, mode: str, max_steps: int, notify: bool, caller) -> int:
     from .agent import AgentLoop, SessionStore  # noqa: PLC0415
 
     store = SessionStore()
-    sess = store.create(mode=mode)
     try:
-        result = AgentLoop(sess, max_steps=max_steps).run(goal)
+        sess = store.create(mode=mode)
+    except Exception as exc:
+        if caller is not None:
+            caller.finished({"ok": False, "error": str(exc)}, [])
+        raise
+    try:
+        result = AgentLoop(sess, max_steps=max_steps, caller=caller).run(goal)
         if not result.get("ok"):
             _out(result)
             return 1
@@ -318,6 +405,52 @@ def cmd_run(goal: str, mode: str, max_steps: int, notify: bool = False) -> int:
         return 0
     finally:
         sess.close()
+
+
+def cmd_media(action: str) -> int:
+    """Fetch the models that make pictures on this computer, or say what is missing."""
+    from . import media, picture_engine  # noqa: PLC0415
+
+    host = media.media_capabilities()["host"]
+    if not host.get("has_diffusers"):
+        print("the picture engine is not installed. Run: pip install orvima[image]")
+        return 1
+    if action == "setup" and not picture_engine.ready():
+        print("downloading the free picture models, about 4.5 GB. This happens once.")
+        picture_engine.download()
+    done = picture_engine.ready()
+    print("models: " + ("on this computer" if done else "not downloaded. Run: orvima media setup"))
+    print("graphics card: " + (host.get("gpu_name") or "no NVIDIA card found"))
+    return 0 if done and host.get("cuda_available") else 1
+
+
+def cmd_colab(action: str, project: str = "") -> int:
+    """Make pictures and clips on the owner's own Google Colab, or stop doing so."""
+    from . import colab  # noqa: PLC0415
+
+    if action == "stop":
+        try:
+            name = colab.stop()
+        except colab.ColabError as exc:
+            print(f"the Colab machine could not be stopped: {exc}")
+            return 1
+        print("stopped the Colab machine Orvima opened" if name else "Orvima has no Colab machine open")
+        return 0
+    if action == "off":
+        colab.switch(False)
+        print("Colab is off. Pictures and clips are made on this computer.")
+        return 0
+    told = colab.switch(True, project) if action == "on" else colab.status()
+    print("Colab: " + ("on" if told["on"] else "off"))
+    if not told["ok"]:
+        print(told["error"])
+        return 1
+    print(f"plan: {told['plan']}")
+    if told["plan"] != "free":
+        print("a graphics card could use up paid units on this plan, so Orvima will not open one")
+    print("free graphics card: " + ("offered" if told["free_card"] else "not offered now"))
+    print("machine open: " + ("yes. To give it back: orvima colab stop" if told["runtime"] else "no"))
+    return 0
 
 
 def cmd_keys(action: str, service: str) -> int:
@@ -366,18 +499,20 @@ def _test_keys() -> int:
     return 0 if any(ok for ok, _ in results) else 1
 
 
-def cmd_crew(goal: str, plan_only: bool = False) -> int:
+def cmd_crew(goal: str, plan_only: bool = False, call: bool = False) -> int:
     """Run a split request here, asking in this terminal before anything risky."""
     from . import api, device_approvals  # noqa: PLC0415
     from .crew import Crew  # noqa: PLC0415
     from .pool import shared_pool  # noqa: PLC0415
+    from .task_call import for_owner  # noqa: PLC0415
 
     pool = shared_pool()
     if not pool:
         print("no AI keys saved. Add one with: orvima keys add gemini")
         return 2
+    caller = None if plan_only else for_owner(goal, asked=call, tell=_phone_said)
     try:
-        crew = Crew(goal, pool=pool, store=api.store, gate=api.get_gate(), judge=api.judge_session)
+        crew = Crew(goal, pool=pool, store=api.store, gate=api.get_gate(), judge=api.judge_session, caller=caller)
     except ValueError as exc:
         print(exc)
         return 2
@@ -424,7 +559,149 @@ def cmd_crew(goal: str, plan_only: bool = False) -> int:
             print(f"\n{t.goal}\n  {t.result}")
     why = f": {crew.error}" if crew.error else ""
     print(f"\n{crew.status.replace('_', ' ')} in {crew.public()['seconds']}s{why}")
+    if caller is not None:
+        caller.wait()
     return 0 if crew.status == "done" else 1
+
+
+def _typed_lines() -> Iterator[str]:
+    """What is typed or piped in, line by line.
+
+    On Windows, a read that is waiting on a pipe holds up every library that loads meanwhile, and the
+    picture code loads after the job starts. So on a pipe, look for words first and read only what is there.
+    """
+    if os.name == "nt":
+        import ctypes  # noqa: PLC0415
+        import msvcrt  # noqa: PLC0415
+        from ctypes import wintypes  # noqa: PLC0415
+
+        try:
+            fd = sys.stdin.fileno()
+            pipe, ready, had = wintypes.HANDLE(msvcrt.get_osfhandle(fd)), wintypes.DWORD(), b""
+        except (AttributeError, OSError, ValueError):
+            yield from sys.stdin
+            return
+        # Fails at once for a terminal or a file, which are safe to wait on, and for a pipe that was closed.
+        while ctypes.windll.kernel32.PeekNamedPipe(pipe, None, 0, None, ctypes.byref(ready), None):
+            if not ready.value:
+                time.sleep(0.05)
+                continue
+            *lines, had = (had + os.read(fd, ready.value)).split(b"\n")
+            yield from (line.decode("utf-8", "replace") for line in lines)
+        if had:
+            yield had.decode("utf-8", "replace")
+    yield from sys.stdin
+
+
+def cmd_live(goal: str, voice: bool = False) -> int:
+    """Work on this PC while the user steers from this terminal, or by voice."""
+    import threading  # noqa: PLC0415
+
+    from . import api, front_window, live  # noqa: PLC0415
+
+    try:
+        run = live.start(goal, gate=api.get_gate(), home=front_window.front_window())
+    except ValueError as exc:
+        print(exc)
+        return 2
+    # The mouse and Esc can only be watched on Windows.
+    take_over = "Moving the mouse takes over; Esc twice stops." if os.name == "nt" else "Ctrl+C here stops it."
+    print(f"Type to change what it does. wait, go on and stop work too. {take_over}")
+
+    def read() -> None:
+        for line in _typed_lines():
+            run.say(line)
+
+    threading.Thread(target=read, daemon=True, name="live-typing").start()
+    if voice:
+        print('Listening: start with "Orvima", or just say wait or stop. Yes has to be typed.')
+        threading.Thread(target=live.listen, args=(run,), daemon=True, name="live-voice").start()
+    shown = 1  # the goal, which the user just typed
+    try:
+        while True:
+            now = run.public()
+            for row in now["log"][shown:]:
+                if row["who"] == "orvima":
+                    print(f"  {row['text']}" + ("  Type yes or no." if row["text"].startswith("Needs your OK") else ""))
+            shown = len(now["log"])
+            if now["status"] in ("done", "failed", "stopped"):
+                return 0 if now["status"] == "done" else 1
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        run.stop()
+        print("\nstopped")
+        return 1
+
+
+def _at(moment: float) -> str:
+    return time.strftime("%a %d %b %H:%M", time.localtime(moment))
+
+
+def cmd_every(when: str, goal: str, uses: list[str]) -> int:
+    from . import standing  # noqa: PLC0415
+
+    try:
+        job = standing.add_job(when, goal, uses)
+    except ValueError as exc:
+        print(exc)
+        return 2
+    print(f"job {job['id']}: first run {_at(job['next_at'])}, while Orvima is running (orvima serve)")
+    for name in job["uses"]:
+        print(f"  it {standing.EXTRAS[name]}")
+    return 0
+
+
+def cmd_jobs(action: str, job_id: int) -> int:
+    from . import standing  # noqa: PLC0415
+
+    if action == "list":
+        for j in standing.jobs():
+            state = "paused" if j["paused"] else "running now" if j["running"] else f"next {_at(j['next_at'])}"
+            print(f"{j['id']:4}  {j['when']:16} {state:24} {j['goal']}")
+        if not standing.jobs():
+            print('no regular jobs. Add one with: orvima every "weekdays 08:00" "what to do"')
+        return 0
+    do = {
+        "remove": standing.remove_job, "run": standing.run_soon,
+        "pause": lambda i: standing.pause_job(i, True), "resume": lambda i: standing.pause_job(i, False),
+    }[action]
+    done = do(job_id)
+    print("ok" if done else f"there is no job {job_id} to {action}")
+    return 0 if done else 1
+
+
+def cmd_inbox(everything: bool = False) -> int:
+    from . import standing  # noqa: PLC0415
+
+    rows = standing.news(everything=everything)
+    for row in reversed(rows):
+        print(f"{_at(row['at'])}  {row['title']}")
+        if row["body"]:
+            print("  " + row["body"].replace("\n", "\n  "))
+    if not rows:
+        print("nothing new")
+    if not everything:
+        for row in rows:  # only what was shown: there can be more, or something new
+            standing.mark_read(row["id"])
+    return 0
+
+
+def cmd_memory(text: str = "", forget: int = 0) -> int:
+    from . import standing  # noqa: PLC0415
+
+    if forget:
+        gone = standing.forget(forget)
+        print("forgotten" if gone else f"there is no {forget}")
+        return 0 if gone else 1
+    if text:
+        try:
+            standing.remember(text)
+        except ValueError as exc:
+            print(exc)
+            return 2
+    for fact in standing.facts():
+        print(f"{fact['id']:4}  {fact['text']}")
+    return 0
 
 
 def _brief(data: dict) -> str:
@@ -445,6 +722,9 @@ def _doctor_fix() -> None:
     """Best-effort repair for missing optional components."""
     import subprocess
 
+    if getattr(sys, "frozen", False):
+        print("  This is the laptop app: its parts come with it. To repair it, install it again.")
+        return
     python = sys.executable
     extras = []
     voice_libs = []
@@ -614,7 +894,7 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
         auto_attach = _auto_detach_url()
     detail = ""
     if drives_a_browser and auto_attach:
-        detail = f"detected a running browser at {auto_attach} (will attach to it)"
+        detail = f"would use {channel or 'bundled Chromium'}; to use the one that is open: --attach {auto_attach}"
     elif channel:
         detail = f"would use {channel}"
     elif bundle:
@@ -647,24 +927,14 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
     checks.append({"name": "Profile dir", "ok": profile_ok, "detail": detail})
 
     # 3. API port free (or already serving Orvima /api/health)
-    port_free = True
+    port_free = port_problem("127.0.0.1", 8301) is None
     port_detail = "free"
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind(("127.0.0.1", 8301))
-    except OSError:
-        try:
-            with urllib.request.urlopen("http://127.0.0.1:8301/api/health", timeout=1) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
-                if resp.status == 200 and data.get("ok") is True:
-                    port_free = True
-                    port_detail = "Orvima API already live on 127.0.0.1:8301"
-                else:
-                    port_free = False
-                    port_detail = "in use (another service on 8301)"
-        except Exception:
-            port_free = False
-            port_detail = "in use (another process or server running)"
+    if not port_free:
+        port_free = _orvima_answers(8301)
+        port_detail = (
+            "Orvima API already live on 127.0.0.1:8301" if port_free
+            else "in use by another program. Close it, or start with: orvima serve --port 8302"
+        )
     checks.append(
         {
             "name": "API port 8301",
@@ -676,11 +946,11 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
     # 4. LLM endpoint reachable (if real mode configured)
     llm_base = os.environ.get("ORVIMA_LLM_BASE")
     llm_key = os.environ.get("ORVIMA_LLM_KEY")
-    if llm_base and llm_key:
+    if llm_base:
         try:
             req = urllib.request.Request(
                 f"{llm_base.rstrip('/')}/models",
-                headers={"Authorization": f"Bearer {llm_key}"},
+                headers={"Authorization": f"Bearer {llm_key}"} if llm_key else {},
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
                 llm_ok = resp.status == 200
@@ -689,8 +959,14 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
             llm_ok = False
             detail = f"unreachable: {exc}"
     else:
-        llm_ok = None
-        detail = "not configured (set ORVIMA_LLM_BASE and ORVIMA_LLM_KEY for real mode)"
+        from . import pool  # noqa: PLC0415
+
+        saved = [s.title for s in pool.SERVICES if pool.key_for(s)]
+        llm_ok = True if saved else None
+        detail = (
+            f"free AI keys for {', '.join(saved)} (check them with: orvima keys test)" if saved
+            else "not configured. Save a free key with: orvima keys add gemini"
+        )
     checks.append({"name": "LLM endpoint", "ok": llm_ok, "detail": detail})
 
     # 5. MCP config validity (basic JSON check)
@@ -710,7 +986,7 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
             detail = f"invalid JSON: {exc}"
     else:
         mcp_ok = None
-        detail = "not found (run 'orvima mcp' to generate a starter config)"
+        detail = "none, and none is needed: add Orvima in your AI app, with the command orvima and the argument mcp"
     checks.append({"name": "MCP config", "ok": mcp_ok, "detail": detail})
 
     # Optional capabilities: these broaden what Orvima can do but are not
@@ -724,8 +1000,13 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
         ("OCR (Tesseract)", _optional_tesseract()),
     ]
     for name, ok in optional:
-        detail = "available" if ok else "missing — see docs/Vision & voice sections for install commands"
+        detail = "available" if ok else "missing. To add it: orvima doctor --fix"
         checks.append({"name": name, "ok": None, "detail": detail})
+
+    mcp_ready = _optional_module("mcp")
+    if not mcp_ready:
+        detail = "missing, so AI apps cannot use Orvima yet. To add it: orvima doctor --fix"
+        checks.append({"name": "MCP", "ok": None, "detail": detail})
 
     # Print results
     all_ok = all(c["ok"] is True for c in checks if c["ok"] is not None)
@@ -738,12 +1019,18 @@ def cmd_doctor(mode: str | None = None, fix: bool = False) -> int:
         # Say which surfaces are actually usable. In real mode with no LLM
         # configured, `orvima mcp` works and `orvima run` raises -- and a bare
         # "ready" sends the first-time user straight into the one that fails.
-        llm_missing = not (os.environ.get("ORVIMA_LLM_BASE") and os.environ.get("ORVIMA_LLM_KEY"))
+        llm_missing = llm_ok is None
         if drives_a_browser and llm_missing:
             print(
-                f"All checks passed — Orvima is ready for MCP ({active} mode).\n"
-                "  'orvima mcp' will drive your browser now.\n"
-                "  'orvima run' additionally needs ORVIMA_LLM_BASE and ORVIMA_LLM_KEY."
+                (
+                    f"All checks passed — Orvima is ready for MCP ({active} mode).\n"
+                    "  'orvima mcp' will drive your browser now.\n"
+                    if mcp_ready
+                    else f"All checks passed ({active} mode), but AI apps cannot use Orvima yet.\n"
+                    "  'orvima mcp' needs one more part: orvima doctor --fix\n"
+                ) +
+                "  'orvima run' additionally needs an AI: a free key (orvima keys add gemini), Ollama,\n"
+                "  or ORVIMA_LLM_BASE and ORVIMA_LLM_KEY."
             )
             return 0
         print(f"All checks passed — Orvima is ready ({active} mode).")
@@ -795,6 +1082,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_proxy = sub.add_parser("proxy", help="wrap any stdio MCP server behind Orvima SentinelGate + trace")
     p_proxy.add_argument("--trace-dir", default=None, help="directory for hash-chained proxy traces")
+    p_proxy.add_argument("--watch", action="store_true", help="start the /phone page where you approve held calls")
+    p_proxy.add_argument("--port", type=int, default=8301, help="port for --watch (default 8301)")
     p_proxy.add_argument("proxy_cmd", nargs=argparse.REMAINDER, help="downstream MCP command (after --)")
 
     p_trace = sub.add_parser("trace", help="audit or render an orvima.trace/1 JSONL log")
@@ -808,19 +1097,52 @@ def main(argv: list[str] | None = None) -> int:
     p_learn.add_argument("--out", default=None, help="destination .json path")
     p_learn.add_argument("--trigger", action="append", dest="triggers", help="trigger phrase (repeatable)")
 
+    call_help = "ring your linked phone when it ends or needs you (always: ORVIMA_CALL_WHEN_DONE=1)"
     p_run = sub.add_parser("run", help="run a goal as a headless agent loop")
     p_run.add_argument("goal")
     p_run.add_argument("--mode", default=None, choices=["demo", "real"])
     p_run.add_argument("--max-steps", type=int, default=20, help="cap on actions before giving up")
     p_run.add_argument("--notify", action="store_true", help="speak a local voice summary when done")
 
+    p_run.add_argument("--call", action="store_true", help=call_help)
+
     p_crew = sub.add_parser("crew", help="split one request into tasks and run them side by side")
     p_crew.add_argument("goal")
     p_crew.add_argument("--plan", action="store_true", help="show the split and stop")
+    p_crew.add_argument("--call", action="store_true", help=call_help)
+
+    p_live = sub.add_parser("live", help="work on this PC while you watch, talk to it and take over")
+    p_live.add_argument("goal")
+    p_live.add_argument("--voice", action="store_true", help="also listen to the microphone")
+
+    p_every = sub.add_parser("every", help='a standing job: orvima every "weekdays 08:00" "..."')
+    p_every.add_argument("when", help='"every 2 hours", "daily 18:30", "weekdays 8am", "monday 09:00"')
+    p_every.add_argument("goal")
+    p_every.add_argument("--mail", action="store_true", help="let it read your mail (sent to the free AI services)")
+    p_every.add_argument("--browser", dest="own_browser", action="store_true", help="let it use your signed-in browser")
+
+    p_jobs = sub.add_parser("jobs", help="see, pause, run or remove standing jobs")
+    p_jobs.add_argument("action", nargs="?", default="list", choices=["list", "pause", "resume", "run", "remove"])
+    p_jobs.add_argument("id", nargs="?", type=int, default=0)
+
+    p_inbox = sub.add_parser("inbox", help="what the standing jobs have to tell you")
+    p_inbox.add_argument("--all", action="store_true", help="also what you have read, and runs with nothing to tell")
+
+    p_remember = sub.add_parser("remember", help="tell Orvima something to keep in mind, or list what it knows")
+    p_remember.add_argument("text", nargs="?", default="")
+    p_forget = sub.add_parser("forget", help="remove one thing it remembers")
+    p_forget.add_argument("id", type=int)
 
     p_keys = sub.add_parser("keys", help="save free AI keys for the model pool, or check them")
     p_keys.add_argument("action", nargs="?", default="list", choices=["list", "add", "test"])
     p_keys.add_argument("service", nargs="?", default="", help="gemini, openrouter, nvidia or kilo")
+
+    p_media = sub.add_parser("media", help="fetch the free picture and clip models (4.5 GB, once), or check them")
+    p_media.add_argument("action", choices=("setup", "status"))
+
+    p_colab = sub.add_parser("colab", help="make pictures and clips on your own Google Colab (free card only)")
+    p_colab.add_argument("action", nargs="?", default="status", choices=("status", "on", "off", "stop"))
+    p_colab.add_argument("--project", default="", help="with on: the Google Cloud project to use")
 
     p_bench = sub.add_parser("bench", help="measure agent-loop task pass rate (no browser needed)")
     p_bench.add_argument("--json", action="store_true", help="machine-readable summary")
@@ -838,7 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
     p_jarvis.add_argument("--port", type=int, default=8301)
     p_jarvis.add_argument("--mode", choices=["real", "demo"], default=None)
 
-    p_app = sub.add_parser("app", help="open Orvima Studio IDE as a standalone desktop app window")
+    p_app = sub.add_parser("app", help="open Orvima as an app, in a window of its own")
     p_app.add_argument("--host", default="127.0.0.1")
     p_app.add_argument("--port", type=int, default=8301)
     p_app.add_argument("--mode", choices=["real", "demo"], default=None)
@@ -889,17 +1211,35 @@ def main(argv: list[str] | None = None) -> int:
                 watch_port=getattr(args, "port", 8301),
             )
         if args.command == "proxy":
-            return cmd_proxy(args.proxy_cmd, trace_dir=args.trace_dir)
+            return cmd_proxy(args.proxy_cmd, trace_dir=args.trace_dir, watch=args.watch, watch_port=args.port)
         if args.command == "trace":
             return cmd_trace(args.trace_action, args.trace_file, out=args.out)
         if args.command == "learn":
             return cmd_learn(args.trace_file, name=args.name, out=args.out, triggers=args.triggers)
         if args.command == "run":
             return cmd_run(
-                args.goal, mode, args.max_steps, notify=(args.notify or os.environ.get("ORVIMA_VOICE_NOTIFY") == "1")
+                args.goal, mode, args.max_steps, notify=(args.notify or os.environ.get("ORVIMA_VOICE_NOTIFY") == "1"),
+                call=args.call,
             )
         if args.command == "crew":
-            return cmd_crew(args.goal, plan_only=args.plan)
+            return cmd_crew(args.goal, plan_only=args.plan, call=args.call)
+        if args.command == "media":
+            return cmd_media(args.action)
+        if args.command == "colab":
+            return cmd_colab(args.action, args.project)
+        if args.command == "live":
+            return cmd_live(args.goal, voice=args.voice)
+        if args.command == "every":
+            uses = [name for name, on in (("mail", args.mail), ("browser", args.own_browser)) if on]
+            return cmd_every(args.when, args.goal, uses)
+        if args.command == "jobs":
+            return cmd_jobs(args.action, args.id)
+        if args.command == "inbox":
+            return cmd_inbox(everything=args.all)
+        if args.command == "remember":
+            return cmd_memory(args.text)
+        if args.command == "forget":
+            return cmd_memory(forget=args.id)
         if args.command == "keys":
             return cmd_keys(args.action, args.service)
         if args.command == "bench":
@@ -933,7 +1273,7 @@ def main(argv: list[str] | None = None) -> int:
             if cuda_py.exists():
                 os.environ.setdefault("ORVIMA_MEDIA_WORKER_URL", f"http://127.0.0.1:{args.media_port}")
                 media_proc = subprocess.Popen(
-                    [str(cuda_py), "-m", "bhaasm.media.server", "--host", "0.0.0.0", "--port", str(args.media_port)],
+                    [str(cuda_py), "-m", "bhaasm.media.server", "--host", "127.0.0.1", "--port", str(args.media_port)],
                     cwd=str(bhaasm_dir),
                 )
             try:
@@ -951,6 +1291,9 @@ def main(argv: list[str] | None = None) -> int:
                 token=args.token,
             )
         return 2
+    except FileNotFoundError as exc:
+        print(f"orvima: there is no file {exc.filename}" if exc.filename else f"orvima: {exc}", file=sys.stderr)
+        return 1
     except Exception as exc:  # noqa: BLE001 - friendly CLI errors
         print(f"orvima: {exc}", file=sys.stderr)
         return 1

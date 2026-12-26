@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from pathlib import Path
 
 # Optional heavy imports - degrade gracefully so a missing OpenCV never
@@ -118,6 +119,14 @@ def _decode_image(path):
     return img
 
 
+def _save_png(path, img):
+    """cv2.imwrite cannot write to a path with non-English letters on Windows."""
+    ok, data = cv2.imencode(".png", img)
+    if not ok:
+        raise RuntimeError("could not encode the image")
+    Path(path).write_bytes(data.tobytes())
+
+
 def _pil_to_bgr(pil_img):
     if not _PIL_AVAILABLE or Image is None:
         raise RuntimeError("Pillow not installed. Run: pip install pillow")
@@ -217,7 +226,7 @@ def _best_ocr(img, lang="eng"):
     del best["_source"]
     return best
 
-def vision_ocr(image_path, lang="eng", detail=True):
+def vision_ocr(image_path: str, lang: str = "eng", detail: bool = True) -> dict:
     """OCR an image file and return the extracted text.
 
     Returns text, word count, confidence (0-100), and per-word bounding boxes
@@ -253,7 +262,7 @@ def vision_ocr(image_path, lang="eng", detail=True):
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def vision_ocr_region(image_path, x, y, width, height, lang="eng"):
+def vision_ocr_region(image_path: str, x: int, y: int, width: int, height: int, lang: str = "eng") -> dict:
     """OCR a rectangular region of an image in pixel coordinates.
 
     Use this after a screenshot to read one specific area (a price badge,
@@ -280,24 +289,43 @@ def vision_ocr_region(image_path, x, y, width, height, lang="eng"):
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def vision_find_text(image_path, query, lang="eng", case_sensitive=False):
-    """Find whether query appears in the image; returns its location."""
+def _same_words(wanted: list[str], seen: list[str]) -> bool:
+    """One word may be part of a longer one. In a phrase, "log in" must not match "Blogger inside"."""
+    if len(wanted) == 1:
+        return wanted[0] in seen[0]
+    # Without the punctuation around them, which is often misread.
+    bare = [[re.sub(r"^\W+|\W+$", "", word) or word for word in words] for words in (wanted, seen)]
+    return bare[0] == bare[1]
+
+
+def vision_find_text(image_path: str, query: str, lang: str = "eng", case_sensitive: bool = False) -> dict:
+    """Find a word or phrase in the image; returns where it is. Every word must be there, in order."""
     try:
         result = vision_ocr(image_path, lang=lang, detail=True)
         if not result.get("ok"):
             return result
         haystack = result["text"]
-        needle = query if case_sensitive else query.lower()
-        source = haystack if case_sensitive else haystack.lower()
+        fold = (lambda t: t) if case_sensitive else str.lower
+        needle = fold(" ".join(str(query).split()))
+        source = fold(haystack)
+        if not needle:
+            return {"ok": False, "error": "query is empty"}
+        parts, boxes = needle.split(), result.get("boxes", [])
         matches = []
-        for box in result.get("boxes", []):
-            word = box["text"]
-            cmpw = word if case_sensitive else word.lower()
-            if needle in cmpw or (len(needle) > 2 and cmpw in needle):
-                matches.append(box)
-        if not matches and needle in source:
-            idx = source.find(needle)
-            matches = [{"text": query, "substring_index": idx, "note": "no per-word boundary; spans lines"}]
+        for i in range(len(boxes) - len(parts) + 1):
+            run = boxes[i:i + len(parts)]
+            if _same_words(parts, [fold(box["text"]) for box in run]):
+                left, top = min(b["x"] for b in run), min(b["y"] for b in run)
+                matches.append({
+                    "text": " ".join(b["text"] for b in run), "x": left, "y": top,
+                    "w": max(b["x"] + b["w"] for b in run) - left,
+                    "h": max(b["y"] + b["h"] for b in run) - top,
+                    "conf": min(b["conf"] for b in run),
+                })
+        edges = (r"(?<!\w)", r"(?!\w)") if len(parts) > 1 else ("", "")
+        across = None if matches else re.search(re.escape(needle).join(edges), source)
+        if across:
+            matches = [{"text": query, "substring_index": across.start(), "note": "no per-word boundary; spans lines"}]
         return {
             "ok": True,
             "query": query,
@@ -310,7 +338,7 @@ def vision_find_text(image_path, query, lang="eng", case_sensitive=False):
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def vision_describe(image_path):
+def vision_describe(image_path: str) -> dict:
     """Compact description of an image: dimensions, dominant colors, edge density."""
     try:
         if not _CV2_AVAILABLE:
@@ -328,9 +356,9 @@ def vision_describe(image_path):
             criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
             _, labels, centers = cv2.kmeans(pts, 5, None, criteria, 10, cv2.KMEANS_RANDOM_CENTERS)
             total = labels.shape[0]
-            for c in centers:
-                frac = float(np.sum(labels == np.where(centers == c)[0])) / total
-                colors.append({"rgb": [int(v) for v in c], "fraction": round(frac, 2)})
+            counts = np.bincount(labels.ravel(), minlength=len(centers))
+            for c, n in zip(centers, counts, strict=True):  # OpenCV keeps colours as blue, green, red
+                colors.append({"rgb": [int(v) for v in c[::-1]], "fraction": round(float(n) / total, 2)})
             colors.sort(key=lambda c: -c["fraction"])
         except Exception:
             pass
@@ -352,7 +380,7 @@ def vision_describe(image_path):
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def vision_match_template(image_path, template_path, threshold=0.8):
+def vision_match_template(image_path: str, template_path: str, threshold: float = 0.8) -> dict:
     """Locate template_path inside image_path; return match center coords."""
     try:
         if not _CV2_AVAILABLE:
@@ -397,24 +425,12 @@ def vision_match_template(image_path, template_path, threshold=0.8):
     except Exception as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-_FACE_CASCADE = None
-def _face_cascade():
-    global _FACE_CASCADE
-    if _FACE_CASCADE is not None:
-        return _FACE_CASCADE
-    try:
-        cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-    except Exception:
-        return None
-    import os
-    if not os.path.isfile(cascade_path):
-        return None
-    _FACE_CASCADE = cv2.CascadeClassifier(cascade_path)
-    return _FACE_CASCADE
+#: OpenCV 5 no longer ships its old face files, so Orvima carries YuNet (MIT, 230 KB).
+_FACE_MODEL = Path(__file__).with_name("models") / "face_detection_yunet_2023mar.onnx"
 
 
-def vision_detect_faces(image_path):
-    """Detect faces with OpenCV Haar cascade; returns count + boxes only.
+def vision_detect_faces(image_path: str) -> dict:
+    """Find faces with a small local model (YuNet); returns count + boxes only.
 
     Privacy-safe: no identity, no recognition, no image data uploaded.
     """
@@ -422,25 +438,29 @@ def vision_detect_faces(image_path):
         if not _CV2_AVAILABLE:
             return {"ok": False, "error": "OpenCV not available."}
         img = _decode_image(_img_path(image_path))
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        gray = cv2.equalizeHist(gray)
-        cascade = _face_cascade()
-        if cascade is None:
-            return {"ok": False, "error": "Haar cascade not available"}
-        faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(30, 30))
-        boxes = [{"x": int(x), "y": int(y), "w": int(w), "h": int(h)} for (x, y, w, h) in faces]
+        height, width = img.shape[:2]
+        # Read here: on Windows, OpenCV cannot open a path with other letters in it.
+        model = np.frombuffer(_FACE_MODEL.read_bytes(), np.uint8)
+        finder = cv2.FaceDetectorYN.create("onnx", model, np.empty(0, np.uint8), (width, height), 0.7)
+        _, faces = finder.detect(img)
+        boxes = [
+            {"x": max(0, int(f[0])), "y": max(0, int(f[1])), "w": int(f[2]), "h": int(f[3]),
+             "confidence": round(float(f[-1]), 2)}
+            for f in (faces if faces is not None else [])
+        ]
         return {
             "ok": True,
             "image": str(_img_path(image_path)),
             "face_count": len(boxes),
             "faces": boxes,
-            "engine": "haar-cascade",
+            "engine": "yunet",
         }
     except Exception as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def vision_video_frames(video_path, count=5, output_dir=None):
+def vision_video_frames(video_path: str, count: int = 5, output_dir: str | None = None) -> dict:
+    """Save evenly spaced frames of a video as PNG files and return their paths."""
     try:
         if not _CV2_AVAILABLE:
             return {"ok": False, "error": "OpenCV not available."}
@@ -490,7 +510,7 @@ def vision_video_frames(video_path, count=5, output_dir=None):
             if not ok or frame is None:
                 continue
             fname = out_dir / (path.stem + "_frame_" + f"{frame_no:06d}" + ".png")
-            cv2.imwrite(str(fname), frame)
+            _save_png(fname, frame)
             saved.append({
                 "index": idx,
                 "frame_no": frame_no,
@@ -513,7 +533,8 @@ def vision_video_frames(video_path, count=5, output_dir=None):
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def vision_video_ocr(video_path, sample_count=8, lang="eng"):
+def vision_video_ocr(video_path: str, sample_count: int = 8, lang: str = "eng") -> dict:
+    """Read the text shown in a video, sampled over its length, with the time of each."""
     try:
         if not _CV2_AVAILABLE:
             return {"ok": False, "error": "OpenCV not available."}
@@ -546,7 +567,8 @@ def vision_video_ocr(video_path, sample_count=8, lang="eng"):
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def vision_video_scene_changes(video_path, threshold=0.35):
+def vision_video_scene_changes(video_path: str, threshold: float = 0.35) -> dict:
+    """Find the cuts in a video: where one shot changes to another."""
     try:
         if not _CV2_AVAILABLE:
             return {"ok": False, "error": "OpenCV not available."}
@@ -650,7 +672,7 @@ def vision_ocr_screenshot(browser):
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def vision_compare_ocr(image_path, lang="eng"):
+def vision_compare_ocr(image_path: str, lang: str = "eng") -> dict:
     """OCR an image 4 rotations x 3 modes; return best + per-attempt scores.
 
     Use as a last resort for sideways/upside-down screenshots where a

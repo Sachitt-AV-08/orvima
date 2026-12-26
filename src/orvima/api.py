@@ -9,14 +9,18 @@ import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__
+from . import __version__, cache, webchat, work_record
 from .agent import AgentLoop, SessionStore  # noqa: F401
 from .api_access import RemoteAccessMiddleware
 from .api_crew import register_crew_routes
 from .api_device import register_device_routes
+from .api_live import register_live_routes
+from .api_meeting import register_meeting_routes
 from .api_schemas import (  # noqa: F401
     AUTH_PARAM,
     DEFAULT_HOST,
@@ -39,8 +43,11 @@ from .api_schemas import (  # noqa: F401
     store,
     token_ok,
 )
+from .api_sun import register_sun_routes
 from .api_voice_chat import register_voice_and_chat_routes
+from .api_work import register_work_routes
 from .errors import OrvimaError
+from .task_call import for_owner
 from .tools import TOOL_NAMES, call_tool
 
 _gate_lock = threading.Lock()
@@ -207,6 +214,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         allow_headers=["*"],
     )
     app.state.store = store
+    webchat.mount(app)
     app.state.get_gate = get_gate
 
     # ----------------------------------------------------------- meta ----
@@ -217,6 +225,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
             "version": __version__,
             "sessions": len(store.list()),
             "mode": _default_session_mode(),
+            "redis": cache.status()["redis"],
         }
 
     @app.get("/api/tools")
@@ -264,13 +273,16 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
         async def gen():
             try:
-                sess.maybe_frame(force=True)
-                for row in sess.transcript:
+                # On another thread: a page that is still loading would hold up every other request.
+                await run_in_threadpool(sess.maybe_frame, force=True)
+                for row in list(sess.transcript):
                     yield _sse({"type": "log", "row": row})
                 yield _sse({"type": "status", "status": sess.status})
                 while True:
                     while q:
                         yield _sse(q.pop(0))
+                    if sess not in store.list():  # deleted: nothing more will come
+                        return
                     await _yield_()
             finally:
                 sess.bus.unsubscribe(q)
@@ -278,6 +290,8 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         return EventSourceResponse(gen())
 
     # ------------------------------------------------------------- agent ----
+    starting = threading.Lock()
+
     @app.post("/api/sessions/{session_id}/goal", dependencies=[Depends(_require_owner)])
     def run_goal(
         session_id: str,
@@ -291,20 +305,33 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         if not body.goal:
             raise HTTPException(status_code=422, detail="goal is required")
 
-        loop = AgentLoop(sess, gate=get_gate())
-        sess._loop = loop
+        # Only the owner gets this far, so a call about it is a call about their own task.
+        caller = for_owner(body.goal, tell=lambda said: sess.log("phone_call", outcome=said))
+        loop = AgentLoop(sess, gate=get_gate(), caller=caller)
         result: dict = {}
         done = threading.Event()
 
         def _work() -> None:
             judge_session(sess.id)
+            record = work_record.begin(body.goal, "browser")
             try:
-                result.update(loop.run(body.goal))
+                with work_record.working_on(record):
+                    result.update(loop.run(body.goal))
             finally:
+                work_record.finish(record, result or {"ok": False, "error": "It broke off."})
                 done.set()
 
         thread = threading.Thread(target=_work, daemon=True, name=f"loop-{sess.id}")
-        thread.start()
+        with starting:
+            last = getattr(sess, "_runner", None)
+            if last is not None and sess.status == "cancelled":
+                last.join(10)  # else the new run's "running" would bring the cancelled one back
+            if last is not None and last.is_alive():
+                raise HTTPException(
+                    status_code=409, detail="Orvima is still working on the last request. Wait for it, or cancel it."
+                )
+            sess._loop, sess._runner, sess.status = loop, thread, "running"  # type: ignore[attr-defined]
+            thread.start()
 
         if not wait:
             # Default: return as soon as the run is under way. A gated run blocks
@@ -325,7 +352,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     def run_result(session_id: str) -> dict:
         """Outcome of the last run, once it has finished."""
         sess = store.get(session_id)
-        if sess.status in ("running", "awaiting_approval", "idle"):
+        if sess.status in ("running", "awaiting_approval", "idle", "paused"):
             return {"ok": True, "status": sess.status, "done": False}
         rows = [t for t in sess.transcript if t["kind"] in ("summary", "error", "denied")]
         return {"ok": True, "status": sess.status, "done": True, "outcome": rows[-1] if rows else None}
@@ -345,11 +372,18 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
 
     # -------------------------------------------------------- dashboard ----
     @app.get("/", include_in_schema=False)
-    def dashboard():
-        """The control dashboard: watch sessions live, pause, cancel, approve.
+    def front():
+        """Orvima Chat. An install without its pages gets the control page instead."""
+        if not webchat.mounted(app):
+            return dashboard()
+        # An empty token tells the chat it is on its owner's own Orvima. With a password set, it has to ask for it.
+        return RedirectResponse("/chat/" if configured_token() else "/chat/#token=")
 
-        Served at the root so `orvima serve` really does give you a local UI at
-        `http://127.0.0.1:8301` and not just an API. Like the phone page it adds
+    @app.get("/control", include_in_schema=False)
+    def dashboard():
+        """The control page: watch sessions live, pause, cancel, approve.
+
+        For people who want the details behind the chat. Like the phone page it adds
         no authority over the endpoints it calls; unlike the phone page it can
         drive the agent loop (pause/resume/cancel are token-guarded).
         """
@@ -452,7 +486,9 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         That state is safe but not useful - every action will be gated - so it is
         reported plainly here rather than showing up as unexplained prompts.
         """
-        active = get_gate(rebuild=rebuild)
+        # A new gate does not know the questions the old one is waiting on, so nobody could answer them.
+        waiting = _gate is not None and bool(_gate.pending())
+        active = get_gate(rebuild=rebuild and not waiting)
         if active is None:
             return {"ok": True, "gate": gate_status(), "available": False}
         # Spread from the shared builder so this endpoint cannot report a
@@ -468,7 +504,9 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         # Guarded because `cancel` unblocks a run that is waiting on an approval,
         # so an unguarded caller could drive the run's control flow remotely.
         sess = store.get(session_id)
-        if body.action == "pause":
+        if body.action != "cancel" and sess.status in ("cancelled", "done", "denied", "error"):
+            pass  # over: "resume" would bring a cancelled run back
+        elif body.action == "pause":
             sess.pause()
         elif body.action == "cancel":
             # Unblocks a run that is waiting on an approval, so "cancel" is not
@@ -625,7 +663,7 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
         from .media import media_capabilities  # noqa: PLC0415
         from .planner import _bhaasm_available, _ollama_available, _ollama_models  # noqa: PLC0415
 
-        llm_ok = bool(os.environ.get("ORVIMA_LLM_BASE") and os.environ.get("ORVIMA_LLM_KEY"))
+        llm_ok = bool(os.environ.get("ORVIMA_LLM_BASE") or os.environ.get("ORVIMA_LLM_KEY"))
         ollama_url, ollama_model = _ollama_available()
         ollama_models = _ollama_models()
         bhaasm_url, bhaasm_model = _bhaasm_available()
@@ -651,6 +689,10 @@ def create_app(host: str = DEFAULT_HOST) -> FastAPI:
     register_voice_and_chat_routes(app)
     register_device_routes(app)
     register_crew_routes(app, store, judge_session)
+    register_live_routes(app)
+    register_meeting_routes(app)
+    register_work_routes(app)
+    register_sun_routes(app)
 
     @app.exception_handler(OrvimaError)
     async def orvima_error_handler(_req, exc: OrvimaError):

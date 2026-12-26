@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#04161f">
+<title>Nila, in your meeting</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/glass/fonts.css">
+<style>
+:root{--ink:#06282c;--soft:#2f5a5f;--teal:#0a6b72;--pale:#e4f3f3;--lemon:#ffdf6b;--night:#04161f;--moon:#eef6f3;--line:#06282c24;--gap:clamp(18px,2.5vw,48px);--top:60vh;--ease:cubic-bezier(.22,.8,.22,1)}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden;background:var(--night)}
+body{font:400 18px/1.45 Geologica,system-ui,sans-serif;color:var(--moon);-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;padding:0}
+button:disabled{cursor:default;opacity:.55}
+svg{width:1.25em;height:1.25em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+:focus-visible{outline:3px solid var(--lemon);outline-offset:3px;border-radius:12px}
+.table :focus-visible,.letter :focus-visible{outline-color:var(--teal)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#sky{position:fixed;inset:0;width:100%;height:100%;display:block}
+
+/* the window: sky, water, and what is said */
+header{position:fixed;z-index:5;left:var(--gap);right:var(--gap);top:0;height:76px;display:flex;align-items:center;gap:22px}
+header a{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-size:17px;min-height:44px;border-radius:12px}
+header a:hover{text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:1px}
+header h1{font-size:17px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+header time{margin-left:auto;font-variant-numeric:tabular-nums;font-size:17px}
+.window{position:fixed;left:0;right:0;top:0;height:var(--top);transition:height 1s var(--ease);z-index:2}
+.said{position:absolute;left:var(--gap);bottom:26px;width:min(54vw,1080px);top:84px;overflow-y:auto;scrollbar-width:none;display:flex;flex-direction:column;-webkit-mask:linear-gradient(transparent,#000 34%);mask:linear-gradient(transparent,#000 34%)}
+.said::-webkit-scrollbar{display:none}
+.said ol{list-style:none;padding:0;margin-top:auto;display:grid;gap:.5em}
+.said li{font-size:clamp(18px,1.45vw,27px);line-height:1.34;color:#b9d0d3;transition:color .5s,font-size .5s var(--ease);text-wrap:pretty;text-shadow:0 1px 14px #02121c,0 0 3px #02121c}
+.said li.new{font-size:clamp(23px,2.15vw,40px);line-height:1.24;color:#fff;font-weight:400;letter-spacing:-.01em}
+.said li b{font-weight:500;color:var(--lemon);margin-right:.5em}
+.said li.lit{color:var(--lemon)}
+.said li.in{animation:rise .7s var(--ease)}
+[data-mode=slides] .said li:not(.new),[data-mode=letter] .said li:not(.new):not(.lit),[data-mode=ended] .said li:not(.lit),.over .said li:not(.lit),.over .wait{display:none}
+[data-mode=slides] .said,[data-mode=letter] .said,[data-mode=ended] .said{-webkit-mask:none;mask:none;top:72px;bottom:18px}[data-mode=slides] .said li,[data-mode=letter] .said li,[data-mode=ended] .said li{font-size:clamp(19px,1.7vw,32px);line-height:1.28}
+.said ol{transition:opacity .35s}.said.give ol{opacity:.22}
+.gist{position:absolute;left:var(--gap);bottom:24px;width:min(56vw,1080px);font-size:clamp(20px,2vw,38px);line-height:1.22;letter-spacing:-.018em;text-wrap:balance;text-shadow:0 1px 16px #02121c;transition:opacity .2s;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.said .wait{color:#b9d0d3;font-size:clamp(17px,1.2vw,22px);height:1.4em}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}}
+.by{position:absolute;z-index:3;transition:top 1s var(--ease);display:grid;gap:12px;justify-items:start;width:max-content;transform:translateY(-50%)}
+.by p{font-size:clamp(17px,1.15vw,22px);text-shadow:0 1px 12px #02121c}
+.hush{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:0 20px;border-radius:14px;background:var(--moon);color:var(--ink);font-weight:500}
+.hush:hover{background:#fff}
+.hush kbd{font:inherit;font-weight:400;color:var(--soft)}
+.start{position:absolute;left:var(--gap);bottom:clamp(28px,6vh,72px);max-width:min(52vw,900px);font-size:clamp(34px,4.3vw,82px);line-height:1.06;letter-spacing:-.035em;font-weight:400;text-wrap:balance;text-shadow:0 2px 30px #02121c}
+.trouble{background:#fff0b8;color:var(--ink);padding:12px var(--gap);display:flex;gap:6px 24px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #06282c2e}
+.trouble button{text-decoration:underline;text-underline-offset:4px;font-weight:500;white-space:nowrap;min-height:34px}
+
+/* the table: one sheet of light glass by the window */
+.table{position:fixed;z-index:4;left:0;right:0;top:var(--top);bottom:0;transition:top 1s var(--ease);color:var(--ink);background:linear-gradient(#e9f6f5f2,#d6ebebf5);-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);display:flex;flex-direction:column}
+.table::before{content:"";position:absolute;left:0;right:0;top:-9px;height:9px;background:linear-gradient(#f8ffff,#8fc4c8 22%,#3f8087 70%,#cfe9e9)}
+.shine{position:absolute;top:0;width:90vh;height:100%;translate:-50% 0;pointer-events:none;background:radial-gradient(50% 78% at 50% 0,#fff,#ffffff80 34%,#fff0 100%);opacity:.5}
+.table>*:not(.shine){position:relative}
+.sum{padding:22px var(--gap) 0;font-size:clamp(18px,1.35vw,25px);line-height:1.4;color:var(--soft);max-width:none}
+.sum>span{display:block;max-width:62em;text-wrap:pretty}
+.mid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr)}
+.notes{display:grid;grid-template-columns:1fr 1.28fr 1fr;gap:clamp(24px,3.4vw,68px);padding:20px var(--gap) 0;min-height:0}
+.notes section{display:flex;flex-direction:column;min-height:0;min-width:0}
+.notes h2{font-size:clamp(17px,1.2vw,22px);font-weight:600;color:var(--teal);padding-bottom:10px;border-bottom:1px solid #06282c52}
+.notes ul{list-style:none;padding:0 0 18px;overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#0a6b7266 transparent}
+.notes li{position:relative;padding:13px 0;border-bottom:1px solid var(--line);display:flex;gap:14px;font-size:clamp(19px,1.5vw,29px);line-height:1.3;letter-spacing:-.008em}
+.notes li:last-child{border:0}
+.notes li.coming{opacity:0}
+.notes li>div{min-width:0;flex:1}
+.notes .t{display:block;overflow-wrap:anywhere;text-wrap:pretty}
+.notes li.done .t{text-decoration:line-through;text-decoration-thickness:1px;color:var(--soft)}
+.notes small{display:flex;flex-wrap:wrap;gap:2px 20px;font-size:clamp(16px,1.08vw,20px);color:var(--soft);margin-top:4px;letter-spacing:0;align-items:center}
+.notes small button{color:var(--teal);font-weight:500;text-decoration:underline;text-underline-offset:4px;min-height:32px}
+.none{padding:14px 0;color:var(--soft);font-size:clamp(17px,1.2vw,22px)}
+.tick{width:30px;height:30px;border:2px solid var(--teal);border-radius:9px;display:grid;place-items:center;margin-top:2px;flex:none;position:relative}
+.tick::after{content:"";position:absolute;inset:-9px}
+.tick svg{width:20px;height:20px;stroke-width:3;color:#fff;opacity:0}
+.tick[aria-checked=true]{background:var(--teal)}.tick[aria-checked=true] svg{opacity:1}
+.fix{position:absolute;right:0;top:8px;display:flex;gap:2px;opacity:0;background:#e2f1f1;border-radius:12px;transition:opacity .15s}
+#tasks .fix{top:auto;bottom:6px}
+.notes li:hover .fix,.notes li:focus-within .fix{opacity:1}
+.fix button{width:40px;height:40px;display:grid;place-items:center;border-radius:11px;color:var(--soft)}.fix button:hover{background:#0a6b721f;color:var(--ink)}
+.fix svg{width:19px;height:19px}
+.edit{width:100%;border:0;border-radius:8px;background:#fff;padding:6px 10px;margin:-6px -10px;resize:none;display:block;line-height:1.3;field-sizing:content}
+.fly{position:fixed;z-index:20;pointer-events:none;margin:0;letter-spacing:-.008em;line-height:1.3;transform-origin:0 0}
+
+/* along the front edge of the table */
+.bar{display:flex;align-items:center;gap:14px;padding:12px var(--gap) 18px;border-top:1px solid var(--line)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:52px;padding:0 22px;border-radius:15px;font-weight:500;white-space:nowrap;text-decoration:none;color:var(--ink)}
+.btn.main{background:var(--ink);color:#fff}.btn.main:hover{background:#0b4248}
+.btn.go{background:var(--lemon);color:var(--ink)}.btn.go:hover{background:#ffe88f}
+.btn.line{box-shadow:inset 0 0 0 1.5px #06282c70}.btn.line:hover{background:#ffffff8c}
+.mic{position:relative;width:60px;height:60px;flex:none;display:grid;place-items:center;border-radius:50%;color:#fff;background:var(--ink)}
+.mic i{position:absolute;inset:0;border-radius:50%;background:var(--teal);opacity:.28;transform:scale(var(--l,1));z-index:-1}
+.mic svg{width:25px;height:25px}
+.mic[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+.micw{font-size:17px;color:var(--soft);width:7.4em;line-height:1.25}
+.ask{flex:1;display:flex;background:#ffffffb8;border-radius:16px;box-shadow:inset 0 0 0 1px #06282c3d;min-width:0}
+.ask:focus-within{background:#fff;box-shadow:inset 0 0 0 2px var(--teal)}
+.ask input{flex:1;border:0;background:none;padding:0 20px;min-height:56px;font-size:19px;min-width:0;outline:0}
+input::placeholder{color:#476c70;opacity:1}
+.ask button{width:56px;display:grid;place-items:center;color:var(--teal)}
+
+/* start */
+.begin{padding:28px var(--gap) 26px;display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+.row{display:flex;gap:16px;align-items:end;flex-wrap:wrap}
+.row label{flex:1 1 320px;display:grid;gap:8px;font-size:18px;color:var(--soft);max-width:760px}
+.row input{border:0;border-bottom:2px solid var(--ink);background:none;min-height:56px;font-size:clamp(24px,2vw,34px);letter-spacing:-.015em;outline-offset:6px;width:100%;border-radius:0;color:var(--ink)}
+.row .btn{min-height:62px;padding:0 32px;font-size:20px}
+.sw{display:flex;align-items:center;gap:14px;min-height:44px;font-size:18px;text-align:left;width:max-content;max-width:100%}
+.sw i{width:52px;height:30px;border-radius:15px;background:#5d8286;flex:none;padding:3px;transition:background .2s}
+.sw i::after{content:"";display:block;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .25s var(--ease)}
+.sw[aria-checked=true] i{background:var(--teal)}.sw[aria-checked=true] i::after{transform:translateX(22px)}
+.row .sw{min-height:62px;margin-left:clamp(0px,1.2vw,24px)}
+.tell{color:var(--ink)}
+.past{display:flex;gap:4px 34px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:14px;font-size:17px;color:var(--soft);align-items:baseline}
+.past button{color:var(--ink);min-height:40px;text-align:left}.past button b{font-weight:500;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#06282c66}.past button:hover b{text-decoration-color:currentColor}.past button span{color:var(--soft);margin-left:9px}
+
+/* presenting */
+.slide{flex:1;padding:clamp(20px,4vh,60px) var(--gap);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:clamp(30px,6vw,120px);min-height:0;overflow:auto;align-content:safe center}
+.slide h2{font-size:clamp(40px,5.1vw,98px);line-height:1.02;letter-spacing:-.04em;font-weight:500;text-wrap:balance;overflow-wrap:anywhere}
+.slide ul{list-style:none;padding:0}
+.slide li{font-size:clamp(25px,2.5vw,48px);line-height:1.2;letter-spacing:-.02em;padding:.72em 0;border-top:1.5px solid #06282c3d;text-wrap:pretty}
+.slide li:first-child{border-top:0;padding-top:.22em}
+.slide .in{animation:rise .8s var(--ease) backwards}
+.deck{font-size:19px;color:var(--soft);margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.deck b{font-weight:500;color:var(--ink);margin-right:14px}
+
+/* letters */
+.has-letter .mid{grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:clamp(24px,3vw,60px)}
+.has-letter .notes{display:block;overflow-y:auto;padding-right:16px;scrollbar-width:thin;scrollbar-color:#0a6b7266 transparent}
+.has-letter .notes section{margin-bottom:22px}.has-letter .notes ul{overflow:visible;padding-bottom:6px}
+.has-letter .notes li{font-size:clamp(18px,1.25vw,24px)}
+.letters{min-height:0;margin:-46px var(--gap) 0 0;display:flex;flex-direction:column;z-index:2}
+.letter{background:#fffefa;border-radius:6px 6px 0 0;box-shadow:0 2px 4px #06282c1f,0 24px 60px #06282c47;display:flex;flex-direction:column;min-height:0;flex:1;padding:clamp(20px,2.2vw,42px) clamp(20px,2.5vw,48px) 20px}
+.letter .where{display:flex;gap:18px;align-items:center;justify-content:space-between;color:var(--soft);padding-bottom:14px}
+.letter .where b{color:var(--ink);font-weight:600}
+.turn{display:flex;align-items:center;gap:2px;white-space:nowrap}.turn button{width:42px;height:42px;display:grid;place-items:center;border-radius:12px}.turn button:hover{background:#0a6b7217}
+.fld{display:grid;grid-template-columns:5.2em 1fr;align-items:center;border-top:1px solid var(--line);font-size:18px}
+.fld span{color:var(--soft)}
+.fld input{border:0;background:none;min-height:50px;width:calc(100% + 10px);padding:0 10px;margin-left:-10px;outline-offset:-3px}
+.fld.sub input{font-weight:500;font-size:clamp(19px,1.35vw,25px)}
+.letter textarea{flex:1;min-height:90px;border:0;border-top:1px solid var(--line);background:none;resize:none;padding:18px 0;font-size:clamp(18px,1.25vw,23px);line-height:1.55;outline-offset:2px}
+.acts{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.acts p{flex:1 1 200px;color:var(--soft);font-size:17px;line-height:1.35;overflow-wrap:anywhere}
+
+@media (max-height:780px) and (min-width:761px){.begin{gap:14px;padding:20px var(--gap) 16px}.notes li{padding:10px 0}.sum{padding-top:16px}.bar{padding:10px var(--gap) 12px}header{height:64px}.letter{padding-top:16px}.fld input{min-height:44px}}
+@media (max-width:760px){
+ body{font-size:17px}header{height:60px;gap:14px}header a span{display:none}
+ .said{width:auto;right:var(--gap);bottom:16px;top:62px}.by{left:var(--gap)!important;top:58px!important;transform:none;display:flex;align-items:center;min-height:48px;transition:none}[data-mode] .said{top:112px;bottom:12px;-webkit-mask:linear-gradient(transparent,#000 24%);mask:linear-gradient(transparent,#000 24%)}[data-mode=slides] .said,[data-mode=letter] .said{-webkit-mask:none;mask:none}[data-mode=slides] .said li,[data-mode=letter] .said li,[data-mode=ended] .said li{font-size:18px}.gist{width:auto;right:var(--gap);bottom:14px;font-size:19px}
+ .start{max-width:62vw;bottom:26px}
+ .notes{display:block;overflow-y:auto;padding-top:14px}.notes section{margin-bottom:20px}.notes ul{overflow:visible;padding-bottom:0}
+ .fix{opacity:1;position:static;background:none}.fix button{width:36px}
+ .sum{padding-top:14px;max-height:5.8em;overflow:auto}
+ .bar{flex-wrap:wrap;gap:10px;padding:10px var(--gap) 12px}.micw{width:auto;flex:1}.ask{order:3;flex-basis:100%}.mic{width:52px;height:52px}.btn{padding:0 16px}
+ .begin{padding:20px var(--gap)}.row .btn{flex:1 1 100%}.row .sw{min-height:44px}.row label{flex-basis:100%}
+ .slide{grid-template-columns:1fr;gap:20px;align-content:start}.deck{flex-basis:100%;white-space:normal}
+ .has-letter .mid{display:flex;flex-direction:column;overflow-y:auto}.has-letter .notes{order:2;flex:none;overflow:visible;padding-right:var(--gap)}
+ .letters{margin:16px 12px 18px;flex:none;display:block}.letter{border-radius:6px;padding:18px}.letter textarea{min-height:230px}.letter textarea{flex:none;height:300px}.letter .where{align-items:start}.turn{margin-top:-8px}
+ .hush kbd{display:none}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (forced-colors:active){.btn,.mic,.hush,.tick{border:1px solid}}
+</style>
+</head>
+<body>
+<svg hidden><defs>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></symbol>
+<symbol id="i-off" viewBox="0 0 24 24"><path d="M9 9v2a3 3 0 0 0 5 2.200M15 10V6a3 3 0 0 0-5.800-1M5.500 11.500a6.500 6.500 0 0 0 10.500 5M18.500 11.500c0 .8-.1 1.500-.4 2.200M12 18v3M4 4l16 16"/></symbol>
+<symbol id="i-l" viewBox="0 0 24 24"><path d="m14.500 5.500-6.500 6.500 6.500 6.500"/></symbol>
+<symbol id="i-r" viewBox="0 0 24 24"><path d="m9.500 5.500 6.500 6.500-6.500 6.500"/></symbol>
+<symbol id="i-go" viewBox="0 0 24 24"><path d="M4.500 12h14M13 6.500l5.500 5.500-5.500 5.500"/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d="m5 19 .8-3.800L16 5l3 3L8.800 18.200 5 19Z"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="m6.500 6.500 11 11M17.500 6.500l-11 11"/></symbol>
+<symbol id="i-ok" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
+</defs></svg>
+<canvas id="sky" aria-hidden="true"></canvas>
+
+<header>
+  <a href="/chat/" id="back" aria-label="Orvima Chat"><svg aria-hidden="true"><use href="#i-l"/></svg><span>Orvima Chat</span></a>
+  <h1 id="title"></h1>
+  <time id="clock" hidden></time>
+</header>
+
+<main>
+<div class="window">
+  <p class="start" id="hello">Nila sits in your meeting and writes the notes.</p>
+  <div class="said" id="said" hidden tabindex="0" aria-label="What was said"><ol id="lines" aria-live="polite" aria-relevant="additions"></ol><p class="wait" id="wait"></p></div>
+  <p class="gist" id="gist" hidden></p>
+  <div class="by" id="by" hidden><p id="state" role="status"></p><button class="hush" id="hush" hidden>Hush <kbd>Esc</kbd></button></div>
+</div>
+<div class="table" id="table">
+  <div class="shine" id="shine"></div>
+  <div class="trouble" id="trouble" role="alert" hidden><span></span><button type="button"></button></div>
+
+  <form class="begin" id="begin">
+    <div class="row">
+      <label>Name of the meeting<input id="name" maxlength="80" autocomplete="off" placeholder="Team meeting"></label>
+      <button class="btn main" id="go">Start listening</button>
+      <button type="button" class="sw" id="call" role="switch" aria-checked="false"><i></i>Also hear the call in another tab or window</button>
+    </div>
+      <p class="tell">Tell everyone that Nila is listening. The words stay on this PC; your AI model reads them to write the notes.</p>
+    <div class="past" id="past" hidden></div>
+  </form>
+
+  <p class="sum" id="sum" hidden><span></span></p>
+  <div class="mid" id="mid" hidden>
+    <div class="notes" id="notes">
+      <section><h2>Decided</h2><ul id="decisions"></ul></section>
+      <section><h2>To do</h2><ul id="tasks"></ul></section>
+      <section><h2>Still open</h2><ul id="questions"></ul></section>
+    </div>
+    <div class="letters" id="letters" hidden>
+      <form class="letter" id="letter">
+        <div class="where"><p><b id="lstate"></b></p><div class="turn" id="turn"><button type="button" aria-label="Draft before"><svg><use href="#i-l"/></svg></button><span></span><button type="button" aria-label="Next draft"><svg><use href="#i-r"/></svg></button></div></div>
+        <label class="fld" id="toline"><span>To</span><input id="to" type="email" autocomplete="off" placeholder="No address yet"></label>
+        <label class="fld sub"><span id="subl">Subject</span><input id="subject" autocomplete="off"></label>
+        <textarea id="body" aria-label="Text of the draft"></textarea>
+        <div class="acts" id="acts"></div>
+      </form>
+    </div>
+  </div>
+  <div class="slide" id="slide" hidden aria-live="polite"><h2></h2><ul></ul></div>
+
+  <div class="bar" id="bar" hidden>
+    <button class="mic" id="mic" aria-pressed="false" aria-label="Mute the microphone"><i></i><svg><use href="#i-mic"/></svg></button>
+    <span class="micw" id="micw" aria-hidden="true"></span>
+    <form class="ask" id="ask"><input id="q" aria-label="Ask Nila or add a note" placeholder="Ask Nila or add a note" autocomplete="off" maxlength="1000"><button aria-label="Send to Nila"><svg><use href="#i-go"/></svg></button></form>
+    <button class="btn line" id="end">End the meeting</button>
+  </div>
+  <div class="bar" id="sbar" hidden>
+    <p class="deck" id="deck"><b></b><span></span></p>
+    <button class="btn line" id="sback"><svg><use href="#i-l"/></svg>Back</button>
+    <button class="btn main" id="snext">Next<svg><use href="#i-r"/></svg></button>
+    <button class="btn line" id="sclose">Close slides</button>
+  </div>
+  <div class="bar" id="ebar" hidden>
+    <p class="deck" id="esaid">The meeting has ended. The notes are kept on this PC.</p>
+    <button class="btn line" id="copy">Copy the notes</button>
+    <button class="btn main" id="again">New meeting</button>
+  </div>
+</div>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id), calm = matchMedia('(prefers-reduced-motion:reduce)');
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e };
+const icon = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + n); s.setAttribute('aria-hidden', 'true'); s.append(u); return s };
+const set = (e, t) => { if (e.textContent !== t) e.textContent = t };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+/* ---- this run's password: the same place Orvima Chat keeps it ---- */
+const token = (() => {
+  const given = new URLSearchParams(location.hash.slice(1)).get('token');
+  if (given !== null) history.replaceState(null, '', location.pathname);
+  try { if (given !== null) sessionStorage.setItem('orvima_own_run', given); return sessionStorage.getItem('orvima_own_run') || '' } catch { return given || '' }
+})();
+const keep = (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v) } catch {} };
+const kept = k => { try { return sessionStorage.getItem(k) } catch { return null } };
+
+async function api(path, body, form) {
+  const o = { headers: { 'X-Orvima-Token': token }, cache: 'no-store' };
+  if (form) { o.method = 'POST'; o.body = form } else if (body) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body) }
+  let r; try { r = await fetch('/api/meeting' + path, o) } catch { throw Object.assign(new Error('gone'), { gone: true }) }
+  let j = {}; try { j = await r.json() } catch {}
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error('This page has lost its password. Go back to Orvima Chat and open Meeting again.'), { fixed: true });
+  if (!r.ok || j.ok === false) throw Object.assign(new Error(typeof j.error === 'string' ? j.error : typeof j.detail === 'string' ? j.detail : 'That did not work. Please try again.'), { status: r.status, body: j, gone: r.status === 502 || r.status === 503 && !j.error && !j.detail });
+  return j;
+}
+
+/* ---- trouble: one place, plain words ---- */
+const woes = new Map();
+function woe(key, text, label, act) { text ? woes.set(key, { text, label, act }) : woes.delete(key); const w = [...woes.values()].pop(), b = $('trouble'); b.hidden = !w; lay(); if (!w) return; set(b.firstElementChild, w.text); const k = b.lastElementChild; k.textContent = w.label || 'Close'; k.onclick = () => { const f = w.act; if (f) f(); else woe(key) }; lay() }
+const oops = e => e.gone ? woe('gone', 'Orvima is not answering on this PC. Still trying.', 'Try now', poll) : woe('act', e.message);
+
+/* ---- the sky: Nila is the moon ---- */
+const look = { x: .74, y: .3, r: .16, h: .6, phase: .16, glow: 0, v: 0, dawn: 0, top: innerHeight * .6 }, want = { ...look };
+const paint = (() => {
+  const cv = $('sky'), g = cv.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'low-power' });
+  if (!g) { cv.remove(); document.body.style.background = 'radial-gradient(circle at 74% 24%,#eef6f3 0 60px,#23505c 64px,#0a2c38 260px,#04161f 60vw)'; return () => {} }
+  const sh = (t, s) => { const o = g.createShader(t); g.shaderSource(o, s); g.compileShader(o); return o }, p = g.createProgram();
+  g.attachShader(p, sh(g.VERTEX_SHADER, 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}'));
+  // The same family as /glass/sky.js, with a level horizon, a moon that has phases, and a path of light that follows the voice.
+  g.attachShader(p, sh(g.FRAGMENT_SHADER, `precision highp float;
+uniform vec2 s;uniform vec4 m;uniform vec4 n;uniform vec2 t;
+float hs(vec2 c){return fract(sin(dot(c,vec2(127.1,311.7)))*43758.5453);}
+float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y);}
+vec3 scene(vec2 p){
+  vec2 c=m.xy;float r=m.z,h=m.w,d=length(p-c),up=clamp(p.y/h,0.,1.),T=t.x,lit=n.x,v=n.z;
+  vec3 k=mix(vec3(.008,.040,.075),vec3(.045,.215,.270),pow(up,1.7));
+  k+=vec3(.10,.17,.18)*exp(-(h-p.y)/(s.y*.085))*step(p.y,h);
+  k+=n.w*(vec3(.46,.22,.125)*exp(-(h-p.y)/(s.y*.075))+vec3(.10,.07,.05)*pow(up,3.))*(.55+.45*smoothstep(s.x,0.,p.x));
+  float cell=max(26.,s.y*.034);vec2 cs=p/cell,ci=floor(cs);float hh=hs(ci);
+  if(hh>.80&&d>r){vec2 at=vec2(hs(ci+3.1),hs(ci+7.7))*.7+.15;k+=vec3(.80,.93,1.)*smoothstep(1.5+hh,.2,length(fract(cs)-at)*cell)*(.2+.7*hs(ci+1.7))*(.8+.2*sin(T*1.7+hh*90.))*smoothstep(.95,.35,up)*(1.-n.w*.7);}
+  float g=n.y;
+  k+=vec3(.46,.63,.67)*(.10+.30*lit+.24*g)*exp(-pow(max(d-r*.7,0.)/(r*(1.0+.55*g+.35*v)),1.25));
+  k+=vec3(.92,.93,.80)*g*(.14+.30*v)*exp(-max(d-r,0.)/(r*.30));
+  if(d<r+2.){vec2 q=(p-c)/r;float z=sqrt(max(0.,1.-dot(q,q)));vec3 N=vec3(q,z);
+    float a=3.14159*(1.-lit);vec3 L=vec3(sin(a)*vec2(.86,.42)/.957,cos(a));float li=smoothstep(-.05,.20+.25*lit,dot(N,L));
+    vec2 w=q*1.7/(1.+.35*z)+vec2(3.1,1.4);float sea=smoothstep(.36,.74,ns(w*1.55+ns(w*3.7)*.55)*.55+ns(w*3.9+7.)*.28+ns(w*8.3)*.17);float fine=ns(w*9.)*.45+ns(w*19.)*.3+ns(w*41.)*.25;
+    vec3 mo=mix(vec3(.985,.985,.945),vec3(.70,.785,.79),sea*.62)*(.93+.10*fine);mo*=.86+.14*z;mo=mix(mo,vec3(1.,.985,.90),g*.35);
+    vec3 dark=k*.62+vec3(.045,.095,.115)*(.8+.4*z);
+    k=mix(k,mix(dark,mo,li),smoothstep(1.,-1.,d-r));}
+  if(p.y>h-1.5){float y=(p.y-h)/s.y,e=max(p.y-h,0.);
+    vec3 wa=mix(vec3(.040,.205,.250),vec3(.006,.060,.090),smoothstep(0.,.30,y));wa+=n.w*vec3(.34,.17,.10)*exp(-y*14.);
+    float per=1./(y+.030);float w1=sin(per*2.6+T*1.1+p.x/s.y*3.),w2=ns(vec2(p.x/s.y*(5.+per*.55),per*3.2+T*.55)),w3=ns(vec2(p.x/s.y*(16.+per*1.3)+T*.12,per*7.-T*.8));
+    wa+=vec3(.030,.075,.085)*(w2-.45)*smoothstep(0.,.04,y);wa+=vec3(.02,.05,.055)*w1*.4*smoothstep(.0,.05,y);
+    float sway=(w2-.5)*r*(.5+2.8*y+1.3*v),wide=r*(.40+2.1*y)*(1.+1.15*v*(.5+w1*.5));
+    float path=exp(-pow((p.x-c.x+sway)/wide,2.));float gl=smoothstep(.60-.26*path-.12*v,.80,w3*.62+w2*.42);
+    float bright=(.13+.50*lit+.30*g+.65*v);
+    wa+=vec3(.80,.90,.87)*path*bright*(.16+1.15*gl)*smoothstep(-.001,.012,y+.004);
+    wa+=vec3(.36,.56,.60)*bright*.16*exp(-pow((p.x-c.x)/(r*4.5),2.))*gl;
+    k=mix(k,wa,smoothstep(-1.,1.,p.y-h));k+=vec3(.16,.25,.26)*exp(-abs(p.y-h)/1.6)*(.5+lit*.5);}
+  return k;}
+void main(){vec2 p=vec2(gl_FragCoord.x,s.y-gl_FragCoord.y);
+  float f=t.y,a=fract(p.x/f)*2.-1.,d=length((p-m.xy)*vec2(1.,.72)),G=smoothstep(m.z*1.15,m.z*3.4,d),b=(a*abs(a)*f*1.5-a*f*.45)*G;
+  vec3 k=(scene(p+vec2(b-f*.03*G,0.))+scene(p+vec2(b+f*.03*G,0.)))*.5;
+  k+=vec3(.030,.052,.056)*smoothstep(-.66,-1.,a)*G;k-=vec3(.020,.024,.024)*smoothstep(.55,1.,a)*G;
+  k+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.98,78.23)))*43758.5)-.5)/150.;gl_FragColor=vec4(k,1.);}`));
+  g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) console.error(g.getProgramInfoLog(p), g.getError()); g.useProgram(p); g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer()); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW); g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+  const at = n => g.getUniformLocation(p, n), S = at('s'), M = at('m'), N = at('n'), T = at('t');
+  cv.addEventListener('webglcontextlost', e => e.preventDefault()); cv.addEventListener('webglcontextrestored', () => location.reload());
+  return time => { const q = Math.min(1, 1400 / innerWidth), W = Math.round(innerWidth * q), H = Math.round(innerHeight * q); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; g.viewport(0, 0, W, H) }
+    g.uniform2f(S, W, H); g.uniform4f(M, look.x * W, look.y * H, look.r * H, look.h * H); g.uniform4f(N, look.phase, look.glow, look.v, look.dawn); g.uniform2f(T, time, Math.max(17, W / 44)); g.drawArrays(g.TRIANGLES, 0, 3) };
+})();
+
+let M = null, listening = false, talking = false, level = 0, mode = 'start', lastTop = 0;
+/** Where the table's edge, the horizon and the moon go for what is happening now. */
+function lay() {
+  const W = innerWidth, H = innerHeight, small = W <= 760, head = small ? 56 : 70; let top;
+  if (mode === 'start') top = H - $('begin').offsetHeight - $('trouble').offsetHeight;
+  else if (mode === 'slides') top = Math.max(small ? 200 : 176, H * .235);
+  else if (mode === 'letter' || mode === 'ended') top = Math.max(small ? 170 : 178, H * (mode === 'letter' ? .235 : .33));
+  else { const few = M ? M.notes.decisions.length + M.notes.tasks.length + M.notes.questions.length : 0; top = small ? H * .40 : H * (few > 5 ? .46 : few ? (H < 800 ? .465 : .52) : .60) - $('trouble').offsetHeight }
+  top = Math.round(Math.max(head + 90, top));
+  if (top !== lastTop) { lastTop = top; document.documentElement.style.setProperty('--top', top + 'px') }
+  const open = top, hz = mode === 'start' ? .74 : top < H * .3 ? .80 : .69; let hor = open * hz;
+  const phone = small && mode !== 'start', r = phone ? W * .105 : Math.min((hor - head * .35) * (mode === 'start' ? .40 : .37), W * (small ? .17 : W < 1280 ? .10 : .115)); const cx = phone ? .83 : small ? .80 : W < 1280 && mode !== 'start' ? .69 : .735, cy = phone ? 104 : Math.max(r + head * .42, hor - r * 1.62);
+  want.top = top; want.h = hor / H; want.r = r / H; want.x = cx; want.y = cy / H;
+  const by = $('by'); by.style.left = `min(${Math.round(cx * W + r * (W < 1280 ? 1.28 : 1.5))}px, calc(100vw - 200px))`; by.style.top = Math.round(cy) + 'px'; $('shine').style.left = cx * 100 + '%';
+}
+let pinned = true; $('said').addEventListener('wheel', () => setTimeout(() => { const s = $('said'); pinned = s.scrollHeight - s.scrollTop - s.clientHeight < 60 }, 200), { passive: true });
+new ResizeObserver(() => { if (pinned) $('said').scrollTop = 1e9 }).observe($('said'));
+let was = 0, before = 0;
+function frame(ts) {
+  requestAnimationFrame(frame); if (ts - was < 31 || document.hidden) return; const dt = Math.min(.1, (ts - was) / 1000); was = ts;
+  let v = 0; if (talking && ears) { ears.getFloatTimeDomainData(buf); let e = 0; for (const x of buf) e += x * x; v = Math.min(1, Math.sqrt(e / buf.length) * 5.5) } 
+  const busy = M && M.busy && M.status !== 'ended'; want.v = v; want.glow = talking ? 1 : 0; want.dawn = M && M.status === 'ended' && mode !== 'start' ? 1 : 0;
+  want.phase = mode === 'start' ? .80 : talking ? 1 : M && M.status === 'ended' ? .62 : busy ? .56 + (calm.matches ? 0 : .10 * Math.sin(ts / 700)) : .20;
+  let moving = !calm.matches; for (const k in want) { const s = calm.matches ? 1 : 1 - Math.exp(-dt * (k === 'v' ? (want.v > look.v ? 18 : 7) : k === 'phase' || k === 'glow' || k === 'dawn' ? 2.6 : 4.2)); const d = want[k] - look[k]; if (Math.abs(d) > 1e-4) moving = true; look[k] += d * s }
+  if (calm.matches) look.v = 0;
+  if (moving || ts - before > 1000) { before = ts; paint(calm.matches ? 4 : ts / 1000) }
+  $('shine').style.opacity = (.32 + .22 * look.phase + .4 * look.v).toFixed(3); level *= .86; $('mic').firstElementChild.style.setProperty('--l', (1 + Math.min(.55, level * 5)).toFixed(3));
+}
+
+/* ---- Nila's voice ---- */
+let ac = null, ears = null, buf = null, playing = null, lastSaid = null, slideKey = '', quietUntil = 0; const queue = [];
+function sound() { if (!ac) { ac = new AudioContext(); ears = ac.createAnalyser(); ears.fftSize = 1024; buf = new Float32Array(1024); ears.connect(ac.destination) } if (ac.state === 'suspended') ac.resume().catch(() => {}); return ac }
+async function speak(job) { queue.push(job); if (playing) return;
+  while (queue.length) { const j = playing = queue.shift(); j.stop ||= () => { j.off = true; j.wake && j.wake() };
+    try { await play(j) } catch {} talking = false; quietUntil = Date.now() + 350; playing = null; shown(); if (!j.off && j.then) j.then() } }
+async function play(j) {
+  let data = null; if (j.audio) { try { const r = await fetch(j.audio, { headers: { 'X-Orvima-Token': token } }); if (r.ok) data = await sound().decodeAudioData(await r.arrayBuffer()) } catch {} } if (j.off) return;
+  if (data && ac.state !== 'running') await Promise.race([ac.resume().catch(() => {}), wait(400)]);
+  for (let i = 0; i < 75 && data && !j.off && [...sources.values()].some(s => s.seg); i++) await wait(80); // let people finish their sentence first
+  if (j.off) return;
+  if (data && ac.state === 'running') { const s = ac.createBufferSource(); s.buffer = data; s.connect(ears); talking = true; shown(); await new Promise(r => { j.wake = r; s.onended = r; setTimeout(r, data.duration * 1000 + 1500); s.start() }); try { s.stop() } catch {} }
+  else if (j.read) await Promise.race([wait(1800 + j.text.split(/\s+/).length * 330), new Promise(r => { j.wake = r })]); // no sound: leave time to read it
+}
+function hush() { queue.splice(0).forEach(j => j.stop && j.stop()); if (playing) playing.stop(); talking = false; shown() }
+$('hush').onclick = hush;
+
+/* ---- drawing the meeting ---- */
+let waved = null;
+function show(m, first) {
+  if (M && M.id === m.id && m.rev < M.rev) return; const same = M && M.id === m.id && m.rev === M.rev; const old = M && M.id === m.id ? M : null; M = m; if (same && !first) return;
+  if (!m.trouble || m.trouble !== waved) { waved = ''; woe('ai', m.trouble || '', 'Close', () => { waved = m.trouble; woe('ai') }) } set($('title'), m.title || 'Meeting'); document.title = 'Nila, in your meeting: ' + (m.title || '');
+  if (first) { lastSaid = m.said ? m.said.id : null; slideKey = '' }
+  drawLines(m, first); drawNotes(m, first || !old); drawDrafts(m); drawSlides(m); shown(); lay();
+  if (old && old.said && !m.said) { hush(); lastSaid = null } // someone said stop
+  if (m.said && m.said.id !== lastSaid) { lastSaid = m.said.id; speak({ audio: m.said.audio, text: m.said.text || '' }) }
+  if (m.slides) { const k = m.slides.id + ':' + m.slides.at; if (k !== slideKey) { slideKey = k; if (m.status !== 'ended') talkSlide(m.slides) } } else if (slideKey) { slideKey = ''; [...queue, playing].forEach(j => j && j.slide && j.stop && j.stop()) }
+}
+function drawLines(m, first) {
+  const box = $('lines'); let last = null, added = false;
+  for (const l of m.lines) { let li = $('line-' + l.id); if (!li) { li = el('li', first ? '' : 'in'); li.id = 'line-' + l.id; if (l.who === 'nila') li.append(el('b', '', 'Nila')); else if (l.who === 'typed') li.append(el('b', '', 'Typed')); li.append(document.createTextNode('')); box.append(li); added = true } const n = li.lastChild; if (n.nodeValue !== l.text) n.nodeValue = l.text; last = li }
+  for (const li of box.children) li.classList.toggle('new', li === last);
+  if (first) pinned = true; if (added && pinned) requestAnimationFrame(() => { $('said').scrollTop = 1e9 });
+}
+const post = (path, body) => api('/' + M.id + path, body).then(j => { woe('act'); if (j.meeting) show(j.meeting); return j }, e => { oops(e); throw e });
+const quiet = () => {};
+function source(note, on) { const ids = note.from || []; for (const li of $('lines').children) li.classList.toggle('lit', on && ids.includes(+li.id.slice(5))); const f = (gist(), on) && ids.length && $('line-' + ids[ids.length - 1]), s = $('said'); if (f) s.scrollTo({ top: f.offsetTop + f.offsetHeight - s.clientHeight * .8, behavior: calm.matches ? 'auto' : 'smooth' }); else if (!on) s.scrollTo({ top: 1e9, behavior: calm.matches ? 'auto' : 'smooth' }) }
+const gist = () => { const g = $('gist'), y = M && M.status === 'ended' && !$('lines').querySelector('.lit'); g.hidden = !y; if (y) set(g, M.notes.summary || M.title || 'Meeting') };
+const byId = id => [...M.notes.decisions, ...M.notes.tasks, ...M.notes.questions].find(n => n.id === id);
+function drawNotes(m, first) {
+  const s = $('sum').firstElementChild; set(s, m.notes.summary || (m.status === 'ended' ? '' : m.lines.length ? 'The notes will gather here as people talk.' : 'Just talk. Say “Nila” when you want an answer, some ideas on this screen, or a letter written.'));
+  let fresh = 0;
+  for (const [kind, empty] of [['decisions', 'Nothing decided yet'], ['tasks', 'Nothing to do yet'], ['questions', 'No open questions']]) {
+    const box = $(kind), have = new Map([...box.children].filter(c => c.dataset.id).map(c => [c.dataset.id, c])); let prev = null;
+    for (const n of m.notes[kind]) { let li = have.get(String(n.id)); const isNew = !li; if (isNew) li = makeNote(n, kind); have.delete(String(n.id)); fillNote(li, n, kind, m);
+      const spot = prev ? prev.nextSibling : box.firstChild; if (li !== spot) box.insertBefore(li, spot); prev = li; if (isNew && !first) lift(li, n, fresh++) }
+    have.forEach(c => c.remove()); let e = box.querySelector('.none'); if (!m.notes[kind].length) { if (!e) box.append(e = el('li', 'none')); set(e, m.status === 'ended' ? empty.replace(' yet', '') : empty) } else if (e) e.remove();
+  }
+}
+function makeNote(n, kind) {
+  const li = el('li'); li.dataset.id = n.id; const id = n.id;
+  if (kind === 'tasks') { const t = el('button', 'tick'); t.type = 'button'; t.setAttribute('role', 'checkbox'); t.append(icon('ok')); t.onclick = () => post('/notes/' + encodeURIComponent(id), { act: 'tick' }).catch(quiet); li.append(t) }
+  const d = el('div'); d.append(el('span', 't')); if (kind === 'tasks') d.append(el('small')); li.append(d);
+  const f = el('span', 'fix'); for (const [i, name, run] of [['pen', 'Change', () => edit(li, id)], ['x', 'Remove', () => post('/notes/' + encodeURIComponent(id), { act: 'remove' }).catch(quiet)]]) { const b = el('button'); b.type = 'button'; b.title = name; b.dataset.name = name; b.append(icon(i)); b.onclick = run; f.append(b) } li.append(f);
+  li.onmouseenter = () => source(byId(id) || {}, true); li.onmouseleave = () => source({}, false); li.addEventListener('focusin', li.onmouseenter); li.addEventListener('focusout', li.onmouseleave); return li;
+}
+function fillNote(li, n, kind, m) {
+  set(li.querySelector('.t'), n.text); li.querySelectorAll('.fix button').forEach(b => b.setAttribute('aria-label', b.dataset.name + ': ' + n.text));
+  if (kind !== 'tasks') return; const t = li.querySelector('.tick'); t.setAttribute('aria-checked', !!n.done); t.setAttribute('aria-label', n.text); li.classList.toggle('done', !!n.done);
+  const s = li.querySelector('small'), has = m.drafts.some(d => d.task_id === n.id && d.state !== 'dropped'), key = [n.who, n.by, n.draftable && !has && !n.done, m.busy === 'drafting'].join('|'); if (s.dataset.key === key) return; s.dataset.key = key;
+  s.replaceChildren(el('span', '', n.who || 'No name yet'), el('span', '', n.by || 'No date yet'));
+  if (n.draftable && !has && !n.done) { const b = el('button', '', m.busy === 'drafting' ? 'Writing a draft' : 'Write the draft'); b.type = 'button'; b.disabled = m.busy === 'drafting'; b.onclick = () => { b.disabled = true; set(b, 'Writing a draft'); wanted = n.id; post('/drafts', { task_id: n.id }).then(kick, () => { wanted = null; s.dataset.key = ''; fillNote(li, n, kind, M) }) }; s.append(b) }
+}
+/** The words leave the water and settle on the table. */
+function lift(li, n, i) {
+  if (calm.matches || i > 3 || mode === 'slides' || document.hidden) return; li.classList.add('coming');
+  setTimeout(() => { const from = $('line-' + (n.from || []).slice(-1)[0]), t = li.querySelector('.t'), b = t.getBoundingClientRect(), w = $('said').getBoundingClientRect(); let a = from && from.getBoundingClientRect(); if (!a || a.bottom < w.top + 30 || a.top > w.bottom) a = { left: w.left, top: w.bottom - 50 };
+    const f = el('p', 'fly', n.text), cs = getComputedStyle(t); f.style.cssText = `left:${b.left}px;top:${b.top}px;width:${b.width}px;font-size:${cs.fontSize}`; document.body.append(f); $('said').classList.add('give'); clearTimeout(lift.t); lift.t = setTimeout(() => $('said').classList.remove('give'), 900); li.scrollIntoView({ block: 'nearest' });
+    const dx = a.left - b.left, dy = a.top - b.top; f.animate([{ transform: `translate(${dx}px,${dy}px)`, color: '#ffdf6b', opacity: 0 }, { transform: `translate(${dx}px,${dy - 16}px)`, color: '#ffdf6b', opacity: 1, offset: .22, easing: 'cubic-bezier(.5,0,.2,1)' }, { color: '#0a6b72', offset: .72 }, { transform: 'none', color: '#06282c', opacity: 1 }], { duration: 1500, fill: 'both' }).finished.finally(() => { li.classList.remove('coming'); f.remove() }) }, 320 + i * 480);
+}
+function edit(li, id) {
+  const t = li.querySelector('.t'); if (li.querySelector('.edit')) return; const a = el('textarea', 'edit'); a.value = t.textContent; a.rows = Math.max(1, Math.round(t.offsetHeight / 30)); a.setAttribute('aria-label', 'Change this note'); t.hidden = true; t.after(a); a.focus(); a.select(); let done = false;
+  const end = save => { if (done) return; done = true; const v = a.value.trim(); a.remove(); t.hidden = false; if (save && v && v !== t.textContent) { t.textContent = v; post('/notes/' + encodeURIComponent(id), { act: 'edit', text: v }).catch(quiet) } };
+  a.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); end(true) } else if (e.key === 'Escape') { e.stopPropagation(); end(false) } }; a.onblur = () => end(true);
+}
+
+/* ---- presenting ---- */
+let slideDrawn = '';
+function drawSlides(m) {
+  const s = m.slides, k = s ? s.id + ':' + s.at : ''; if (!s) { slideDrawn = ''; return } const i = s.items[s.at] || s.items[0]; if (!i) return;
+  if (k !== slideDrawn) { slideDrawn = k; const h = $('slide').querySelector('h2'), u = $('slide').querySelector('ul'); h.textContent = i.title; h.className = ''; void h.offsetWidth; h.className = 'in'; u.replaceChildren(...(i.points || []).slice(0, 3).map((p, x) => { const li = el('li', 'in', p); li.style.animationDelay = .16 + x * .14 + 's'; return li })) }
+  set($('deck').firstElementChild, `${s.at + 1} of ${s.items.length}`); set($('deck').lastElementChild, s.title || ''); $('sback').disabled = s.at <= 0; $('snext').disabled = s.at >= s.items.length - 1;
+}
+async function talkSlide(s) {
+  const key = slideKey, at = s.at; if (playing && playing.slide) playing.stop(); queue.splice(0, queue.length, ...queue.filter(j => !j.slide));
+  for (let i = 0; i < 6 && slideKey === key && M.slides && !(M.slides.items[at] || {}).audio; i++) await wait(400); // the voice may still be on its way
+  if (slideKey !== key || !M.slides) return; const i = M.slides.items[at]; if (!i) return;
+  speak({ slide: true, read: true, audio: i.audio, text: i.say || i.title, then: () => { if (slideKey === key && at + 1 < M.slides.items.length) turn(at + 1) } });
+}
+const turn = at => { if (M && M.slides && at >= 0 && at < M.slides.items.length) post('/slides', { at }).catch(quiet) };
+const closeSlides = () => { hush(); post('/slides', { close: true }).catch(quiet) };
+$('sback').onclick = () => turn(M.slides.at - 1); $('snext').onclick = () => turn(M.slides.at + 1); $('sclose').onclick = closeSlides;
+
+/* ---- drafts: nothing leaves without a click here ---- */
+let wanted = null, cur = null, dirty = false, busyDraft = false, savedAt = {}, mailed = {};
+const live = m => m.drafts.filter(d => d.state !== 'dropped');
+function drawDrafts(m) {
+  const all = live(m); if (!all.length) { cur = null; return } const asked = wanted != null && all.find(x => x.task_id === wanted); if (asked) { flush(); cur = asked.id; wanted = null } let d = all.find(x => x.id === cur); if (!d) { const gone = m.drafts.find(x => x.id === cur); d = gone && all.find(x => x.task_id === gone.task_id) || all.find(x => x.state === 'waiting') || all[0]; cur = d.id; dirty = false }
+  const f = $('letter'); if (f.dataset.id !== String(d.id)) { f.dataset.id = d.id; dirty = false }
+  if (!dirty) for (const k of ['to', 'subject', 'body']) if ($(k).value !== (d[k] || '')) $(k).value = d[k] || '';
+  const mail = d.kind === 'mail', sent = d.state === 'sent'; $('toline').hidden = !mail; set($('subl'), mail ? 'Subject' : 'Title'); for (const k of ['to', 'subject', 'body']) $(k).readOnly = sent;
+  const n = all.indexOf(d), tn = $('turn'); tn.hidden = all.length < 2; set(tn.children[1], `${n + 1} of ${all.length}`); tn.children[0].disabled = !n; tn.children[2].disabled = n === all.length - 1; tn.children[0].onclick = () => pick(all[n - 1].id); tn.children[2].onclick = () => pick(all[n + 1].id);
+  set($('lstate'), sent ? 'Sent' : d.state === 'saved' ? (mail ? 'Saved on this PC. It has not been sent.' : 'Saved on this PC.') : mail ? 'A draft. Nothing has been sent yet.' : 'A draft. Nothing has been saved or sent yet.'); acts(d);
+}
+function pick(id) { flush(); cur = id; drawDrafts(M) }
+const fields = () => ({ to: $('to').value.trim(), subject: $('subject').value, body: $('body').value });
+const flush = () => { if (dirty && cur && M) { dirty = false; Object.assign(M.drafts.find(d => d.id === cur) || {}, fields()); return post('/drafts/' + encodeURIComponent(cur), { act: 'edit', ...fields() }).catch(() => { dirty = true }) } };
+function acts(d) {
+  const box = $('acts'), mail = d.kind === 'mail', to = $('to').value.trim(), good = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to), can = mail && M.can_send && good, key = [d.id, d.state, mail, can, to, d.note, busyDraft, savedAt[d.id], mailed[d.id]].join('|'); if (box.dataset.key === key) return; box.dataset.key = key;
+  const b = (t, c, run) => { const x = el('button', 'btn ' + c, t); x.type = 'button'; x.disabled = busyDraft; x.onclick = run; return x }, out = [];
+  if (d.state !== 'sent') { if (can) out.push(b(busyDraft === 'send' ? 'Sending' : 'Send it', 'go', () => act('send'))); else if (mail) out.push(b('Open in mail app', 'go', mailApp)); out.push(b('Save', can || mail ? 'line' : 'go', () => act('save'))); out.push(b('Not now', '', () => act('drop'))) }
+  const say = d.note || mailed[d.id] || (savedAt[d.id] ? 'Saved to ' + savedAt[d.id] : (d.state === 'sent' ? 'Sent to ' + to : can ? 'It goes to ' + to + ' only when you press Send it.' : !mail ? '' : !good && M.can_send ? 'Add an address and you can send it from here.' : 'You send it yourself from your mail app.')); out.push(el('p', '', say)); box.replaceChildren(...out);
+}
+function mailApp() { flush(); const f = fields(), q = b => `mailto:${encodeURIComponent(f.to).replace(/%40/g, '@')}?subject=${encodeURIComponent(f.subject)}&body=${encodeURIComponent(b.replace(/\r?\n/g, '\r\n'))}`; let u = q(f.body); if (u.length > 1900) { navigator.clipboard.writeText(f.body).catch(quiet); u = q(''); mailed[cur] = 'It is too long for the link, so the text is copied. Paste it into the mail.' } else mailed[cur] = 'Opened in your mail app. It is not sent until you send it there.'; const a = el('a'); a.href = u; a.click(); drawDrafts(M) }
+async function act(what) { if (busyDraft) return; const id = cur, typed = fields(); Object.assign(M.drafts.find(d => d.id === id) || {}, typed); busyDraft = what; drawDrafts(M); dirty = false; delete mailed[id]; try { const j = await api(`/${M.id}/drafts/${encodeURIComponent(id)}`, { act: what, ...(what === 'drop' ? {} : typed) }); woe('act'); if (j.path) savedAt[id] = j.path; if (what === 'drop') cur = null; busyDraft = false; if (j.meeting) show(j.meeting) } catch (e) { dirty = true; if (e.body && e.body.meeting) show(e.body.meeting); oops(e) } busyDraft = false; if (M) { drawDrafts(M); shown(); lay() } }
+for (const k of ['to', 'subject', 'body']) { $(k).oninput = () => { dirty = true; if (M && cur) acts(M.drafts.find(d => d.id === cur) || {}) }; $(k).onchange = flush }
+$('letter').onsubmit = e => e.preventDefault();
+
+/* ---- which screen ---- */
+function shown() {
+  const m = M; mode = !m ? 'start' : m.slides && m.status !== 'ended' ? 'slides' : live(m).length ? 'letter' : m.status === 'ended' ? 'ended' : 'listen'; const at = mode, on = (id, y) => { $(id).hidden = !y };
+  document.body.dataset.mode = at; on('hello', at === 'start'); on('begin', at === 'start'); on('said', at !== 'start'); on('by', at !== 'start'); on('mid', at !== 'start' && at !== 'slides'); on('sum', at !== 'start' && at !== 'slides' && $('sum').textContent && !(m.status === 'ended' || at === 'letter')); on('letters', at === 'letter'); $('table').classList.toggle('has-letter', at === 'letter');
+  on('slide', at === 'slides'); on('sbar', at === 'slides'); const ended = m && m.status === 'ended'; on('bar', m && !ended && at !== 'slides'); on('ebar', ended); on('clock', !!m && !ended); document.body.classList.toggle('over', !!ended); gist(); on('hush', talking); if (!m) { set($('title'), ''); return }
+  const b = m.busy; set($('state'), talking ? 'Nila is speaking' : b === 'answering' ? 'Nila is thinking' : b === 'drafting' ? 'Nila is writing a draft' : b === 'notes' ? 'Nila is taking notes' : ended ? 'Meeting ended' : !listening ? 'Nila is not listening' : muted ? 'You are muted' : 'Nila is listening');
+  $('mic').setAttribute('aria-pressed', muted || !listening); $('mic').querySelector('use').setAttribute('href', muted || !listening ? '#i-off' : '#i-mic'); $('mic').setAttribute('aria-label', !listening ? 'Start listening' : muted ? 'Unmute the microphone' : 'Mute the microphone'); set($('micw'), !listening ? 'Start listening' : muted ? 'Muted' : hears() ? 'Hearing you' : 'Listening');
+}
+let heardAt = 0; const hears = () => Date.now() - heardAt < 600;
+
+/* ---- listening: each source finds the speech for itself and sends it in order ---- */
+let muted = false; const sources = new Map(), RATE = 16000, F = 320;
+const TAP = `registerProcessor('tap',class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}process(i){const c=i[0];if(c&&c[0]){for(let k=0;k<c[0].length;k++){let v=0;for(const ch of c)v+=ch[k];this.b[this.n++]=v/c.length;if(this.n===2048){this.port.postMessage(this.b);this.b=new Float32Array(2048);this.n=0}}}return true}})`;
+async function hear(who, stream) {
+  let cx, src; try { cx = new AudioContext({ sampleRate: RATE }); src = cx.createMediaStreamSource(stream) } catch { cx = new AudioContext(); src = cx.createMediaStreamSource(stream) } cx.resume().catch(quiet);
+  const s = { who, stream, cx, frame: new Float32Array(F), n: 0, acc: 0, cnt: 0, pos: 0, ring: [], seg: null, floor: .004, run: [], out: [], sending: false, screen: (stream.getAudioTracks()[0].getSettings() || {}).displaySurface }; sources.set(who, s); const got = b => feed(s, b, cx.sampleRate), mute = cx.createGain(); mute.gain.value = 0; mute.connect(cx.destination);
+  try { const url = URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })); await cx.audioWorklet.addModule(url); URL.revokeObjectURL(url); s.node = new AudioWorkletNode(cx, 'tap'); s.node.port.onmessage = e => got(e.data) } catch { s.node = cx.createScriptProcessor(2048, 1, 1); s.node.onaudioprocess = e => got(e.inputBuffer.getChannelData(0).slice()) }
+  src.connect(s.node); s.node.connect(mute); stream.getAudioTracks()[0].addEventListener('ended', () => { if (sources.get(who) !== s) return; drop(who); if (who === 'call') woe('call', 'The call is no longer shared, so Nila only hears this room.'); else { listening = false; woe('mic', 'The microphone was unplugged or switched off.', 'Try again', () => { woe('mic'); listen() }) } shown() }); return s;
+}
+function drop(who) { const s = sources.get(who); if (!s) return; if (s.seg) cut(s, true); s.dead = true; s.stream.getTracks().forEach(t => t.stop()); s.cx.close().catch(quiet); sources.delete(who) }
+/** Any rate in, 16 kHz mono frames of 20 ms out. */
+function feed(s, b, rate) { if (s.dead) return; const step = rate / RATE; for (const x of b) { s.acc += x; s.cnt++; s.pos++; if (s.pos >= step) { s.pos -= step; s.frame[s.n++] = s.acc / s.cnt; s.acc = 0; s.cnt = 0; if (s.n === F) { const f = s.frame; s.frame = new Float32Array(F); s.n = 0; voice(s, f) } } } }
+function voice(s, f) {
+  let e = 0; for (const x of f) e += x * x; const rms = Math.sqrt(e / F); 
+  const held = (talking || Date.now() < quietUntil) && (s.who === 'room' || s.screen && s.screen !== 'browser'); // or Nila would hear herself
+  if (held || s.who === 'room' && muted) { if (s.seg) cut(s, true); s.ring.length = 0; s.run.length = 0; return }
+  if (s.who === 'room') level = Math.max(level, rms);
+  s.floor = rms < s.floor ? s.floor * .9 + rms * .1 : Math.min(.05, s.floor * (s.seg ? 1.0015 : 1.006)); s.floor = Math.max(s.floor, .0008); const loud = rms > Math.max(.0055, s.floor * (s.seg ? 2.1 : 3)); f.rms = rms;
+  if (loud && s.who === 'room') heardAt = Date.now();
+  if (!s.seg) { s.ring.push(f); if (s.ring.length > 17) s.ring.shift(); s.run.push(loud); if (s.run.length > 5) s.run.shift(); if (s.run.filter(Boolean).length >= 4) { s.seg = { f: s.ring.splice(0), voiced: 4, still: 0, at: Date.now() / 1000 - M.started - .34 }; s.run.length = 0 } return }
+  const g = s.seg; g.f.push(f); if (loud) { g.voiced++; g.still = 0 } else g.still++;
+  if (g.still >= 30) cut(s, true); // 600 ms of quiet
+  else if (g.f.length >= 700) { let at = g.f.length - 1, low = 9; for (let i = g.f.length - 150; i < g.f.length; i++) if (g.f[i].rms <= low) { low = g.f[i].rms; at = i } const rest = g.f.splice(at); cut(s, true); s.seg = { f: rest, voiced: 15, still: g.still, at: g.at + at * F / RATE } } // 14 s: cut at the quietest recent point
+}
+function cut(s, send) { const g = s.seg; s.seg = null; if (!send || g.voiced < 15) return; const keepF = Math.max(1, g.f.length - Math.max(0, g.still - 12)); s.out.push({ wav: wav(g.f.slice(0, keepF)), at: Math.max(0, g.at) }); if (s.out.length > 40) s.out.shift(); ship(s) }
+function wav(fr) { const n = fr.length * F, b = new ArrayBuffer(44 + n * 2), d = new DataView(b), w = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)) }; w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, RATE, true); d.setUint32(28, RATE * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * 2, true); let o = 44; for (const f of fr) for (const x of f) { d.setInt16(o, Math.max(-1, Math.min(1, x)) * 32767, true); o += 2 } return new Blob([b], { type: 'audio/wav' }) }
+let hearing = 0;
+async function ship(s) { if (s.sending) return; s.sending = true; const id = M && M.id; hearing++; waiting();
+  while (s.out.length && id) { const p = s.out[0], f = new FormData(); f.append('file', p.wav, 'heard.wav'); f.append('who', s.who); f.append('at', p.at.toFixed(2)); try { await api('/' + id + '/heard', null, f); s.out.shift(); woe('gone'); woe('heard'); kick() } catch (e) { if (e.gone) { oops(e); await wait(2000); if (!M || M.id !== id) break } else { s.out.shift(); if (e.fixed || e.status !== 409) woe('heard', e.message) } } }
+  s.sending = false; hearing--; waiting() }
+const waiting = () => set($('wait'), hearing ? 'Writing that down' : '');
+
+/* ---- start, end, keep up ---- */
+async function micOn() { if (!navigator.mediaDevices) throw Object.assign(new Error(), { name: 'NotAllowedError' }); return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }) }
+const micWords = e => e.name === 'NotFoundError' ? 'This PC has no microphone that Nila can use. Plug one in, or type below.' : e.name === 'NotReadableError' ? 'Another app is holding the microphone. Close it there and try again.' : 'Nila cannot hear, because the microphone is blocked for this page. Allow it next to the address, then try again. You can still type.';
+async function listen() { if (sources.has('room')) return; try { const st = await micOn(); if (!M) { st.getTracks().forEach(t => t.stop()); return } await hear('room', st); listening = true; muted = false; woe('mic') } catch (e) { listening = false; woe('mic', micWords(e), 'Try again', () => { woe('mic'); listen() }) } shown() }
+async function shareCall() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { woe('call', 'This window cannot share the sound of a call. Open Orvima in Chrome or Edge for that. Nila still hears this room.'); return null }
+  try { const st = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' }); const v = st.getVideoTracks()[0], surf = v && v.getSettings().displaySurface; if (!st.getAudioTracks().length) { st.getTracks().forEach(t => t.stop()); woe('call', 'No sound was shared, so Nila only hears this room. Share again and switch on “Also share audio”.', 'Share again', again); return null } if (v) v.enabled = false; st.surf = surf; return st } catch { woe('call', 'The call was not shared, so Nila only hears this room.', 'Share it', again); return null }
+}
+const again = async () => { woe('call'); const st = await shareCall(); if (st && M) { const s = await hear('call', st); s.screen = st.surf } };
+$('call').onclick = e => { const b = e.currentTarget; b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true') };
+$('begin').onsubmit = async e => { e.preventDefault(); const go = $('go'); if (go.disabled) return; go.disabled = true; set(go, 'Starting'); sound(); let st = null; if ($('call').getAttribute('aria-checked') === 'true') st = await shareCall();
+  try { const j = await api('', { title: $('name').value.trim() }); woe('gone'); open(j.meeting); await listen(); if (st) { const s = await hear('call', st); s.screen = st.surf } } catch (x) { if (st) st.getTracks().forEach(t => t.stop()); oops(x) } go.disabled = false; set(go, 'Start listening') };
+function open(m) { $('lines').replaceChildren(); for (const k of ['decisions', 'tasks', 'questions']) $(k).replaceChildren(); $('letter').dataset.id = ''; cur = null; dirty = false; M = null; keep('orvima_meeting', m.id); show(m, true); poll(); if (m.status !== 'ended') $('q').focus({ preventScroll: true }) }
+let timer = 0, polling = false; const kick = () => { clearTimeout(timer); timer = setTimeout(poll, 60) };
+async function poll() { clearTimeout(timer); if (!M || polling) return; polling = true; const id = M.id; let next = 700; try { const j = await api('/' + id); woe('gone'); if (M && M.id === id) show(j.meeting) } catch (e) { if (e.status === 404) { woe('act', 'This meeting is no longer on this PC.'); home() } else { oops(e); next = 1800 } } polling = false; if (M) timer = setTimeout(poll, M.status === 'ended' && !M.busy ? 2500 : next) }
+function home() { hush(); drop('room'); drop('call'); listening = false; M = null; lastSaid = null; keep('orvima_meeting'); clearTimeout(timer); document.title = 'Nila, in your meeting'; $('name').value = ''; shown(); lay(); past(); $('name').focus({ preventScroll: true }) }
+$('again').onclick = async () => { await flush(); home() };
+$('mic').onclick = () => { sound(); if (!listening) return listen(); muted = !muted; shown() };
+$('ask').onsubmit = e => { e.preventDefault(); const q = $('q'), t = q.value.trim(); if (!t || !M) return; sound(); q.value = ''; post('/say', { text: t }).then(kick, () => { if (!q.value) q.value = t }) };
+$('end').onclick = async () => { const b = $('end'); b.disabled = true; set(b, 'Finishing the notes'); hush(); const waits = [...sources.values()]; drop('room'); drop('call'); listening = false; shown(); for (let i = 0; i < 40 && waits.some(s => s.sending); i++) await wait(200); try { await post('/end', {}); kick() } catch {} b.disabled = false; set(b, 'End the meeting') };
+$('copy').onclick = async () => { const n = M.notes, part = (h, l) => l.length ? `\n${h}\n${l.join('\n')}\n` : ''; const t = `${M.title}\n${n.summary || ''}\n` + part('Decided', n.decisions.map(d => '- ' + d.text)) + part('To do', n.tasks.map(d => `- ${d.done ? '(done) ' : ''}${d.text} (${d.who || 'no name yet'}, ${d.by || 'no date yet'})`)) + part('Still open', n.questions.map(d => '- ' + d.text)); try { await navigator.clipboard.writeText(t); set($('copy'), 'Copied') } catch { set($('copy'), 'Could not copy') } setTimeout(() => set($('copy'), 'Copy the notes'), 1800) };
+async function past() { try { const j = await api(''); woe('gone'); const l = (j.meetings || []).slice(0, innerWidth <= 760 ? 3 : 5), box = $('past'); box.hidden = !l.length; box.replaceChildren(el('span', '', 'Earlier meetings'), ...l.map(m => { const b = el('button'); b.type = 'button'; b.append(el('b', '', m.title || 'Meeting'), el('span', '', new Date(m.started * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' }))); b.onclick = () => { sound(); api('/' + m.id).then(j => open(j.meeting), oops) }; return b })) } catch (e) { oops(e); if (e.gone && !M) setTimeout(() => { if (!M) past() }, 2500) } lay() }
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') { if (talking || playing) { e.preventDefault(); hush() } else if (M && M.slides) closeSlides(); return }
+  if (!M || !M.slides || M.status === 'ended' || /INPUT|TEXTAREA/.test(e.target.tagName) && !$('bar').hidden) return; if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); turn(M.slides.at + 1) } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); turn(M.slides.at - 1) }
+});
+setInterval(() => { if (!M) return; if (M.status !== 'ended') { const t = Math.max(0, Date.now() / 1000 - M.started), p = n => String(Math.floor(n)).padStart(2, '0'); set($('clock'), (t >= 3600 ? Math.floor(t / 3600) + ':' : '') + p(t / 60 % 60) + ':' + p(t % 60)); if (listening && !muted) set($('micw'), hears() ? 'Hearing you' : 'Listening') } }, 300);
+addEventListener('resize', lay); addEventListener('beforeunload', e => { if (sources.size) e.preventDefault() }); new ResizeObserver(() => { if (mode === 'start') lay() }).observe($('begin'));
+
+shown(); lay(); Object.assign(look, want); requestAnimationFrame(frame); if (document.fonts) document.fonts.ready.then(lay);
+(async () => { const id = kept('orvima_meeting'); if (id) try { const j = await api('/' + encodeURIComponent(id)); if (j.meeting.status !== 'ended') { open(j.meeting); return } } catch {} past() })();
+</script>
+</body>
+</html>

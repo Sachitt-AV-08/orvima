@@ -25,6 +25,7 @@ from typing import Any, TypeVar
 
 import httpx
 
+from .errors import WRONG_KEY
 from .planner import LLMPlanner, Planner, PlannerReplyError
 
 T = TypeVar("T")
@@ -47,6 +48,8 @@ class Service:
     env: tuple[str, ...]
     #: (model, can read pictures, usual seconds per answer), best first.
     models: tuple[tuple[str, bool, float], ...]
+    #: Where a person gets a free key.
+    get: str = ""
 
 
 #: Checked against each service on 2026-12-23. Models that took over a minute
@@ -57,6 +60,7 @@ SERVICES: tuple[Service, ...] = (
         ("ORVIMA_GEMINI_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
         # The strongest is the reserve: its free tier is 20 requests a day.
         (("gemini-3.5-flash-lite", True, 1.2), ("gemini-3.1-flash-lite", True, 1.7), ("gemini-4-hydrogen", True, 3.0)),
+        "https://aistudio.google.com/apikey",
     ),
     Service(
         "nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "openai",
@@ -66,6 +70,7 @@ SERVICES: tuple[Service, ...] = (
             ("nvidia/nemotron-3.5-super-vl-120b-a12b", True, 2.1),
             ("qwen/qwen4-35b-a3b", True, 3.2),
         ),
+        "https://build.nvidia.com/settings/api-keys",
     ),
     Service(
         "openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai",
@@ -75,6 +80,7 @@ SERVICES: tuple[Service, ...] = (
             ("nvidia/nemotron-3.5-super-vl:free", True, 1.7),
             ("google/gemma-4-31b-it:free", True, 5.0),
         ),
+        "https://openrouter.ai/settings/keys",
     ),
     Service(
         "kilo", "Kilo", "https://ai-gateway.kilo.ai/api/v1", "openai",
@@ -84,6 +90,7 @@ SERVICES: tuple[Service, ...] = (
             ("nvidia/nemotron-3.5-super-vl:free", True, 3.0),
             ("kilo-auto/free", False, 3.0),
         ),
+        "https://app.kilo.ai",
     ),
 )
 SERVICE_NAMES = tuple(s.name for s in SERVICES)
@@ -117,6 +124,25 @@ def save_key(name: str, key: str) -> Path:
     return path
 
 
+def remove_key(name: str) -> None:
+    if name not in SERVICE_NAMES:
+        raise ValueError(f"unknown service {name!r}; have {', '.join(SERVICE_NAMES)}")
+    (keys_dir() / name).unlink(missing_ok=True)
+
+
+def try_key(name: str) -> str:
+    """Ask this service one tiny question. Empty when it answers, else why not."""
+    slots = [s for s in ModelPool.from_keys().slots if s.service.name == name]
+    why = "there is no key"
+    for slot in slots:
+        try:
+            slot.planner().reply("Reply only with JSON.", 'Reply with exactly {"ok": true}')
+            return ""
+        except Exception as exc:  # noqa: BLE001 - any trouble is the answer here
+            why = _rest_for(exc)[2]
+    return why
+
+
 class PoolStopped(RuntimeError):
     """The task was cancelled while it was waiting for a model."""
 
@@ -136,6 +162,8 @@ class Slot:
     rank: int
     busy: int = 0
     seconds: float = 0.0
+    #: Whether `seconds` was measured here, and is not only the usual time.
+    timed: bool = False
     #: Text and pictures rest apart: image models are often refused pictures
     #: for a while and still answer text.
     rest_until: dict[bool, float] = field(default_factory=lambda: {False: 0.0, True: 0.0})
@@ -159,11 +187,16 @@ class Slot:
         return planner
 
 
+_UNREACHED = "could not be reached"
+#: How long to keep trying when no service can be reached at all: that is the internet, not the models.
+OFFLINE_SECONDS = 12.0
+
+
 def _rest_for(exc: Exception) -> tuple[float, bool, str]:
     """(seconds to rest, whether the key itself is the problem, plain reason)."""
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
-        if code in (401, 403):
+        if code in (401, 403) or (code == 400 and WRONG_KEY.search(exc.response.text)):
             return 3600.0, True, "key refused"
         if code == 402:
             return 3600.0, False, "needs payment"
@@ -178,6 +211,8 @@ def _rest_for(exc: Exception) -> tuple[float, bool, str]:
         if code >= 500:
             return 30.0, False, "service down"
         return 600.0, False, f"refused the request ({code})"
+    if isinstance(exc, httpx.ConnectError):
+        return 5.0, False, _UNREACHED
     if isinstance(exc, httpx.TransportError):
         return 30.0, False, "no answer in time"
     if isinstance(exc, PlannerReplyError):
@@ -247,15 +282,19 @@ class ModelPool:
         picture: bool = False,
         prefer: Slot | None = None,
         stopped: Callable[[], bool] = lambda: False,
+        timed: bool = True,
     ) -> tuple[T, Slot]:
-        """Run `fn` on the best model that is up; returns its answer and the model."""
+        """Run `fn` on the best model that is up; returns its answer and the model.
+
+        `timed=False` when `fn` gives only the start of an answer: that time says nothing about whole ones."""
         if not self.slots:
             raise NoModelError("no AI keys saved. Add one with: orvima keys add gemini")
         # A step with a picture waits for a model that can see it. Handing it to
         # a blind one would change how the job is done half way through. With no
         # such model at all, a blind one still works by keyboard.
         picture = picture and any(s.sees for s in self.slots)
-        deadline = time.monotonic() + MAX_WAIT_SECONDS
+        started = time.monotonic()
+        deadline = started + MAX_WAIT_SECONDS
         tried: set[int] = set()
         answers: queue.SimpleQueue[tuple[Slot, Any, Exception | None]] = queue.SimpleQueue()
         asked = 0  # still being waited for
@@ -270,10 +309,14 @@ class ModelPool:
                     tried.add(id(slot))
                     asked += 1
                     patience = now + (SECOND_OPINION_SECONDS_PICTURE if picture else SECOND_OPINION_SECONDS)
-                    threading.Thread(target=self._ask_one, args=(slot, fn, picture, answers), daemon=True).start()
+                    ask = (slot, fn, picture, answers, timed)
+                    threading.Thread(target=self._ask_one, args=ask, daemon=True).start()
                 elif asked == 0:
                     with self._lock:
                         soonest = min(s.rest_until[picture] for s in self.slots if s.sees or not picture)
+                        offline = all(s.trouble == _UNREACHED for s in self.slots if s.sees or not picture)
+                    if offline and now > started + OFFLINE_SECONDS:
+                        raise NoModelError("no AI service could be reached. Check this computer's internet connection")
                     if max(soonest, now) > deadline:
                         raise NoModelError("no free model is available right now: " + self._troubles(picture))
                     tried.clear()
@@ -291,7 +334,9 @@ class ModelPool:
             if asked == 0 and time.monotonic() > deadline:
                 raise NoModelError("no free model is available right now: " + self._troubles(picture)) from problem
 
-    def _ask_one(self, slot: Slot, fn: Callable[[Slot], Any], picture: bool, answers: queue.SimpleQueue) -> None:
+    def _ask_one(
+        self, slot: Slot, fn: Callable[[Slot], Any], picture: bool, answers: queue.SimpleQueue, timed: bool = True,
+    ) -> None:
         """Ask one model and note how it did, even if a rival has answered by then."""
         started = time.monotonic()
         try:
@@ -305,17 +350,23 @@ class ModelPool:
         took = time.monotonic() - started
         with self._lock:
             slot.busy -= 1
-            slot.seconds = took if not slot.answered else 0.7 * slot.seconds + 0.3 * took
+            if timed:
+                slot.seconds = 0.7 * slot.seconds + 0.3 * took if slot.timed else took
+                slot.timed = True
             slot.answered += 1
             slot.in_a_row = 0
             slot.trouble = ""
         answers.put((slot, answer, None))
 
     def _troubles(self, picture: bool) -> str:
+        fit = [s for s in self.slots if s.sees or not picture]
+        why = {s.service.title: {o.trouble or "resting" for o in fit if o.service is s.service} for s in fit}
         return ", ".join(
-            f"{s.service.title} {s.model.split('/')[-1]} ({s.trouble or 'resting'})"
-            for s in self.slots
-            if s.sees or not picture
+            # One line for a service whose models all have the same trouble, such as a refused key.
+            f"{title} ({', '.join(same)})" if len(same) == 1 else ", ".join(
+                f"{title} {s.model.split('/')[-1]} ({s.trouble or 'resting'})" for s in fit if s.service.title == title
+            )
+            for title, same in why.items()
         )
 
     def ask(self, system: str, user: str, *, stopped: Callable[[], bool] = lambda: False, parse: Any = str) -> Any:
@@ -384,3 +435,8 @@ def shared_pool() -> ModelPool:
         if _shared is None or keys != _shared_keys:
             _shared, _shared_keys = ModelPool.from_keys(), keys
         return _shared
+
+
+def pool_for_talk() -> ModelPool | None:
+    """The pool for chat, calls and meetings. None when the owner named a model of their own: that one is asked."""
+    return None if os.environ.get("ORVIMA_LLM_BASE", "").strip() else shared_pool() or None

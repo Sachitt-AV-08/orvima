@@ -2,19 +2,22 @@
 
 > **Meta description:** Orvima API reference for MCP tools: browser automation, mail, WhatsApp, voice, media, compute, Sentinel approval gate, router, and local-first OCR/vision. All tools run on 127.0.0.1.
 
-Orvima exposes **60 MCP tools** across 9 categories. All tools follow the MCP
+Orvima exposes **89 MCP tools**, or 107 with the voice extra. All tools follow the MCP
 protocol: input is `{ name, arguments }`, output is a structured JSON object.
 Every tool returns an envelope of the form `{"ok": true, ...}` on success and
 `{"ok": false, "error": "..."}` on failure; browser tools additionally carry a
 `verified` flag that is `true` only when the action was confirmed against the
 live DOM.
 
-- **Version:** Orvima `0.2.0` (package `__version__`); SaaS deploy API `0.1.0`.
+- **Version:** Orvima `0.4.0` (package `__version__`); SaaS deploy API `0.1.0`.
 - **Transport:** `orvima mcp` serves stdio MCP; `orvima serve` serves the HTTP
-  API + dashboard at `http://127.0.0.1:8301`; the SaaS deploy API is a
+  API, Orvima Chat and the control page at `http://127.0.0.1:8301`; the SaaS deploy API is a
   separate FastAPI app (`orvima.saas_api`).
 - **Authentication:** The stdio MCP server runs under the caller's account and has
-  no per-call auth. The HTTP API (`orvima serve`) guards acting endpoints with an
+  no per-call auth. `orvima mcp --watch` also serves the approval page and the
+  HTTP API; there every acting endpoint needs a token, which is made for that run
+  and printed on stderr as a link, unless `ORVIMA_API_TOKEN` is set. The HTTP API
+  (`orvima serve`) guards acting endpoints with an
   API token: set `ORVIMA_API_TOKEN`; present it as `X-Orvima-Token` or
   `Authorization: Bearer <token>`. With no token configured the acting endpoints
   are open on loopback only — `create_app` refuses to bind to a non-loopback
@@ -140,7 +143,8 @@ or ref.
 
 ### `browse_type`
 
-**Description:** Type text into a field at a human-ish pace, by selector or ref.
+**Description:** Type text into a field at a human-ish pace, by selector or ref,
+or into the focused field when neither is given.
 Returns the field's actual value after typing and `verified`.
 
 **Parameters:** `text` (string, required), `selector` (string, null),
@@ -386,7 +390,7 @@ paths. Returns `pageSaw` — what the page's own FileList ended up holding.
 
 ---
 
-## Mail Tools (2)
+## Mail Tools (3)
 
 Credentials fall back to `ORVIMA_MAIL_*` env vars; per-call args override.
 
@@ -434,6 +438,22 @@ Credentials fall back to `ORVIMA_MAIL_*` env vars; per-call args override.
 **Example:**
 ```json
 {"name": "mail_read", "arguments": {"count": 5}}
+```
+
+Reading never marks a message as read.
+
+### `mail_draft`
+
+**Description:** Save an email in your own Drafts folder, unsent, so you can read it and send it yourself.
+
+**Parameters:** `to`, `subject`, `body` (strings, required), then `host`, `port`, `user`, `password`,
+`use_ssl` as in `mail_read`.
+
+**Returns:** `{ ok: true, to, subject }` or `{ ok: false, error }`.
+
+**Example:**
+```json
+{"name": "mail_draft", "arguments": {"to": "a@b.com", "subject": "hi", "body": "hello"}}
 ```
 
 ---
@@ -517,14 +537,31 @@ name, number, or chat id. Requires `PARLEY_ALLOW_TO` allowlist for sends.
 
 ---
 
-## Voice Tools (4)
+## Voice Tools
 
-Edge TTS + Ultron modulation; STT uses local Whisper.
+Microsoft's free online voices speak, shaped into Orvima's own. OpenAI's Whisper listens, on this computer.
+Set `ORVIMA_WHISPER_MODEL` to `base` for speed or `medium` for accuracy; `small` is the default.
+
+In a call, Orvima speaks each sentence as soon as the AI has written it. Sentences spoken in the last hour are kept, so
+saying one again is immediate.
+
+### Redis
+
+Orvima keeps these in its own memory. With `ORVIMA_REDIS_URL` set (for example `redis://localhost:6379/0`) it keeps them
+in Redis too, so they outlive a restart and several servers share them. Install it with `pip install "orvima[cache]"`;
+`docker compose up` starts a Redis of its own.
+
+- **What is kept:** the sound of spoken sentences, for an hour, and the answers to the example questions on Orvima
+  Chat's empty page, for six hours. Nobody's own questions or answers are kept.
+- **Who can read it:** the keys are hashes, but the sounds can be played by anyone who can open that Redis. Don't open its
+  port to a network. `rediss://` and a password work.
+- **When Redis is down:** Orvima does the work itself and tries Redis again after 30 seconds. `GET /api/health` says
+  `"redis"`: `off`, `on` or `not answering`.
 
 ### `voice_say`
 
-**Description:** Speak text using Orvima's voice (Edge TTS + Ultron modulation).
-Styles: `ultron` (default), `neutral`, `calm`. `play`: if true, plays audio
+**Description:** Speak text in Orvima's voice.
+Styles: `vision` (default), `ultron`, `neutral`, `crisp`, `calm`. `play`: if true, plays audio
 through speakers.
 
 **Parameters:** `text` (string, required), `style` (string, null),
@@ -534,7 +571,7 @@ through speakers.
 
 **Example:**
 ```json
-{"name": "voice_say", "arguments": {"text": "Systems online.", "style": "ultron"}}
+{"name": "voice_say", "arguments": {"text": "Your booking is ready.", "style": "vision"}}
 ```
 
 ### `voice_listen`
@@ -553,7 +590,7 @@ through speakers.
 
 ### `voice_set_style`
 
-**Description:** Set the current voice style: `ultron`, `neutral`, or `calm`.
+**Description:** Set the voice style for later calls: `vision`, `ultron`, `neutral`, `crisp` or `calm`.
 
 **Parameters:** `style` (string, required).
 
@@ -1106,6 +1143,11 @@ order (Jev's `user_requested` semantics):
 | `/api/sessions/{id}/result` | GET | Outcome of last run |
 | `/api/sessions/{id}/tools` | POST | Run one browse tool directly (token-guarded) |
 | `/api/sessions/{id}/control` | POST | pause / resume / cancel (token-guarded) |
+| `/` | GET | Orvima Chat. The control page is at `/control` |
+| `/api/media/generate` | POST | make a `3d`, `image` or `video` from `prompt` (token-guarded). Without `forma_code`, Orvima's own AI writes the 3D model |
+| `/api/media/files/{name}` | GET | fetch something that was made (owner only) |
+| `/api/keys` | GET | which free AI keys are saved; never the keys themselves (owner only) |
+| `/api/keys/{name}` | POST, DELETE | save and try a key, or remove it (owner only) |
 | `/api/approvals` | GET | Pending approval queue (`?gate=1` includes gate health) |
 | `/api/approvals/{id}` | POST | Resolve an approval (token-guarded) |
 | `/api/gate/stats` | GET | Gate health + stats |
@@ -1132,3 +1174,166 @@ order (Jev's `user_requested` semantics):
 - Sentinel internals (embedder selection, calibration, `observe` training data)
   beyond the gate behaviour described above.
 - SaaS deploy API internals (port allocation, Chromium launch flags).
+
+## Newer tools
+
+These follow the same envelope. The lines below come from each tool's own description.
+
+### Android phone
+
+| Tool | What it does |
+|---|---|
+| `android_devices` | List connected Android phones across No-Dev-Mode Accessibility Daemons AND ADB. |
+| `android_connect` | Connect to an Android phone over wireless ADB (`ip:port`). |
+| `android_snapshot` | Capture the active Android screen accessibility hierarchy (Daemon or ADB). |
+| `android_screenshot` | Capture current Android screen PNG bytes (via Accessibility Daemon or ADB). |
+| `android_tap` | Tap an Android UI element by ref (`a4`) or label substring. |
+| `android_long_press` | Long-press an Android UI element by ref (`a4`) or label substring. |
+| `android_tap_xy` | Tap exact pixel coordinates on an Android screen. |
+| `android_type` | Type text on Android (optionally tapping `target` ref/label first, and pressing Enter). |
+| `android_swipe` | Swipe between two pixel coordinates. |
+| `android_scroll` | Scroll the Android screen (`down`, `up`, `left`, `right`). |
+| `android_key` | Send a hardware/navigation key (`back`, `home`, `recents`, `enter`, `power`, etc.). |
+| `android_list_apps` | List installed packages on the phone (Daemon or ADB). |
+| `android_open_app` | Launch an Android app by exact package ID or substring match. |
+| `android_device_status` | Read battery, Wi-Fi, screen power, media volume, and foreground app on Android. |
+| `android_notifications` | Read active phone notifications via the Android Notification Reader service. |
+| `android_volume` | Set Android audio volume (`media`, `ring`, `alarm`, `call`) to 0-100%. |
+| `android_clipboard` | Read Android clipboard when `text` is empty, or write `text` to clipboard. |
+| `android_open_settings` | Open an Android Settings panel (`wifi`, `bluetooth`, `display`, `sound`, `battery`, `apps`). |
+| `android_open_url` | Open a web URL or deep link on the Android device. |
+
+### Desktop apps
+
+| Tool | What it does |
+|---|---|
+| `desktop_open` | Open an application (e.g. |
+| `desktop_snapshot` | Capture desktop screenshot + OCR text (using vision module if available). |
+| `desktop_click` | Click the point (x, y) on the connected desktop peer. |
+| `desktop_type` | Type text on the connected desktop peer. |
+| `desktop_hotkey` | Press a key or hotkey combination on the connected desktop peer. |
+| `desktop_scroll` | Scroll on the connected desktop peer. |
+
+### Showing things on the screen
+
+`POST /api/remote/brain` with a goal such as "show me how to turn on battery saver" uses these to guide the person step
+by step: it points, waits until they have pressed something, and looks again. The reply has `guided: true`.
+
+Windows only. These draw on the screen of the computer Orvima runs on and never click. What they draw fades by itself,
+lets clicks through, keeps off the window where you say yes, and is left out of screenshots and shared screens.
+
+| Tool | What it does |
+|---|---|
+| `screen_point` | Circle, underline or point at a thing, by its words or by x and y, with a short label and a spoken line. |
+| `screen_draw` | Draw lines: at most 12, each a list of points in screen pixels. |
+| `screen_clear` | Take Orvima's drawings off the screen and stop the line it is saying. |
+
+### The sun, over HTTP
+
+Only in Orvima's app for Windows, and only with the owner's token.
+
+| Route | What it does |
+|---|---|
+| `GET /api/sun` | The choices: `sun`, `drawing`, `voice`, `motion`, `in_shares`. `here` is false outside the app. |
+| `POST /api/sun` | Change any of them, as true or false. |
+| `POST /api/sun/draw` | `{"act": "pen"}`, `"board"` or `"clear"`: give the person a pen or a whiteboard, or wipe the drawing off. |
+
+### 3D, images and video
+
+| Tool | What it does |
+|---|---|
+| `media_capabilities` | Say what this computer, or a connected worker, can make: pictures, video, 3D, voice. |
+| `media_generate_image` | Make a picture from a description, on this computer's graphics card. With `forma_code`, draw that 3D model instead. |
+| `media_generate_video` | Make a two-second silent clip from a description. With `forma_code`, turn that 3D model through a full circle. |
+| `media_generate_3d` | Build a 3D model (`.glb`, with a preview `.png`) from Forma code and check it is solid. |
+
+#### On your own Google Colab (optional)
+
+Off by default. `orvima colab on` sends `media_generate_image` and `media_generate_video` to a machine on your
+own Google Colab, through Google's official endpoint. 3D models, voice and the AI itself stay where they are.
+
+1. Install Google's `gcloud` and sign in with the command that `orvima colab status` prints.
+2. Run `orvima colab on`. It switches on only once the sign-in works. To use another Google Cloud project than
+   the one your sign-in came with, add `--project NAME`.
+3. `orvima colab stop` gives the machine back; `orvima colab off` goes back to this computer.
+
+- **Free only.** Orvima asks for Colab's free T4 card. If your account is on a paid plan it opens nothing.
+- **Only for you.** Google does not allow giving other people access to your Colab, so over `/api` only the owner's
+  own requests use it. Guests' keys never do.
+- **Not always there.** Free cards are limited. When Colab refuses, this computer makes the picture and the
+  answer's `note` says why.
+- Your description goes to Google. Google forbids making deepfakes on Colab.
+- The first picture downloads about 8 GB to the Colab machine, the first clip about 30 GB, again for each new machine.
+
+### Conversations and group calls (voice extra)
+
+| Tool | What it does |
+|---|---|
+| `voice_call_local` | Talk with your own AI model through this computer's microphone and speakers. |
+| `voice_call_answer` | Greet someone at this computer and talk with them. |
+| `voice_call_webrtc` | Open a free group call in the browser for up to 8 people, and give back the link to share. |
+| `voice_call_speak` | Say `text` through this computer's speakers. |
+| `voice_call_listen` | Listen to the microphone for `duration` seconds (5 by default) and write down what was said. Asks you first, like every tool here that uses the microphone. |
+| `voice_call_record` | Record the microphone for `duration` seconds into a sound file. Never replaces a file. |
+| `voice_call_status` | Say whether a call is running. |
+| `voice_call_transcript` | The words of the current or last call. |
+| `voice_call_list` | Recent calls and their transcripts. |
+| `voice_call_hangup` | End the running call. |
+| `voice_call_route`, `route_call_intent` | Match what a caller said to a call recipe. |
+| `list_call_recipes` | List the call recipes. |
+
+### How the voice sounds (voice extra)
+
+| Tool | What it does |
+|---|---|
+| `voice_list_emotions` | List the emotions `voice_say` can take on. |
+| `voice_set_emotion` | Set the emotion for the next `voice_say` calls. |
+| `voice_sample` | Save `text`, spoken in a style and emotion, as a new sound file. Never replaces a file. |
+
+### Phone calls
+
+| Tool | What it does |
+|---|---|
+| `voice_call_phone` | Dial a real phone number through a configured telephony provider. |
+| `voice_call_phone_status` | Get the status of a phone call placed by ``voice_call_phone``. |
+
+### Calls from Orvima to your phone
+
+| Tool | What it does |
+|---|---|
+| `call_owner` | Ring the owner's own phone, like a call from Orvima, and speak `report` when they answer. |
+
+The Orvima Android app does the ringing, over its link to this computer. There is no phone
+number, no telephony provider and no charge.
+
+- **Input:** `report` (a few plain sentences), `headline` (shown while it rings, also on the lock
+  screen; default `Task finished`).
+- **Output:** `outcome` is `answered`, `declined`, `missed` or `not_reachable`, and `summary` says
+  it in words. `ok` is `false` only for `not_reachable`. After a declined or missed call the report
+  waits in the phone's notifications, unless they are off for the app; `summary` then says so.
+- **Limits:** six calls in ten minutes. The phone rings for 40 seconds. Only a phone linked with
+  the owner's own key is rung, never one linked by a guest.
+- **Approval:** none, because it only reaches the owner.
+
+Ask for a call in the words of the task: "book the table and call me when it's done", "only call me if
+it fails", "if the price is under 500, ring me", "don't call me". Orvima rings then and not otherwise.
+Words meant for somebody else, such as text Ravi "call me when you're free", do not count. For a
+condition, Orvima rings when it came true or when the result does not say.
+
+To be called without asking each time, add `--call` to `orvima run` or `orvima crew`, or set
+`ORVIMA_CALL_WHEN_DONE=1`. It is off by default. Orvima then calls when the task ends, when it
+fails, and when an approval has waited 12 seconds. The report comes from the recorded result, and
+says when a step could not be confirmed. If no phone is linked the task ends as usual and says the
+phone was not reachable.
+
+The app must be linked to a running `orvima serve`. Another process on this computer reaches the
+phone through it, at `http://127.0.0.1:8301` or `ORVIMA_SERVER_URL`:
+
+| Route | What it does |
+|---|---|
+| `POST /api/phone/call` | Ring the phone with `headline` and `text`. Answers when the call is answered, declined or missed. |
+| `DELETE /api/phone/call/{call_id}` | Stop a call that is still ringing. |
+
+Passwords, codes and keys that Orvima recognises are taken out first. The rest of the report is
+sent to the same online voice service that Orvima's voice already uses. If that fails, the phone
+reads the report with its own voice.

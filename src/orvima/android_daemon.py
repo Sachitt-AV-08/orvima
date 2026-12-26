@@ -29,6 +29,8 @@ class DaemonClient:
     last_seen: float = field(default_factory=time.time)
     ws: Any = None
     loop: Any = None
+    #: Linked with the owner's token, or from this computer. Another account's phone may link too.
+    owner: bool = False
 
     def to_public(self) -> dict[str, Any]:
         return {
@@ -61,6 +63,7 @@ class AndroidDaemonHub:
         ws: Any,
         loop: Any,
         meta: dict[str, Any] | None = None,
+        owner: bool = False,
     ) -> DaemonClient:
         info = meta or {}
         client = DaemonClient(
@@ -72,14 +75,23 @@ class AndroidDaemonHub:
             screen_height=int(info.get("screen_height") or 2400),
             ws=ws,
             loop=loop,
+            owner=owner,
         )
         with self._lock:
             self._clients[device_id] = client
         return client
 
-    def unregister(self, device_id: str) -> None:
+    def unregister(self, device_id: str, ws: Any = None) -> None:
+        """Forget a phone. With `ws`, only if that is still its link: it may have linked again since."""
         with self._lock:
-            self._clients.pop(device_id, None)
+            client = self._clients.get(device_id)
+            if client is not None and (ws is None or client.ws is ws):
+                del self._clients[device_id]
+
+    def is_owners(self, device_id: str) -> bool:
+        with self._lock:
+            client = self._clients.get(device_id)
+            return client is not None and client.owner
 
     def update_meta(self, device_id: str, meta: dict[str, Any]) -> None:
         with self._lock:
@@ -115,7 +127,7 @@ class AndroidDaemonHub:
         with self._lock:
             return [c.to_public() for c in self._clients.values()]
 
-    def pick_device(self, explicit: str = "") -> str | None:
+    def pick_device(self, explicit: str = "", *, owner_only: bool = False) -> str | None:
         raw = (explicit or "").strip()
         with self._lock:
             if raw:
@@ -123,10 +135,11 @@ class AndroidDaemonHub:
                 if clean in self._clients:
                     return clean
                 return None
-            if not self._clients:
+            clients = [c for c in self._clients.values() if c.owner or not owner_only]
+            if not clients:
                 return None
-            # Prefer most recently active daemon
-            latest = max(self._clients.values(), key=lambda c: c.last_seen)
+            # The owner's own phone before a guest's, then the most recently active one.
+            latest = max(clients, key=lambda c: (c.owner, c.last_seen))
             return latest.device_id
 
     def call(

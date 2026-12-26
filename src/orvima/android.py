@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -295,6 +296,7 @@ def parse_ui_xml(xml_text: str, *, tappable: bool = False) -> list[dict[str, Any
             "ref": f"a{idx}",
             "role": short_cls,
             "label": label or res_id or f"<{short_cls}>",
+            "named": bool(label),
             "resource_id": res_id,
             "flags": flags,
             "clickable": clickable,
@@ -428,17 +430,58 @@ def _resolve_target(serial: str, target: str, first: bool = False) -> dict[str, 
         clickable_hits = [h for h in hits if h.get("clickable") or h.get("editable")]
         if len(clickable_hits) == 1:
             return clickable_hits[0]
+        named = [h for h in hits if h.get("named", True)]
+        if len(named) == 1:
+            return named[0]
         names = ", ".join(f"{h['ref']}:{h['label'][:30]}" for h in hits[:5])
         raise AdbError(f"Ambiguous target {target!r} ({len(hits)} hits: {names}); pass ref id or first=True")
-    return hits[0]
+    return min(hits, key=lambda h: _tap_order(h, low))
+
+
+def _named_in_full(node: dict[str, Any], target: str) -> None:
+    """Whoever says yes sees the name that was asked for, so part of a name must not press a button that commits.
+
+    A ref needs no check here: its label is looked up before anyone is asked, or the ref itself is held.
+    """
+    from .sentinel_gate import _label_commits  # noqa: PLC0415
+
+    label, said = " ".join(str(node.get("label") or "").split()), " ".join(target.split())
+    if said != node.get("ref") and said.lower() != label.lower() and _label_commits(label) and not _label_commits(said):
+        raise AdbError(f"{said!r} would press {label!r}. Ask for it by that full name.")
+
+
+def _tap_order(item: dict[str, Any], wanted: str) -> tuple[bool, bool, bool, int]:
+    """Best first: says exactly that, says it on screen, can be pressed, smallest.
+
+    Layout boxes carry names such as `search_view` that nobody sees. The first
+    one can cover the whole screen, and tapping its middle opened whatever
+    happened to be there.
+    """
+    x1, y1, x2, y2 = item.get("bounds") or (0, 0, 0, 0)
+    return (
+        item["label"].strip().lower() != wanted or not item.get("named", True),
+        not item.get("named", True),
+        not (item.get("clickable") or item.get("editable")),
+        (x2 - x1) * (y2 - y1),
+    )
 
 
 def android_tap(target: str, device: str = "", first: bool = False, settle_s: float = 0.8) -> dict:
     """Tap an Android UI element by ref (`a4`) or label substring."""
+    return _tap(target, device, first, settle_s)
+
+
+def _tap(target: str, device: str, first: bool, settle_s: float, for_text: bool = False) -> dict:
+    from .sentinel_gate import _label_commits  # noqa: PLC0415
+
     try:
         kind, target_id = _resolve_backend(device)
         ref_key = f"daemon:{target_id}" if kind == "daemon" else target_id
         node = _resolve_target(ref_key, target, first=first)
+        if not for_text:
+            _named_in_full(node, target)
+        elif not node.get("editable") and _label_commits(node["label"]):
+            raise AdbError(f"{node['label']!r} is a button, not a text box. Press it with android_tap.")
         x, y = node["center"]
         if kind == "daemon":
             res = DAEMON_HUB.call(target_id, "tap_xy", {"x": x, "y": y})
@@ -477,23 +520,33 @@ def android_type(text: str, target: str = "", submit: bool = False, device: str 
     try:
         kind, target_id = _resolve_backend(device)
         if target.strip():
-            tapped = android_tap(
-                target,
-                device=f"daemon:{target_id}" if kind == "daemon" else target_id,
-                first=True,
-                settle_s=0.3,
-            )
+            where = f"daemon:{target_id}" if kind == "daemon" else target_id
+            tapped = _tap(target, where, first=True, settle_s=0.3, for_text=True)
             if not tapped.get("ok"):
                 return tapped
         if kind == "daemon":
             return DAEMON_HUB.call(target_id, "type", {"text": text, "target": target, "submit": submit})
-        import shlex  # noqa: PLC0415
-
         escaped = shlex.quote(text.replace(" ", "%s"))
         _adb("shell", "input", "text", escaped, device=target_id)
         if submit:
             _adb("shell", "input", "keyevent", "KEYCODE_ENTER", device=target_id)
-        return {"ok": True, "device": target_id, "typed_len": len(text), "submitted": submit}
+        out: dict[str, Any] = {"ok": True, "device": target_id, "typed_len": len(text), "submitted": submit}
+        if submit:
+            return out
+        # `input text` succeeds even with no text box in focus, so look.
+        after = android_snapshot(target_id)
+        if not after.get("ok"):
+            # Typing again would double words that are there.
+            out.update(verified=False, note="sent, but the screen could not be read to check; look before typing again")
+            return out
+        # An empty box has only its id for a label, which can contain the words.
+        boxes = [e for e in after.get("elements") or [] if e.get("editable") and e.get("named", True)]
+        landed = any(text.strip().lower() in e["label"].lower() for e in boxes)
+        hidden = any(set(e["label"].strip()) <= {"\u2022", "*"} for e in boxes)
+        out["verified"] = landed or hidden
+        if not out["verified"]:
+            out.update(ok=False, error="the words did not land in a text box; tap one first, or pass target")
+        return out
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
@@ -557,7 +610,7 @@ def android_key(key: str, device: str = "") -> dict:
             return DAEMON_HUB.call(target_id, "key", {"key": key.strip().lower()})
         raw = key.strip().lower()
         code = _KEYCODES.get(raw) or (key.upper() if key.upper().startswith("KEYCODE_") else f"KEYCODE_{key.upper()}")
-        _adb("shell", "input", "keyevent", code, device=target_id)
+        _adb("shell", "input", "keyevent", shlex.quote(code), device=target_id)
         return {"ok": True, "device": target_id, "key": code}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
@@ -594,7 +647,9 @@ def android_open_app(package_or_name: str, device: str = "") -> dict:
             if not matches:
                 return {"ok": False, "device": target_id, "error": f"No package matched {target!r}"}
             target = sorted(matches, key=lambda p: (not p.endswith("." + low), len(p)))[0]
-        _adb("shell", "monkey", "-p", target, "-c", "android.intent.category.LAUNCHER", "1", device=target_id)
+        # The phone's shell reads what follows "shell" again, so a name with ";" in it was a command.
+        safe = shlex.quote(target)
+        _adb("shell", "monkey", "-p", safe, "-c", "android.intent.category.LAUNCHER", "1", device=target_id)
         time.sleep(1.0)
         return {"ok": True, "device": target_id, "package": target}
     except Exception as exc:
@@ -607,6 +662,7 @@ def android_long_press(target: str, device: str = "", first: bool = False, settl
         kind, target_id = _resolve_backend(device)
         ref_key = f"daemon:{target_id}" if kind == "daemon" else target_id
         node = _resolve_target(ref_key, target, first=first)
+        _named_in_full(node, target)
         x, y = node["center"]
         if kind == "daemon":
             res = DAEMON_HUB.call(target_id, "long_press", {"x": x, "y": y})
@@ -629,14 +685,46 @@ def android_device_status(device: str = "") -> dict:
             return DAEMON_HUB.call(target_id, "device_status", {})
         bat = _adb("shell", "dumpsys", "battery", device=target_id, check=False)
         lvl_m = re.search(r"level:\s*(\d+)", bat)
+
+        def ask(*cmd: str) -> str:
+            return _adb("shell", *cmd, device=target_id, check=False)
+
+        power = re.search(r"mWakefulness=(\w+)", ask("dumpsys", "power"))
+        sound = re.search(r"volume is (\d+) in range \[\d+\.\.(\d+)\]", ask(
+            "cmd", "media_session", "volume", "--stream", "3", "--get"))
+        front = re.search(r"mCurrentFocus=Window\{\S+ \S+ ([^\}\s/]+)", ask("dumpsys", "window"))
         return {
             "ok": True,
             "device": target_id,
             "battery_pct": int(lvl_m.group(1)) if lvl_m else -1,
+            "charging": bool(re.search(r"(AC|USB|Wireless) powered: true", bat)),
+            "wifi": ask("settings", "get", "global", "wifi_on").strip() in ("1", "2"),
+            "screen_on": bool(power and power.group(1) == "Awake"),
+            "media_volume_pct": round(100 * int(sound.group(1)) / int(sound.group(2))) if sound else -1,
+            "foreground_app": front.group(1) if front else "",
             "transport": "adb",
         }
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
+
+
+def parse_notifications(dump: str) -> list[dict[str, str]]:
+    """App, title and text of each notification in `dumpsys notification` output."""
+    found: list[dict[str, str]] = []
+    for part in re.split(r"(?m)^\s*NotificationRecord\(", dump)[1:]:
+        app = re.search(r"pkg=(\S+)", part)
+        # The words can run over several lines: they end where the next entry begins.
+        title, text = (
+            re.search(rf"(?ms)^\s*android\.{key}=\w+ \((.*?)\)\s*$(?=\s*(?:[\w.]+=|}}|\Z))", part)
+            for key in ("title", "(?:bigText|text)")
+        )
+        if title or text:
+            item = {"app": app.group(1) if app else "", "title": title.group(1) if title else "",
+                    "text": text.group(1) if text else ""}
+            item = {k: re.sub(r"[\u200e\u200f\u202a-\u202e]", "", v).strip() for k, v in item.items()}
+            if item not in found:
+                found.append(item)
+    return found
 
 
 def android_notifications(device: str = "") -> dict:
@@ -646,7 +734,8 @@ def android_notifications(device: str = "") -> dict:
         if kind == "daemon":
             return DAEMON_HUB.call(target_id, "get_notifications", {})
         out = _adb("shell", "dumpsys", "notification", "--noredact", device=target_id, check=False)
-        return {"ok": True, "device": target_id, "raw_snippet": out[:1200]}
+        found = parse_notifications(out)
+        return {"ok": True, "device": target_id, "count": len(found), "notifications": found[:40]}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
@@ -672,7 +761,10 @@ def android_clipboard(text: str = "", device: str = "") -> dict:
     try:
         kind, target_id = _resolve_backend(device)
         if kind != "daemon":
-            return {"ok": False, "device": target_id, "error": "clipboard requires Accessibility Daemon"}
+            return {"ok": False, "device": target_id, "error": (
+                "Android only lets an app on the phone use the clipboard. Install the Orvima phone app, "
+                "or use android_type to put text in a box."
+            )}
         if text:
             return DAEMON_HUB.call(target_id, "set_clipboard", {"text": text})
         return DAEMON_HUB.call(target_id, "get_clipboard", {})
@@ -707,17 +799,33 @@ def android_open_url(url: str, device: str = "") -> dict:
         kind, target_id = _resolve_backend(device)
         if kind == "daemon":
             return DAEMON_HUB.call(target_id, "open_url", {"url": url})
-        _adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, device=target_id)
+        _adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", shlex.quote(url), device=target_id)
         return {"ok": True, "device": target_id, "url": url}
     except Exception as exc:
         return {"ok": False, "device": device, "error": str(exc)}
 
 
+def _screenshot_file(device: str = "", return_b64: bool = False) -> dict:
+    """Capture the phone's screen. Saves a PNG and returns its path, or the image itself as base64."""
+    shot = android_screenshot(device, return_b64)
+    png = shot.pop("png_bytes", None)
+    if png:
+        folder = Path.home() / ".orvima" / "media"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"phone_{time.strftime('%Y%m%d_%H%M%S')}.png"
+        path.write_bytes(png)
+        shot["path"] = str(path)
+    return shot
+
+
+# An MCP answer is JSON, which cannot carry raw picture bytes.
+_screenshot_file.__name__ = "android_screenshot"
+
 ANDROID_TOOLS = (
     android_devices,
     android_connect,
     android_snapshot,
-    android_screenshot,
+    _screenshot_file,
     android_tap,
     android_long_press,
     android_tap_xy,
@@ -789,7 +897,9 @@ def run_android_goal(
                 "instant": True,
                 "device": res.get("device", device),
                 "steps": 1,
-                "summary": res.get("error") or f"Executed {tool_name} instantly.",
+                "summary": res.get("error") or (
+                    f"Opened {args['url']}." if tool_name == "android_open_url" else f"Executed {tool_name} instantly."
+                ),
                 "history": [{"step": 1, "tool": tool_name, "args": args, "result": res}],
             }
 
