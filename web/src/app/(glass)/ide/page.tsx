@@ -344,6 +344,7 @@ export default function OrvimaIde() {
     setView(v);
     if (v !== "code") setFocus(false);
   }, []);
+  const come = useCallback(() => go("code"), [go]);
   const openFinder = useCallback(() => {
     setQ("");
     if (!finder.current?.open) finder.current?.showModal();
@@ -483,7 +484,7 @@ export default function OrvimaIde() {
         <main>
           {/* Kept while other pages are open, so nothing typed is lost. */}
           <div hidden={view !== "code"} className="hold">
-            <Code ask={ask} reader={reader} say={say} onOpen={setFileName} wanted={wanted} />
+            <Code ask={ask} reader={reader} say={say} onOpen={setFileName} onCome={come} wanted={wanted} />
           </div>
           {view === "screen" && <Screen {...shared} base={base} password={password} peers={peers} peer={peer} setPeer={setPeer} scan={loadScreens} />}
           {view === "phone" && <PhonePage {...shared} base={base} phones={phones} phone={phone} setPhone={setPhone} scan={loadScreens} />}
