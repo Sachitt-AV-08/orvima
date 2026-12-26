@@ -273,6 +273,11 @@ class SetupActivity : Activity(), UnderSky {
             open(ask)
         })
         body.addView(card)
+        if (Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus", "vivo", "xiaomi")) {
+            body.addView(words("This phone switches Orvima off by itself unless you also allow auto launch and background use: Open App info, then Battery.", 15f, OrvimaColors.TEXT_2).apply {
+                setPadding(dp(4f), dp(12f), 0, 0)
+            })
+        }
         body.addView(words("If the first one is greyed out: open App info, press the three dots at the top, and allow restricted settings.", 15f, OrvimaColors.TEXT_3).apply {
             setPadding(dp(4f), dp(12f), 0, dp(6f))
         })

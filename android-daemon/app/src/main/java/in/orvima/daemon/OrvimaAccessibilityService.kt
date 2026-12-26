@@ -47,6 +47,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
@@ -246,8 +247,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
         brainUrl: String,
         brainKey: String,
         brainModel: String,
-        maxSteps: Int = 14,
         showMe: Boolean = false,
+        before: String = "",
+        maxSteps: Int = if (showMe) 25 else 16,
     ) {
         if (brainRunning.get()) {
             appendLog("Still on the last task. Stop it first.")
@@ -282,6 +284,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
                 lastBrainStatus = "running: $goal"
                 updateNotification("AI running: ${goal.take(40)}")
                 val history = JSONArray()
+                var did = 0
+                var marked = 0
+                var sentBack = 0
 
                 for (step in 1..maxSteps) {
                     if (brainStopRequested.get()) {
@@ -314,7 +319,9 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     }
 
                     val prompt = buildString {
+                        if (before.isNotEmpty()) append("Earlier in this chat, so you know what \"it\" is:\n$before\n")
                         append("Goal: $goal\n")
+                        if (devState.optString("foreground_app") == packageName) append("You are looking at Orvima's own chat. Open the app the job needs first.\n")
                         append(wish?.told() ?: "")
                         append("Device State: battery=${devState.optInt("battery_pct")}% wifi=${devState.optBoolean("wifi")} fg=${devState.optString("foreground_app")} media_vol=${devState.optInt("media_volume_pct")}%\n")
                         append("Screen Elements (ref [CFEIS] role 'label' @(x,y)):\n$compact\n")
@@ -337,9 +344,11 @@ class OrvimaAccessibilityService : AccessibilityService() {
                                 "- {\"tool\":\"set_clipboard\",\"args\":{\"text\":\"...\"}}\n" +
                                 "- {\"tool\":\"wait\",\"args\":{\"ms\":1000}}\n" +
                                 "- {\"tool\":\"mark\",\"args\":{\"target\":\"a1\",\"shape\":\"circle|underline\",\"say\":\"short words for the person\"}} (draws on their screen, presses nothing)\n" +
-                                (if (showMe) "The person wants to be SHOWN how and will press things themself. Use only mark, scroll, wait or done. Mark the one thing to press next.\n" else "") +
+                                (if (showMe) "The person wants to be SHOWN how and will press things themself. Open the right app or settings page with open_app or open_settings if it is not in front. After that use only mark, scroll, wait or done: mark the ONE thing to press next, wait for them, and go on until they are there.\n" else "") +
                                 "Or when finished:\n" +
-                                "- {\"done\":true,\"summary\":\"concise result for user\"}, with \"failed\":true added if the goal was not reached\n" +
+                                "- {\"done\":true,\"summary\":\"concise result for user\"}, with \"failed\":true added if the goal was not reached, " +
+                                "or \"answer\":true if they only asked a question and words are enough\n" +
+                                "Say done only when the screen or a step above proves it. Never tell the person you did something that is not in Recent steps.\n" +
                                 "Return ONLY valid JSON."
                         )
                     }
@@ -348,8 +357,26 @@ class OrvimaAccessibilityService : AccessibilityService() {
                         captureScreenshot().optString("screenshot_b64", "")
                     } else ""
 
-                    val decision = callBrainLlm(brainUrl, brainKey, brainModel, prompt, b64Shot)
+                    val decision = try {
+                        callBrainLlm(brainUrl, brainKey, brainModel, prompt, b64Shot)
+                    } catch (e: JSONException) {
+                        if (sentBack++ >= Doing.SENT_BACK) throw e
+                        history.put(JSONObject().put("step", step).put("ok", false).put("note", "that was not valid JSON"))
+                        continue
+                    }
                     if (decision.optBoolean("done", false)) {
+                        val early = Doing.tooEarly(showMe, did, marked, decision.optBoolean("answer", false), decision.optBoolean("failed", false))
+                        if (early != null) {
+                            if (sentBack++ < Doing.SENT_BACK) {
+                                history.put(JSONObject().put("step", step).put("tool", "done").put("ok", false).put("note", early))
+                                continue
+                            }
+                            ending = if (showMe) "I couldn't find how to show you that, so I've shown nothing. Tell me which app it is in." else "I couldn't do that. Nothing was changed. Try saying it another way."
+                            lastBrainStatus = ending
+                            appendLog(ending)
+                            updateNotification("Nothing was done")
+                            return@Thread
+                        }
                         val said = decision.optString("summary", "done")
                         val summary = if (wish?.at == CallWhen.IF) CallWish.verdict(said).second else said
                         worked = !decision.optBoolean("failed", false)
@@ -368,11 +395,12 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     val look = lookOf(snap)
                     val aim = aimOf(look, args)
                     if (tool == "mark") {
+                        if (aim != null) marked++
                         val note = if (aim == null) "nothing there to mark" else point(look, aim, args, waitForThem = showMe)
                         history.put(JSONObject().put("step", step).put("tool", tool).put("ok", aim != null).put("note", note))
                         continue
                     }
-                    if (showMe && tool !in setOf("scroll", "swipe", "wait")) {
+                    if (showMe && tool.removePrefix("android_") !in setOf("scroll", "swipe", "wait", "open_app", "open_settings")) {
                         history.put(JSONObject().put("step", step).put("tool", tool).put("ok", false).put("note", "not done: the person wants to press it themself. Use mark."))
                         continue
                     }
@@ -430,6 +458,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
                     handler.post { sun.taskStep(saying) }
                     val execRes = executeOnDeviceTool(tool, args)
                     val ok = execRes.optBoolean("ok", false)
+                    if (ok && tool != "wait") did++
                     val note = execRes.optString("error", execRes.optString("package", execRes.optString("summary", "")))
                     history.put(
                         JSONObject()

@@ -708,8 +708,9 @@ class MainActivity : Activity(), UnderSky {
         val answer = MobileChatMsg("a-$now", "assistant", "")
         chatHistory.add(answer)
         if (svc == null) {
-            answer.content = "I can't use this phone yet. Turn on “See the screen and press things” in Settings, then ask me again. " +
-                "Or pick “Answer” below, to only get an answer."
+            answer.content = "Your phone has switched off my permission to use it. Turn on “See the screen and press things”, then ask me " +
+                "again. Or pick “Answer” below, to only get an answer."
+            openSetup(1)
         } else if (!Brain.ready(brainKeyInput.text.toString(), brainUrlInput.text.toString()) && Brain.appToOpen(text) == null) {
             answer.content = Brain.why(Brain.NotSet())
             openSetup(0)
@@ -723,7 +724,8 @@ class MainActivity : Activity(), UnderSky {
             }
             svc.runGoalOnDevice(
                 text, brainUrlInput.text.toString(), brainKeyInput.text.toString(), brainModelInput.text.toString(),
-                showMe = Regex("^\\s*show me how\\b", RegexOption.IGNORE_CASE).containsMatchIn(text),
+                showMe = Doing.wantsGuide(text),
+                before = Doing.before(chatHistory.dropLast(2).map { it.role to it.content }),
             )
         }
         renderChatMessages()

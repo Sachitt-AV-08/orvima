@@ -416,7 +416,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
         main.removeCallbacks(tuckAway)
         if (switchedOn && !OrvimaAccessibilityService.appInFront) rise()
         ball?.mood = SunMood.WORKING
-        say("On it: ${goal.take(80)}")
+        say("On it: ${goal.take(80)}", aloud = false) // they know what they asked
     }
 
     fun taskStep(words: String) {
@@ -493,7 +493,7 @@ class OrvimaSun(private val service: OrvimaAccessibilityService) {
             prefs.getString("brain_url", "") ?: "",
             prefs.getString("brain_key", "") ?: "",
             prefs.getString("brain_model", "") ?: "",
-            showMe = showMe,
+            showMe = showMe || Doing.wantsGuide(goal),
         )
     }
 
