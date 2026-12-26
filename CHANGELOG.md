@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It is kept on your computer only. Jobs from other AI apps and from meetings are not in it
 - The same window sets up regular jobs, shows what they found, and shows what Orvima remembers about you
 - A short setup the first time you open Orvima Chat: add a free AI key, choose the voice, try a first job
+- The same setup in the phone app: an AI key, the permissions, its voice with a test call, and a practice question
 - Orvima as a laptop app for Windows: its own window, an icon by the clock, and an installer that needs neither Python nor
   an administrator (`packaging/laptop`). Every action on its server needs a password made for that run
 - `orvima serve` now opens Orvima Chat. The control page has moved from `/` to `/control`
@@ -57,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The stop: button words in many more languages, drawings without words, buttons that changed after being read, the
   Delete key, script and `data:` addresses, phone addresses that call or message, and video addresses read as options
 - The saved mail password is sent to your own mail server only, and is not shown with a question
+- A yes always counts, also when it comes at once or the computer is slow to write it down
+- The phone app rings and vibrates for a call by itself. Some phones silence calls from apps that are not from a store
+- The phone app needs only an AI key: it knows the service from it, says plainly what is missing, and never guesses an
+  address. A key is no longer sent to Orvima's server. Linked to your computer, the phone speaks with Orvima's own voice
 - A cancelled run stays cancelled when you ask for something new. One session does one thing at a time
 - A cancel in the moment around a question could be lost. The run then waited on, and right after a yes the step still
   happened. Now a cancel always wins

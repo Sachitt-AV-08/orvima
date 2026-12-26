@@ -413,11 +413,12 @@ class Crew:
 
     def _until_answered(self, task: Task, outcome: dict[str, Any]) -> dict[str, Any]:
         while outcome.get("blocked_by_sentinel") and outcome.get("approval_id"):
+            held = device_approvals.will_wait(outcome["approval_id"])
             task.status = "needs_ok"
             answered = None
             if self._caller is not None:
                 answered = self._caller.waiting(str(outcome.get("tool") or ""), reason=str(outcome.get("reason") or ""))
-            outcome = device_approvals.wait(outcome["approval_id"], self._cancelled.is_set, answered)
+            outcome = device_approvals.wait(outcome["approval_id"], self._cancelled.is_set, answered, held)
             task.status = "running"
         return outcome
 

@@ -146,6 +146,7 @@ class SetupActivity : Activity(), UnderSky {
     override fun onBackPressed() = if (step > 0) go(step - 1) else super.onBackPressed()
 
     private fun go(to: Int) {
+        OrvimaColors.use(isEvening()) // a call in between has its own, darker colours
         step = to.coerceIn(0, titles.size - 1)
         states.clear()
         body.removeAllViews()

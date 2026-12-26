@@ -31,7 +31,8 @@ class HeldAction:
     created: float = field(default_factory=time.time)
     #: Set when the run is waiting for the answer and will carry on by itself.
     answered: threading.Event | None = None
-    approved: bool = False
+    #: The answer, from the moment it is given. The event follows once it is written down, however long that takes.
+    approved: bool | None = None
 
     def to_public(self) -> dict[str, Any]:
         return {
@@ -85,30 +86,45 @@ def answer(approval_id: str, approved: bool, *, by_owner: bool = True) -> dict[s
     with _LOCK:
         _drop_expired_locked()
         held = _HELD.pop(approval_id, None)
+        if held is not None:
+            held.approved = approved
     if held is None:
         return None
-    if by_owner:
-        work_record.answered(approval_id, approved)
+    try:
+        if by_owner:
+            work_record.answered(approval_id, approved)
+    finally:
+        if held.answered is not None:
+            held.answered.set()
     if held.answered is not None:
-        held.approved = approved
-        held.answered.set()
         return {"ok": True, "approved": approved, "tool": held.tool, "continues": True}
     if not approved:
         return {"ok": False, "denied": True, "tool": held.tool, "error": "Denied. Nothing was done.", "steps": 0}
     return held.resume()
 
 
+def will_wait(approval_id: str) -> HeldAction | None:
+    """Say that this run waits for the answer itself. Called before the question is shown, so a quick yes counts."""
+    with _LOCK:
+        held = _HELD.get(approval_id)
+        if held is not None and held.answered is None:
+            held.answered = threading.Event()
+        return held
+
+
 def wait(
     approval_id: str,
     stopped: Callable[[], bool] = lambda: False,
     answered: Callable[[bool | None], None] | None = None,
+    held: HeldAction | None = None,
 ) -> dict[str, Any]:
     """Wait for a human's answer, then carry the run on in the calling thread.
 
     Whoever answers gets a reply at once instead of waiting for the whole run.
     `answered` is told the answer before the run goes on, or None if there was none.
+    `held` is what will_wait() gave, for a question that may have been answered already.
     """
-    held, ended = _wait_for_answer(approval_id, stopped)
+    held, ended = _wait_for_answer(approval_id, stopped, held or will_wait(approval_id))
     if answered is not None:
         answered(None if ended else held.approved)
     if ended:
@@ -118,18 +134,17 @@ def wait(
     return held.resume()
 
 
-def _wait_for_answer(approval_id: str, stopped: Callable[[], bool]) -> tuple[Any, dict[str, Any] | None]:
+def _wait_for_answer(
+    approval_id: str, stopped: Callable[[], bool], held: HeldAction | None
+) -> tuple[Any, dict[str, Any] | None]:
     """(the held action, None) once a human has answered, else (it, what to report instead)."""
-    with _LOCK:
-        held = _HELD.get(approval_id)
-        if held is None:
-            return None, {"ok": False, "denied": True, "error": "The approval expired. Nothing was done."}
-        held.answered = threading.Event()
+    if held is None or held.answered is None:
+        return None, {"ok": False, "denied": True, "error": "The approval expired. Nothing was done."}
     while not held.answered.wait(0.1):
         with _LOCK:
             _drop_expired_locked()
-            # answer() takes it off the list just before it sets the event.
-            gone = approval_id not in _HELD and not held.answered.wait(0.5)
+            # Answered, and only being written down still, is not gone.
+            gone = approval_id not in _HELD and held.approved is None
             if stopped():
                 _HELD.pop(approval_id, None)
         if stopped():

@@ -225,9 +225,10 @@ class LiveRun:
             if self.interrupted():
                 device_approvals.answer(held["approval_id"], False, by_owner=False)
                 return {"ok": False, "cancelled": True}
+            asked = device_approvals.will_wait(held["approval_id"])
             self.status, self.approval_id, self.note = "needs_ok", held["approval_id"], held["reason"]
             self._add("orvima", f"Needs your OK: {_told({**held, 'result': {'ok': True}})}. {held['reason']}")
-        answer = device_approvals.wait(held["approval_id"], self.interrupted)
+        answer = device_approvals.wait(held["approval_id"], self.interrupted, held=asked)
         with self._changed:
             self.approval_id = ""
             if self.status == "needs_ok":
