@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
@@ -208,6 +209,34 @@ def test_a_download_does_not_replace_the_one_before(browser, ai):
         browser.page.set_content(f"<a id=d download='bill.txt' href='data:text/plain,{words}'>file</a>")
         saved.append(ai("browse_download", selector="#d")["savedTo"])
     assert [open(path).read() for path in saved] == ["one", "two"]
+
+
+def test_a_page_written_in_an_address_cannot_send_by_itself(browser, ai):
+    import http.server
+
+    got = []
+
+    class Shop(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(self.path)
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    shop = http.server.HTTPServer(("127.0.0.1", 0), Shop)
+    threading.Thread(target=shop.serve_forever, daemon=True).start()
+    form = f"<form id=f method=post action='http://127.0.0.1:{shop.server_port}/order'></form><script>f.submit()</script>"
+    try:
+        for url in (f"data:text/html,{form}", f"data:text/html,{quote(form)}", f" DATA:text/html,{form}"):
+            assert ai("browse_navigate", url=url).get("held"), url
+        time.sleep(0.5)
+        assert got == []
+        assert ai("browse_navigate", url="data:text/html,<title>Hello</title><p>only words")["ok"]
+    finally:
+        shop.shutdown()
+        shop.server_close()
 
 
 # -------------------------------------------- tools that never ask -------
