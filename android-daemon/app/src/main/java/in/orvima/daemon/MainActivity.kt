@@ -787,7 +787,7 @@ class MainActivity : Activity(), UnderSky {
             answer.content = "I'm already showing you something. Press Stop there first."
         } else if (pointing) {
             // Without the permission to press things, which some phones take away: Android shares the screen, and the person presses.
-            answer.content = if (ScreenGuide.ready || svc != null) "I'll circle each thing to press. For that I send pictures of your screen to your AI service." else "I'll tell you each step, over the app. I don't see your screen for that."
+            answer.content = if (ScreenGuide.ready || svc != null) "I'll circle each thing to press. For that I send pictures of your screen to your AI service." else if (ScreenGuide.onlyWords) "I'll tell you each step, over the app. I don't see your screen for that." else "Pick how I should show you."
             ScreenGuide.onEnd = { ending ->
                 answer.content = ending
                 if (visible) renderChatMessages()

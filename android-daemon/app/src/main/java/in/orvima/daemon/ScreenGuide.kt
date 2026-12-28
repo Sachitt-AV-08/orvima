@@ -35,6 +35,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import okhttp3.OkHttpClient
@@ -226,12 +227,79 @@ class GuideAsk : Activity() {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
+        if (intent.getBooleanExtra("choose", false)) return choose()
         sent = true
         if (!intent.getBooleanExtra("see", false)) {
             ScreenGuide.begin(this, Intent(this, ScreenGuide::class.java).putExtras(intent))
             finish()
             return
         }
+        share()
+    }
+
+    private fun words() {
+        sent = true
+        ScreenGuide.begin(this, Intent(this, ScreenGuide::class.java).putExtras(intent))
+        finish()
+    }
+
+    private var tries = 0
+
+    /** Asked once, before anything opens, so nothing stops the way later. */
+    private fun choose() {
+        if (OrvimaAccessibilityService.instance != null) return words() // It circles then.
+        val on = ScreenGuide.allowed(this)
+        // Android needs a moment to start it after the switch, or after an update.
+        if (on && tries++ < 12) {
+            window.decorView.postDelayed({ if (!sent && !isFinishing) choose() }, 300)
+            return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Glass.pane(context, 26f)
+            setPadding(dp(20f), dp(18f), dp(20f), dp(18f))
+            isClickable = true
+        }
+        fun line(what: String, size: Float, weight: Int, color: Int) = box.addView(TextView(this).apply {
+            text = what
+            textSize = size
+            typeface = face(weight)
+            setTextColor(color)
+            setPadding(0, 0, 0, dp(6f))
+        })
+        line("How should I show you?", 21f, 600, Glass.INK)
+        line(
+            if (on) "Your phone stopped my permission to see the screen. Turn Orvima off and on again there, and I circle everything." else
+                "To circle things I send pictures of your screen to your AI service. With the permission on, I don't have to ask each time.", 16f, 400, Glass.SOFT,
+        )
+        fun pick(label: String, sun: Boolean, press: () -> Unit) = box.addView(Glass.button(this, label, sun, press), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52f)).apply { topMargin = dp(10f) })
+        pick("Turn on circles", true) {
+            tries = 0
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        pick("Share my screen this time", false) {
+            sent = true
+            share()
+        }
+        pick("Only tell me", false) {
+            ScreenGuide.onlyWords = true
+            words()
+        }
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(0x66000000)
+            setOnClickListener { onBackPressed() }
+            addView(box, FrameLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels - dp(32f), dp(440f)), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        })
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        sent = true
+        ScreenGuide.ended("All right, not now.")
+        finish()
+    }
+
+    private fun share() {
         val manager = getSystemService(MediaProjectionManager::class.java)
         val ask = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) // Orvima has to see the app that comes next
@@ -247,6 +315,8 @@ class GuideAsk : Activity() {
         if (resultCode == RESULT_OK && data != null) {
             val start = Intent(this, ScreenGuide::class.java).putExtras(intent).putExtra("code", resultCode).putExtra("data", data)
             ScreenGuide.begin(this, start)
+        } else if (intent.hasExtra("steps")) {
+            ScreenGuide.begin(this, Intent(this, ScreenGuide::class.java).putExtras(intent)) // On with the words, where they were.
         } else {
             ScreenGuide.ended("You didn't share the screen, so I can't point on it.")
         }
@@ -328,6 +398,8 @@ class ScreenGuide : Service() {
     private var seen: GuideLook? = null // the same, by what can be pressed
     @Volatile private var aim: GuideThing? = null // what they are to press
     private var there = false // the app is open already
+    private var way = emptyList<String>() // the steps in words, and how far they are
+    private var at = 0
 
     /** The permission to see the screen, when the person gave it. Then Android has nothing more to ask. */
     private val seer get() = OrvimaAccessibilityService.instance?.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.R }
@@ -364,6 +436,8 @@ class ScreenGuide : Service() {
         marked = null
         seen = null
         there = intent?.getBooleanExtra("there", false) == true
+        way = intent?.getStringArrayListExtra("steps").orEmpty()
+        at = intent?.getIntExtra("at", 0) ?: 0
         above = 0
         last = null
         running = this
@@ -503,6 +577,7 @@ class ScreenGuide : Service() {
     /** The way told in words, over the app itself. Nothing of the screen is seen, so Android has nothing to ask. */
     private fun say(goal: String, before: String): String {
         val named = Guiding.named(goal, Apps.names(this))
+        if (way.isNotEmpty()) return steps(way, at)
         named?.let { if (!there) leaveFor(it) }
         tell("Thinking", aloud = false, busy = true)
         val answer = Brain.ask(
@@ -512,9 +587,15 @@ class ScreenGuide : Service() {
         if (stopped) return STOPPED
         val way = GuideWay.read(answer) ?: return "The AI gave an answer I couldn't use. Try saying it another way."
         if (named == null && way.app.isNotEmpty() && Apps.find(this, way.app) != null) leaveFor(way.app)
-        for ((at, step) in way.steps.withIndex()) {
+        return steps(way.steps, 0)
+    }
+
+    private fun steps(all: List<String>, first: Int): String {
+        way = all
+        for (n in first until all.size) {
+            at = n
             events.clear()
-            tell(step, count = "${at + 1} of ${way.steps.size}")
+            tell(all[n], count = "${n + 1} of ${all.size}")
             while (true) {
                 when (waitForThem(PATIENCE * 3)) {
                     Went.STOP -> return STOPPED
@@ -533,7 +614,8 @@ class ScreenGuide : Service() {
         val (goal, before) = asked
         pointing = true
         stopGuide()
-        startActivity(Intent(this, GuideAsk::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("goal", goal).putExtra("before", before).putExtra("see", true).putExtra("there", true))
+        startActivity(Intent(this, GuideAsk::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("goal", goal).putExtra("before", before).putExtra("see", true).putExtra("there", true)
+            .putStringArrayListExtra("steps", ArrayList(way)).putExtra("at", at))
     }
 
     private fun show(goal: String, before: String): String {
@@ -548,12 +630,11 @@ class ScreenGuide : Service() {
         var vague = false
         var front = ""
         Guiding.named(goal, Apps.names(this))?.let {
-            if (there) {
-                main.post { Apps.open(this, it) } // They were in it already, before Android's question.
-                Thread.sleep(900)
-            } else leaveFor(it)
+            // "There" is after Android's question, which came up over the app they are in.
+            if (there) Thread.sleep(500) else leaveFor(it)
             front = it
             told += "I opened $it for them"
+            told += way.take(at).map { step -> "$step (they did this)" }
         } ?: run { note = "The picture may still show Orvima's own chat. If so, open the right app first." }
         repeat(MOST) {
             if (stopped) return STOPPED
@@ -662,6 +743,13 @@ class ScreenGuide : Service() {
         Thread.sleep(1800)
     }
 
+    /** Everything but the thing to press, for comparing pictures. */
+    private fun outside(spot: Rect): (Int) -> Boolean {
+        val w = width / Guiding.ACROSS
+        val h = height / Guiding.DOWN
+        return { i -> !Rect(i % Guiding.ACROSS * w, i / Guiding.ACROSS * h, (i % Guiding.ACROSS + 1) * w, (i / Guiding.ACROSS + 1) * h).intersect(spot) }
+    }
+
     /** What can be pressed, once the page and the keyboard have stopped moving. */
     private fun settled(): GuideLook? {
         var look = seer?.pressable() ?: return null
@@ -678,7 +766,12 @@ class ScreenGuide : Service() {
     private fun moved(): Boolean {
         seen?.let { was -> return seer?.pressable()?.let { was.left(it) < Guiding.SAME } == true }
         val was = shown ?: return false
-        return share != null && picture()?.let { Guiding.changed(was, few(it), ours()) >= Guiding.ANOTHER } == true
+        if (share == null) return false
+        val first = few(picture() ?: return false)
+        if (Guiding.changed(was, first, ours()) < Guiding.ANOTHER) return false
+        Thread.sleep(350)
+        val then = few(picture() ?: return false)
+        return Guiding.changed(first, then, ours()) <= 2 // A video or a feed goes on by itself. That is no other page.
     }
 
     /** Until they press something. Android only tells that the screen was touched, not where. */
@@ -688,6 +781,8 @@ class ScreenGuide : Service() {
         var latest: GuideLook? = null
         var still = 0L // since when another page stands still
         var gone = 0L // since when the thing to press is not there
+        val begun = SystemClock.uptimeMillis()
+        var round: IntArray? = null // how it looks inside the circle
         while (SystemClock.uptimeMillis() < end) {
             // Android says nothing of presses on the keyboard, so the screen has to tell.
             val old = seen
@@ -719,8 +814,21 @@ class ScreenGuide : Service() {
                 val aside = ours()
                 val moving = before?.let { Guiding.changed(it, now, aside) > 2 } ?: true
                 before = now
-                if (Guiding.changed(was, now, aside) < Guiding.ANOTHER) still = 0L else {
-                    if (marked != null) main.post { unmark() }
+                // A feed or a video goes on by itself. What counts then is the place inside the circle.
+                val time = SystemClock.uptimeMillis()
+                val spot = marked
+                if (spot != null && round == null && time - begun > 900) round = now
+                val stays = spot != null && (round?.let { Guiding.changed(it, now, outside(spot)) < 34 } ?: true)
+                if (stays) gone = 0L else if (round != null) {
+                    if (gone == 0L) gone = time
+                    if (time - gone > 350 && spot != null) main.post { unmark() }
+                    if (time - gone > if (typing) 1800 else 900) return Went.CHANGED
+                }
+                if (Guiding.changed(was, now, aside) < Guiding.ANOTHER) still = 0L
+                else if (stays) {
+                    if (moving) still = 0L else if (still == 0L) still = time else if (time - still > 2500) return Went.CHANGED
+                } else {
+                    if (marked != null && !moving) main.post { unmark() }
                     if (moving || still == 0L) still = SystemClock.uptimeMillis()
                     else if (SystemClock.uptimeMillis() - still > if (typing) 1800 else 700) return Went.CHANGED
                 }
@@ -1043,6 +1151,13 @@ class ScreenGuide : Service() {
         private var resting: ScreenGuide? = null
         private var from = WeakReference<Activity>(null)
 
+        /** They chose to be told only. Holds until Orvima starts anew. */
+        var onlyWords = false
+
+        /** Whether the permission is switched on in Android's settings. The phone may have stopped it all the same. */
+        fun allowed(context: Context) = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            .split(':').any { it.startsWith(context.packageName + "/") }
+
         /** The last yes to sharing still holds, so nothing has to be asked. */
         val ready get() = resting != null
 
@@ -1052,8 +1167,9 @@ class ScreenGuide : Service() {
 
         fun start(from: Activity, goal: String, before: String) {
             this.from = WeakReference(from)
-            if (Settings.canDrawOverlays(from)) begin(from, Intent(from, ScreenGuide::class.java).putExtra("goal", goal).putExtra("before", before))
-            else from.startActivity(Intent(from, GuideAsk::class.java).putExtra("goal", goal).putExtra("before", before))
+            val choose = !ready && !onlyWords && OrvimaAccessibilityService.instance == null
+            if (Settings.canDrawOverlays(from) && !choose) begin(from, Intent(from, ScreenGuide::class.java).putExtra("goal", goal).putExtra("before", before))
+            else from.startActivity(Intent(from, GuideAsk::class.java).putExtra("goal", goal).putExtra("before", before).putExtra("choose", choose))
         }
 
         internal fun ended(how: String) {
