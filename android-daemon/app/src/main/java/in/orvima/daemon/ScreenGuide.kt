@@ -48,7 +48,11 @@ import java.util.concurrent.TimeUnit
 
 /** Something that can be pressed, where it is on the screen. [key] is on the keyboard. */
 data class GuideThing(val name: String, val left: Int, val top: Int, val right: Int, val bottom: Int, val key: Boolean = false, val field: Boolean = false, val on: Boolean = false) {
-    val mark get() = "$name@${left / 24},${top / 24}"
+    /** Its name without the numbers in it: likes, minutes and messages count on by themselves. */
+    val called = name.filter { !it.isDigit() }.trim()
+    val mark get() = "$called@${left / 24},${top / 24}"
+
+    fun far(o: GuideThing) = kotlin.math.abs(left + right - o.left - o.right) / 2 + kotlin.math.abs(top + bottom - o.top - o.bottom) / 2
 }
 
 /** What can be pressed now. [keyboard] is where the keyboard begins, 0 without one. */
@@ -59,6 +63,20 @@ data class GuideLook(val app: String, val things: List<GuideThing>, val keyboard
     fun words() = listed.withIndex().joinToString("\n") { (i, it) ->
         "${i + 1}. ${it.name.ifEmpty { "no name" }}${if (it.field) " (field)" else ""}${if (it.on) " (chosen now)" else ""}${if (it.key) " (keyboard)" else ""} at ${it.left},${it.top}"
     }
+
+    /** The same thing on this screen, wherever it moved to. Without a name only its place tells. */
+    fun find(thing: GuideThing, inApp: String): GuideThing? = if (app != inApp) null else
+        things.filter { it.key == thing.key && it.called == thing.called }.minByOrNull { it.far(thing) }?.takeIf { thing.called.isNotEmpty() || it.far(thing) < 60 }
+
+    /** What the AI means when it gives no number: the smallest thing under its box, or the only one that its words name. */
+    fun meant(say: String, box: Rect?): GuideThing? {
+        if (box != null) return under((box.left + box.right) / 2, (box.top + box.bottom) / 2)
+        val all = listed.filter { !it.key }.map { it to it.called.substringBefore(',').trim() }.filter { (_, n) -> n.length in 3..40 && Regex("(?i)(?<![\\p{L}])${Regex.escape(n)}(?![\\p{L}])").containsMatchIn(say) }
+        val most = all.maxOfOrNull { it.second.length } ?: return null
+        return all.filter { it.second.length == most }.singleOrNull()?.first
+    }
+
+    fun under(x: Int, y: Int): GuideThing? = listed.filter { x in it.left..it.right && y in it.top..it.bottom }.minByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
 
     /** How much of this screen is still there in [now], in hundredths. */
     fun left(now: GuideLook): Int {
@@ -308,6 +326,7 @@ class ScreenGuide : Service() {
     private var shown: IntArray? = null // the screen the step was made for
     private var marked: Rect? = null
     private var seen: GuideLook? = null // the same, by what can be pressed
+    @Volatile private var aim: GuideThing? = null // what they are to press
     private var there = false // the app is open already
 
     /** The permission to see the screen, when the person gave it. Then Android has nothing more to ask. */
@@ -556,8 +575,9 @@ class ScreenGuide : Service() {
             }
             if (shot == null && look == null) return "Your phone sent me no picture of the screen, so I can't point on it."
             shown = if (look == null && shot != null) few(shot) else null
-            if (shot != null && isHidden(shot)) return HIDES
-            val answer = Brain.ask(http, key, address, model, Guiding.SYSTEM, Guiding.ask(goal, before, told, note, look), shot?.let { packed(it) }.orEmpty())
+            val black = shot != null && isHidden(shot) // a dark video, when there are names to go by
+            if (black && look == null) return HIDES
+            val answer = Brain.ask(http, key, address, model, Guiding.SYSTEM, Guiding.ask(goal, before, told, note, look), shot?.takeIf { !black }?.let { packed(it) }.orEmpty())
             if (stopped) return STOPPED
             val step = GuideStep.read(answer)
             if (step == null) {
@@ -567,12 +587,16 @@ class ScreenGuide : Service() {
             }
             note = ""
             // They went on while it was thinking. That answer is about an old page, so it is not said.
-            if (late < 2 && moved()) {
+            // A page that plays and scrolls is still the same one as long as the thing itself is there.
+            var thing = look?.let { it.listed.getOrNull(step.press - 1) ?: it.meant(step.say, step.on(width, height)) }
+            val here = if (thing == null) null else seer?.pressable()?.find(thing, look!!.app)
+            if (late < 2 && if (thing != null) here == null else moved()) {
                 late++
                 Thread.sleep(500)
                 return@repeat
             }
             late = 0
+            thing = here ?: thing
             if (step.failed && gaveUp++ < 2) {
                 note = "You answered that it can't be done (\"${step.say}\"). Look again. If they are on the wrong page, show the way back: the back arrow, or the Home tab."
                 return@repeat
@@ -591,17 +615,19 @@ class ScreenGuide : Service() {
                 return@repeat
             }
             // Words alone leave them searching. It is asked once for the thing itself; scrolling has none.
-            if (look != null && step.press == 0 && step.box == null && !vague) {
+            if (look != null && thing == null && step.box == null && !vague) {
                 vague = true
                 note = "You said \"${step.say}\" without naming what to press. If it is one of the things in the list, give its number in \"press\"."
                 return@repeat
             }
             vague = false
             typing = step.typing
-            val thing = look?.listed?.getOrNull(step.press - 1)
             val keys = if (look != null) look.keyboard > 0 else step.keys
             val where = if (look == null && step.keys && step.typing) null else thing?.let { Rect(it.left, it.top, it.right, it.bottom) } ?: step.on(width, height)
+            aim = thing
             main.post { mark(where, keys, look?.keyboard ?: 0) }
+            // Only numbers, to find out what went wrong. Nothing of what the screen says.
+            android.util.Log.i("Orvima", "guide: ${look?.things?.size ?: -1} things, number ${step.press}, box ${step.box != null}, found ${thing != null}, circle ${where != null}, picture ${shot != null && !black}")
             tell(step.say)
             told += step.say
             when (waitForThem()) {
@@ -609,6 +635,7 @@ class ScreenGuide : Service() {
                 Went.NOTHING -> return "I stopped, because nothing happened for a while. Ask me again when you want to go on."
                 else -> Unit
             }
+            aim = null
             main.post { mark(null) }
             Thread.sleep(if (seen != null) 350 else 1100)
         }
@@ -660,13 +687,29 @@ class ScreenGuide : Service() {
         var before: IntArray? = null
         var latest: GuideLook? = null
         var still = 0L // since when another page stands still
+        var gone = 0L // since when the thing to press is not there
         while (SystemClock.uptimeMillis() < end) {
             // Android says nothing of presses on the keyboard, so the screen has to tell.
             val old = seen
             if (old != null) seer?.pressable()?.let { now ->
                 val moving = latest?.let { it.left(now) < 90 } ?: true
                 latest = now
-                if (old.left(now) >= Guiding.SAME) still = 0L else {
+                val at = aim
+                val here = at?.let { now.find(it, old.app) }
+                if (at != null && here == null) {
+                    val time = SystemClock.uptimeMillis()
+                    if (gone == 0L) gone = time
+                    if (time - gone > 350 && marked != null) main.post { unmark() }
+                    if (time - gone > if (typing && now.keyboard > 0) 1800 else 900) return Went.CHANGED
+                } else if (at != null && here != null) {
+                    gone = 0L
+                    if (marked == null || here.far(at) > 8) main.post { follow(Rect(here.left, here.top, here.right, here.bottom)) }
+                    aim = here
+                    // The same button on another page, as in a bar at the bottom.
+                    if (old.left(now) >= Guiding.SAME || moving) still = 0L
+                    else if (still == 0L) still = SystemClock.uptimeMillis()
+                    else if (SystemClock.uptimeMillis() - still > 2500) return Went.CHANGED
+                } else if (old.left(now) >= Guiding.SAME) still = 0L else {
                     if (marked != null) main.post { unmark() }
                     if (moving || still == 0L) still = SystemClock.uptimeMillis()
                     else if (SystemClock.uptimeMillis() - still > if (typing && now.keyboard > 0) 1800 else 600) return Went.CHANGED
@@ -851,6 +894,12 @@ class ScreenGuide : Service() {
 
     /** How high something has to sit to be clear of the keyboard. */
     private fun onKeys() = seer?.pressable()?.keyboard?.takeIf { it > 0 }?.let { height - it + dp(14f) } ?: 0
+
+    /** The circle goes along with the thing to press. */
+    private fun follow(where: Rect) {
+        if (marked == null) sheet?.point(where, "circle", "") else sheet?.follow(where)
+        marked = where
+    }
 
     private fun unmark() {
         sheet?.point(null, "circle", "")

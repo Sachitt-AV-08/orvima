@@ -229,6 +229,12 @@ class DrawLayer(private val service: OrvimaAccessibilityService, private val sun
             invalidate()
         }
 
+        /** The same mark at another place, without drawing it anew. */
+        fun follow(bounds: Rect) {
+            aim = bounds
+            invalidate()
+        }
+
         fun point(bounds: Rect?, kind: String, say: String) {
             aim = bounds
             shape = kind

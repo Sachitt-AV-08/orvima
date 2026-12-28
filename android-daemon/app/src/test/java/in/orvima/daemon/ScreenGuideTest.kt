@@ -82,4 +82,23 @@ class ScreenGuideTest {
         val step = GuideStep.read("""{"page":"messages","press":2,"say":"Press search on the keyboard"}""")!!
         assertTrue(look.listed[step.press - 1].key)
     }
+
+    @Test fun `a feed that plays and scrolls keeps the thing to press`() {
+        val was = GuideLook("ig", listOf(GuideThing("Create", 0, 80, 100, 160), GuideThing("21 likes", 0, 500, 100, 560), GuideThing("", 900, 80, 1000, 160)), 0)
+        val now = GuideLook("ig", listOf(GuideThing("Create", 0, 130, 100, 210), GuideThing("44 likes", 0, 900, 100, 960), GuideThing("", 900, 80, 1000, 160)), 0)
+        assertEquals(130, now.find(was.things[0], "ig")!!.top)
+        assertEquals(900, now.find(was.things[1], "ig")!!.top)
+        assertEquals(80, now.find(was.things[2], "ig")!!.top)
+        assertEquals(null, now.find(was.things[0], "other"))
+        assertEquals(null, page("Back", "Photo").find(was.things[0], "ig"))
+    }
+
+    @Test fun `words that name one thing are enough`() {
+        val look = page("Home", "Reels", "Messages, 3 new", "Reels and more", "Like", "Like")
+        assertEquals("Home", look.meant("Press Home at the bottom.", null)?.name)
+        assertEquals("Messages, 3 new", look.meant("press messages", null)?.name)
+        assertEquals(null, look.meant("Press Like", null))
+        assertEquals(null, look.meant("Scroll down", null))
+        assertEquals("Reels", look.under(50, 140)?.name)
+    }
 }
