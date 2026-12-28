@@ -206,7 +206,7 @@ class OrvimaAccessibilityService : AccessibilityService() {
             unregisterReceiver(stopBrainReceiver)
         } catch (_: Exception) {
         }
-        instance = null // The link to the computer goes on without this, so it can still ring.
+        if (instance === this) instance = null // The link to the computer goes on without this, so it can still ring.
         super.onDestroy()
     }
 
@@ -625,6 +625,78 @@ class OrvimaAccessibilityService : AccessibilityService() {
     }
 
     private fun freshLook() = lookOf(captureSnapshot(false))
+
+    /** Everything on the screen that can be pressed, by the names the apps gave. For showing how: nothing is pressed here. */
+    fun pressable(): GuideLook? {
+        val out = mutableListOf<GuideThing>()
+        var app = ""
+        var keyboard = 0
+        try {
+            for (win in windows ?: return null) {
+                val keys = win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                if (!keys && win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue // Orvima's own marks, the clock
+                val root = win.root ?: continue
+                if (!keys && (app.isEmpty() || win.isActive)) app = root.packageName?.toString().orEmpty()
+                gather(root, keys, out, 0)
+            }
+            // Its window can be far larger than what shows of it.
+            keyboard = out.filter { it.key }.minOfOrNull { it.top } ?: 0
+        } catch (_: Exception) {
+            return null
+        }
+        return if (app.isEmpty()) null else GuideLook(app, out, keyboard)
+    }
+
+    private fun gather(node: AccessibilityNodeInfo, key: Boolean, out: MutableList<GuideThing>, deep: Int) {
+        if (out.size >= 160 || deep > 60 || !node.isVisibleToUser) return
+        if ((node.isClickable || node.isEditable) && node.isEnabled) {
+            val at = Rect()
+            node.getBoundsInScreen(at)
+            val name = if (node.isPassword) "password field" else named(node, 0).ifEmpty { node.viewIdResourceName.orEmpty().substringAfterLast('/').replace('_', ' ') }
+            if (at.width() > 0 && at.height() > 0) out += GuideThing(name.take(70), at.left, at.top, at.right, at.bottom, key, node.isEditable, node.isSelected)
+        }
+        for (i in 0 until node.childCount) node.getChild(i)?.let { gather(it, key, out, deep + 1) }
+    }
+
+    /** Its own words, or those inside it when it has none. */
+    private fun named(node: AccessibilityNodeInfo, deep: Int): String {
+        if (node.isPassword) return ""
+        val own = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty().replace('\n', ' ')
+        if (own.isNotEmpty() || deep > 5) return own
+        return (0 until node.childCount).asSequence().mapNotNull { node.getChild(it) }.map { named(it, deep + 1) }.filter { it.isNotEmpty() }.take(3).joinToString(", ")
+    }
+
+    /** The app in front didn't let the last picture be taken. */
+    @Volatile var hides = false
+        private set
+
+    /** One picture of the screen. Null when the app in front hides itself. Not for the main thread. */
+    fun picture(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        repeat(3) {
+            val taken = CountDownLatch(1)
+            var shot: Bitmap? = null
+            hides = false
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    shot = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                    screenshot.hardwareBuffer.close()
+                    taken.countDown()
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    hides = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+                    android.util.Log.w("Orvima", "no picture of the screen: $errorCode")
+                    taken.countDown()
+                }
+            })
+            taken.await(3, TimeUnit.SECONDS)
+            shot?.let { return it }
+            if (hides) return null
+            Thread.sleep(450) // Android allows only so many in a second.
+        }
+        return null
+    }
 
     private fun lookOf(snap: JSONObject): ScreenLook {
         val elements = snap.optJSONArray("elements") ?: JSONArray()

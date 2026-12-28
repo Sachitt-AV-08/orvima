@@ -43,4 +43,43 @@ class ScreenGuideTest {
         assertEquals(listOf("Press the plus at the bottom", "Choose Reel"), way.steps)
         for (answer in listOf("", "no", "{}", """{"steps":[]}""", """{"steps":[""]}""", "}{")) assertNull(answer, GuideWay.read(answer))
     }
+
+    @Test fun `the keyboard going away is another screen, a typed word is not`() {
+        val was = IntArray(Guiding.ACROSS * Guiding.DOWN) { if (it >= Guiding.ACROSS * 25) 0x3C4043 else 0x131314 }
+        assertEquals(0, Guiding.changed(was, was.clone()))
+        val gone = IntArray(was.size) { 0x131314 }
+        assertTrue(Guiding.changed(was, gone) >= Guiding.ANOTHER)
+        val word = was.clone().also { for (i in 60..70) it[i] = 0x777777 }
+        assertTrue(Guiding.changed(was, word) < Guiding.ANOTHER)
+    }
+
+    @Test fun `what Orvima drew and the clock don't count as a change`() {
+        val was = IntArray(Guiding.ACROSS * Guiding.DOWN)
+        val now = IntArray(was.size) { if (it < Guiding.ACROSS * 20) 0xFFFFFF else 0 }
+        assertEquals(0, Guiding.changed(was, now) { it < Guiding.ACROSS * 20 })
+        assertEquals(0, Guiding.changed(was, IntArray(was.size) { if (it < 2 * Guiding.ACROSS) 0xFFFFFF else 0 }))
+    }
+
+    @Test fun `the AI can say that a keyboard is there`() {
+        assertTrue(GuideStep.read("""{"say":"Press search on the keyboard","typing":true,"keyboard":true}""")!!.keys)
+        assertFalse(GuideStep.read("""{"say":"Press the plus"}""")!!.keys)
+    }
+
+    private fun page(vararg names: String, keyboard: Int = 0, app: String = "ig") = GuideLook(app, names.mapIndexed { i, n -> GuideThing(n, 0, i * 100, 100, i * 100 + 80) }, keyboard)
+
+    @Test fun `another page, another app or a keyboard gone is another screen`() {
+        val list = page("Home", "Reels", "Messages", "Search")
+        assertEquals(100, list.left(page("Home", "Reels", "Messages", "Search")))
+        assertTrue(list.left(page("Back", "To", "Group chat")) < Guiding.SAME)
+        assertEquals(0, list.left(page("Home", "Reels", "Messages", "Search", app = "other")))
+        assertEquals(0, page("Search", keyboard = 1500).left(page("Search")))
+        assertTrue(list.left(page("Home", "Reels", "Messages", "New")) >= Guiding.SAME)
+    }
+
+    @Test fun `the AI gets names, and answers with a number`() {
+        val look = GuideLook("ig", listOf(GuideThing("New message", 900, 80, 1000, 160), GuideThing("q", 0, 1500, 90, 1600, key = true), GuideThing("Search", 900, 1900, 1070, 2000, key = true)), 1400)
+        assertEquals("1. New message at 900,80\n2. Search (keyboard) at 900,1900", look.words())
+        val step = GuideStep.read("""{"page":"messages","press":2,"say":"Press search on the keyboard"}""")!!
+        assertTrue(look.listed[step.press - 1].key)
+    }
 }

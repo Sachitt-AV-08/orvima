@@ -54,10 +54,10 @@ class ManyRequestsTest {
     )
 
     @Test fun `being shown how`() = none(
-        all(Route.GUIDE, Route.JOB, listOf(
+        all(Route.GUIDE, Route.GUIDE, listOf(
             "show me how to change my wallpaper", "guide me on how to upload reels on instagram", "show me how to turn on dark mode", "teach me to block someone on WhatsApp", "walk me through setting an alarm",
             "show me where the wifi password is", "show me how to clear the cache",
-        )) + all(Route.GUIDE, Route.JOB, listOf(
+        )) + all(Route.GUIDE, Route.GUIDE, listOf(
             "how do I turn on developer options", "how can I turn off notifications", "How do I log out of Gmail?", "how to add a story on insta", "how do i make the text bigger", "how to share my location", "show it to me", "Show me!", "show me how",
         ), listOf("", "hey orvima, ", "orvima ", "ok ")),
     )
