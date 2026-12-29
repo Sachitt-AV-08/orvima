@@ -146,6 +146,8 @@ _FIRST_PARTY_POLICY_MAP: dict[str, str] = {
     "android_key": "browse_press",
     "desktop_peers": "browse_list_tabs",
     "desktop_open": "browse_navigate",
+    "desktop_read_link": "browse_navigate",
+    "desktop_search_web": "browse_snapshot",
     "desktop_snapshot": "browse_snapshot",
     "desktop_screenshot": "browse_screenshot",
     "desktop_scroll": "browse_scroll",

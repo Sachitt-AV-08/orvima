@@ -259,6 +259,8 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     ),
     "desktop_hotkey": ToolBehaviour(False, True, False, False, "sends desktop hotkey combo; changes state"),
     "desktop_scroll": ToolBehaviour(False, False, False, False, "scrolls active desktop window; changes viewport"),
+    "desktop_search_web": ToolBehaviour(True, False, True, True, "searches the public web; read-only"),
+    "desktop_read_link": ToolBehaviour(True, False, True, True, "reads a public web page or video; read-only"),
     # Showing things on the person's own screen
     "screen_point": ToolBehaviour(
         False, False, False, False,

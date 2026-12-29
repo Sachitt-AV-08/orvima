@@ -33,7 +33,7 @@ T = TypeVar("T")
 #: How long one model may take before the step is given to another.
 CALL_SECONDS = 30.0
 #: A model quiet for this long gets a rival; whichever answers first is used.
-SECOND_OPINION_SECONDS = 6.0
+SECOND_OPINION_SECONDS = 3.5
 SECOND_OPINION_SECONDS_PICTURE = 10.0
 #: How long to wait for a resting model when every one of them is resting.
 MAX_WAIT_SECONDS = 65.0
@@ -66,9 +66,9 @@ SERVICES: tuple[Service, ...] = (
         "nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "openai",
         ("NVIDIA_API_KEY",),
         (
-            ("nvidia/nemotron-3-ultra-550b-a55b", False, 1.1),
             ("nvidia/nemotron-3.5-super-vl-120b-a12b", True, 2.1),
             ("qwen/qwen4-35b-a3b", True, 3.2),
+            ("thinkingmachines/inkling-2-mini", False, 5.0),
         ),
         "https://build.nvidia.com/settings/api-keys",
     ),
@@ -76,7 +76,6 @@ SERVICES: tuple[Service, ...] = (
         "openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai",
         ("OPENROUTER_API_KEY",),
         (
-            ("nvidia/nemotron-3-ultra-550b-a55b:free", False, 1.5),
             ("nvidia/nemotron-3.5-super-vl:free", True, 1.7),
             ("google/gemma-4-31b-it:free", True, 5.0),
         ),
@@ -86,7 +85,6 @@ SERVICES: tuple[Service, ...] = (
         "kilo", "Kilo", "https://ai-gateway.kilo.ai/api/v1", "openai",
         ("KILO_API_KEY",),
         (
-            ("nvidia/nemotron-3-ultra-550b-a55b:free", False, 3.0),
             ("nvidia/nemotron-3.5-super-vl:free", True, 3.0),
             # Slow, but it aimed right on 29 December 2026 while the one above was down.
             ("particle-ai/particle-1:free", True, 10.0),

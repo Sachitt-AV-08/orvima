@@ -155,9 +155,11 @@ def render_transcript(
         "their full results are no longer shown]"
     )
     detail_texts = [full_row(row, budget, redact) for row in detail_rows]
-    if detail_rows and detail_rows[-1].get("tool") == "browse_extract":
+    # On the desktop a look at the screen follows every step, so what was read is the one before the last.
+    newest = [i for i, row in enumerate(detail_rows) if row.get("tool") != "desktop_snapshot"][-1:]
+    if newest and detail_rows[newest[0]].get("tool") in ("browse_extract", "desktop_read_link", "desktop_search_web"):
         reading = replace(budget, max_result_chars=max(budget.max_result_chars, NEWEST_READING_CHARS))
-        detail_texts[-1] = full_row(detail_rows[-1], reading, redact)
+        detail_texts[newest[0]] = full_row(detail_rows[newest[0]], reading, redact)
 
     kept_compact: list[str] = []
     for row in rows[:detail_from]:

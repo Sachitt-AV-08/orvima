@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from . import crew, device_approvals, work_record
+from . import crew, device_approvals, local_brain, work_record
 from . import remote_desktop as rd
 
 MAX_STEPS = 60
@@ -78,6 +78,8 @@ def _told(entry: dict[str, Any]) -> str:
         "desktop_scroll": "Scroll",
         "screen_point": f"Show you: {args.get('label') or args.get('text') or 'where to press'}",
         "desktop_snapshot": "Look at the screen",
+        "desktop_search_web": f"Search the web for {str(args.get('query', ''))[:60]}",
+        "desktop_read_link": f"Read {str(args.get('url', ''))[:80]}",
     }.get(tool, "")
     if tool == "desktop_hotkey":
         keys = args.get("keys") or ""
@@ -100,6 +102,8 @@ class LiveRun:
         self.created = time.time()
         self.log: list[dict[str, Any]] = []
         self._planner_for, self._gate = planner, gate
+        #: A small model on this computer, for steps the names of the buttons are enough for.
+        self.quick: Any = None
         self._changed = threading.Condition()
         self._new: list[str] = []  # said, not yet acted on
         self._said: list[str] = []  # said and part of the job now
@@ -258,7 +262,7 @@ class LiveRun:
                 threading.Thread(target=self._watch_escape, args=(over,), daemon=True).start()
                 outcome = rd.run_remote_brain_goal(
                     self.peer_id, self.goal, planner=self._planner_for(self.interrupted), gate=self._gate,
-                    max_steps=MAX_STEPS, control=self,
+                    max_steps=MAX_STEPS, control=self, quick=self.quick,
                 )
             finally:
                 screen.release()
@@ -302,6 +306,7 @@ _RUNS: dict[str, LiveRun] = {}
 def start(
     goal: str, *, planner: Callable[[Callable[[], bool]], Any] | None = None, gate: Any, home: Any = None
 ) -> LiveRun:
+    own_brain = planner is None
     if planner is None:
         from .pool import PoolPlanner, shared_pool  # noqa: PLC0415
 
@@ -315,6 +320,8 @@ def start(
             )
 
     run = LiveRun(goal, planner=planner, gate=gate, home=home)
+    if own_brain:
+        run.quick = local_brain.shared()
     _RUNS[run.id] = run
     for old in [r for r in _RUNS.values() if not r._busy and r is not run][: max(0, len(_RUNS) - KEEP)]:
         _RUNS.pop(old.id, None)

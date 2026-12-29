@@ -12,9 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or from your calendar. It tells the room first and leaves when anyone writes "stop"
 - On Windows, Orvima clicks buttons by the name Windows gives them. When a window has enough names, steps are decided
   without a picture, which is faster, and the picture is always looked at before it says a job is done
+- Small steps can be decided on your own graphics card, when Ollama has a fitting model and the card has room.
+  Set `ORVIMA_LOCAL_BRAIN=off` to turn it off, or to a model's name to choose it
+- The brain can search the web and read public pages and videos without a browser, through Agent Reach if you have it
 - Kilo's `particle-1` as a second free model that can see, for when Google is at its limit
 
 ### Fixed
+- A model that is gone from the free services was still asked first
 - The safety check reads what a button is really called, not what the AI says it is called
 - Items in an open menu are found by name, and a click in a menu is never judged by what lies behind it
 
