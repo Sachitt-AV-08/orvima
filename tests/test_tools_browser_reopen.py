@@ -167,6 +167,21 @@ def test_the_very_next_step_after_a_close_works(real):
     assert real.snapshot()["url"] == "about:blank"
 
 
+def test_a_close_that_is_heard_of_only_during_the_look_is_no_failure(real):
+    controller = _quit(real)
+    really = controller.check_page
+    asked = []
+
+    def late() -> bool:
+        asked.append(1)
+        return really() if len(asked) > 1 else False
+
+    controller.check_page = late
+    assert real.snapshot()["url"] == "about:blank"
+    assert len(asked) >= 2
+    assert real._real is not controller
+
+
 def test_nothing_is_done_on_a_page_the_caller_has_not_seen(real):
     _quit(real)
     with pytest.raises(BrowserError, match="take a snapshot"):

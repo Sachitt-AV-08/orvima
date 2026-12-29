@@ -932,9 +932,22 @@ class ThreadedBrowser:
             return value
 
         def call(*args: Any, **kwargs: Any) -> Any:
-            return self._on_owner(lambda: getattr(self._target(name), name)(*args, **kwargs))
+            return self._on_owner(lambda: self._once_more(name, args, kwargs))
 
         return call
+
+    def _once_more(self, name: str, args: tuple, kwargs: dict) -> Any:
+        """The call. A look that failed because the browser closed under it is done again, in one that is open."""
+        from .errors import BrowserError
+
+        try:
+            return getattr(self._target(name), name)(*args, **kwargs)
+        except BrowserError:
+            check = getattr(type(self._real), "check_page", None)
+            if name != "snapshot" or not callable(check) or not self._real.check_page():
+                raise
+            self._moved = True
+            return getattr(self._target(name), name)(*args, **kwargs)
 
     def close(self) -> None:
         if self._closed:
