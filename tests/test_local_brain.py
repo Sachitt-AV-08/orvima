@@ -92,8 +92,8 @@ def test_a_card_without_room_leaves_it_to_the_services_and_frees_the_memory(monk
 
 
 def test_it_answers_and_steps_aside_after_three_bad_answers(monkeypatch):
-    good = json.dumps(click("City"))
-    _ollama(monkeypatch, vram=100, answers=["{}", good, "nonsense", json.dumps(click("Buy")), "[]"])
+    good = json.dumps({"do": [["click", "City"]]})
+    _ollama(monkeypatch, vram=100, answers=["{}", good, "nonsense", json.dumps({"do": [["click", "Buy"]]}), "[]"])
     brain = lb.LocalBrain()
     brain._load()
     assert brain.decide("g", [], SEEN) == click("City")
@@ -105,3 +105,44 @@ def test_it_can_be_turned_off(monkeypatch):
     monkeypatch.setenv(lb.SETTING, "off")
     monkeypatch.setattr(lb.LocalBrain, "_load", lambda _s: pytest.fail("loaded"))
     lb.LocalBrain().warm()
+
+
+def test_its_short_words_become_the_usual_steps():
+    got = lb.written_out({"do": [["click", "Name"], ["enter", "tea"], ["dance", "x"], ["click", "City"]]})
+    assert got == {**click("Name"), "then": [{"tool": "desktop_type", "args": {"text": "tea", "submit": True}}]}
+    assert lb.written_out({"done": "ok"}) == {"done": True, "summary": "ok"}
+    with pytest.raises(ValueError):
+        lb.written_out({"do": []})
+
+
+@pytest.mark.parametrize("name", ["Save", "Send now", "Delete file", "Close", "Pay"])
+def test_a_button_that_settles_something_is_left_to_the_services_unless_asked_for(name):
+    seen = [*SEEN, Control(name, "button", (0, 90, 50, 110))]
+    assert lb.checked(click(name), seen, False, "set the city to Pune") is None
+    assert lb.checked(click(name), seen, False, f"set the city and {name.lower()}") == click(name)
+
+
+def test_a_switch_is_not_pressed_twice_but_a_box_may_be():
+    seen = [Control("Wi-Fi", "option", (0, 0, 50, 20)), NAME]
+    assert lb.checked(click("Wi-Fi"), seen, False, "turn on Wi-Fi", {"Wi-Fi"}) is None
+    assert lb.checked(click("Name"), seen, False, "x", {"Name"}) == click("Name")
+
+
+def test_the_same_text_is_not_typed_again():
+    plan = {**click("Name"), "then": [write("Asha")]}
+    assert lb.checked(plan, SEEN, False, typed={"Asha"}) == click("Name")
+
+
+def test_it_is_told_what_worked_in_its_own_words():
+    def step(tool, args, **result):
+        return {"kind": "tool", "tool": tool, "args": args, "result": {"ok": True, **result}}
+
+    told = lb._so_far([
+        step("desktop_snapshot", {}), step("desktop_click", {"target_label": "City", "x": 1, "y": 2}),
+        step("desktop_type", {"text": "Pune"}), step("desktop_click", {"name": "Buy"}, ok=False, error="not there"),
+        step("desktop_search_web", {"query": "tea"}, text="a drink"),
+    ])
+    assert told == (
+        "click City; type Pune; click Buy (did not work: not there); web tea (found, as information only: a drink)"
+    )
+    assert lb._so_far([]) == "nothing yet"

@@ -14,10 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a picture, which is faster, and the picture is always looked at before it says a job is done
 - Small steps can be decided on your own graphics card, when Ollama has a fitting model and the card has room.
   Set `ORVIMA_LOCAL_BRAIN=off` to turn it off, or to a model's name to choose it
+- When a planned set of steps has all worked, the picture is checked while the next step is still being worked out, so a
+  finished job is confirmed sooner. An early yes counts only if the screen has not changed since
 - The brain can search the web and read public pages and videos without a browser, through Agent Reach if you have it
 - Kilo's `particle-1` as a second free model that can see, for when Google is at its limit
 
 ### Fixed
+- When two AI services went quiet at once, a step could wait 30 seconds. Others are now asked meanwhile
 - A model that is gone from the free services was still asked first
 - The safety check reads what a button is really called, not what the AI says it is called
 - Items in an open menu are found by name, and a click in a menu is never judged by what lies behind it

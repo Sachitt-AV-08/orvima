@@ -1149,6 +1149,53 @@ def _told_no_picture(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return history
 
 
+class _EarlyCheck:
+    """Asks whether the job is done, with the picture, while the next step is still being worked out.
+
+    It counts only when it says done and the screen is still the one it was shown.
+    """
+
+    def __init__(self, planner: Any, goal: str, history: list[dict[str, Any]], snap: dict[str, Any]) -> None:
+        self._goal, self._snap = goal, snap
+        self._answer: dict[str, Any] = {}
+        ask = lambda: planner.decide(goal, history, image_b64=snap["screenshot_b64"])  # noqa: E731
+        self._thread = threading.Thread(target=self._run, args=(ask,), daemon=True, name="early-check")
+        self._thread.start()
+
+    def _run(self, ask: Callable[[], dict[str, Any]]) -> None:
+        try:
+            self._answer = ask()
+        except Exception:  # noqa: BLE001 - it is asked again the usual way
+            self._answer = {}
+
+    def done(self, goal: str, now: dict[str, Any], stop: Callable[[], bool]) -> dict[str, Any] | None:
+        if goal != self._goal or not _same_picture(self._snap, now):
+            return None
+        while self._thread.is_alive():
+            if stop():
+                return None
+            self._thread.join(0.05)
+        return self._answer if self._answer.get("done") and not self._answer.get("failed") else None
+
+
+def _same_picture(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Whether nothing but a blinking cursor changed between two looks."""
+    if before.get("front_title") != after.get("front_title"):
+        return False
+    if [c.said() for c in before.get("controls") or []] != [c.said() for c in after.get("controls") or []]:
+        return False
+    try:
+        from PIL import Image, ImageChops
+
+        a, b = (Image.open(io.BytesIO(base64.b64decode(s["screenshot_b64"]))).convert("L") for s in (before, after))
+        if a.size != b.size:
+            return False
+        changed = ImageChops.difference(a, b).point(lambda v: 255 if v > 40 else 0).getbbox()
+        return changed is None or max(changed[2] - changed[0], changed[3] - changed[1]) <= 40
+    except Exception:
+        return False
+
+
 #: How long a menu or box gets to appear before a name in it counts as missing.
 APPEAR_SECONDS = 0.6
 
@@ -1372,6 +1419,8 @@ def run_remote_brain_goal(
     queued: list[dict[str, Any]] = []  # steps the brain was already sure of
     show = False  # the next decision needs the picture, not only the names
     last_said: Any = None
+    planned = 0  # steps in the newest plan
+    early: _EarlyCheck | None = None
     for step in range(first_step, max_steps + 1):
         reason = interrupt.check_interrupted() if drives_this_pc else None
         if doing.halted():
@@ -1412,6 +1461,8 @@ def run_remote_brain_goal(
                 decision = (
                     approved or (queued.pop(0) if queued else None)
                     or (quick.decide(goal, _told_no_picture(history), snap["controls"]) if quick and by_name else None)
+                    # The picture is being judged already, so nobody else needs to be asked from names alone.
+                    or ({"done": True} if early and by_name else None)
                     or active_planner.decide(goal, _told_no_picture(history) if by_name else history, image_b64=img_b64)
                 )
             except TypeError:
@@ -1432,7 +1483,12 @@ def run_remote_brain_goal(
         if by_name and decision.get("done"):
             show = True  # never finished, or given up, on names alone
             snap, looked_at = _look(pid, history)
-            continue
+            sure = early.done(goal, snap, lambda: doing.halted() or control.interrupted()) if early else None
+            early = None
+            if sure is None or control.interrupted() or doing.halted():
+                continue
+            decision, by_name = sure, False
+        early = None
         if not from_queue:
             # The same step again means the last one did not do what it thought, so it should look.
             said = (decision.get("tool"), decision.get("args"))
@@ -1443,6 +1499,7 @@ def run_remote_brain_goal(
                 snap, looked_at = _look(pid, history)
                 continue
             queued = list(decision.get("then") or []) if control is not None else []
+            planned = 1 + len(queued)
 
         if decision.get("done"):
             return {
@@ -1613,6 +1670,10 @@ def run_remote_brain_goal(
             continue  # already sure of the next one
         queued = []
         snap, looked_at = _look(pid, history)
+        # A plan of several steps that all worked is usually the whole job.
+        worked = planned > 1 and res.get("ok") and snap.get("screenshot_b64")
+        if worked and control is not None and quick and quick.ready:
+            early = _EarlyCheck(active_planner, goal, list(history), snap)
 
     return {
         "ok": False,

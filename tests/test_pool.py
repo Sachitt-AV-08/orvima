@@ -153,6 +153,24 @@ def test_a_slow_model_gets_a_rival_and_the_first_answer_wins(monkeypatch):
     assert pool.slots[0].busy == 0
 
 
+def test_two_quiet_models_do_not_hold_up_a_third(monkeypatch):
+    monkeypatch.setattr(pool_mod, "SECOND_OPINION_SECONDS_PICTURE", 0.05)
+    quiet = threading.Event()
+    pool = ModelPool([*_pool().slots, *_pool().slots])
+    asked = []
+
+    def go(slot):
+        asked.append(slot)
+        if len(asked) < 3:
+            quiet.wait(10)
+        return slot.model
+
+    started = time.monotonic()
+    pool.call(go, picture=True)
+    assert len(asked) == 3 and time.monotonic() - started < 5
+    quiet.set()
+
+
 def test_it_waits_for_a_model_that_is_nearly_ready(answers):
     pool = _pool()
     for s in pool.slots:

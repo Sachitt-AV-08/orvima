@@ -1,6 +1,8 @@
 """Talking to a run while it works: who wins, who has the mouse, what is dropped."""
 from __future__ import annotations
 
+import base64
+import io
 import json
 import threading
 import time
@@ -8,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from orvima import crew, device_approvals, front_window, live, remote_desktop
 from orvima.api import create_app
@@ -388,3 +391,61 @@ def test_over_http(pc, monkeypatch):
     _wait(lambda: client.get(f"/api/live/{run['id']}").json()["run"]["status"] == "done")
     assert client.post(f"/api/live/{run['id']}/explode").status_code == 422
     assert client.get("/api/live/none").status_code == 404
+
+
+def _picture(mark=None):
+    image = Image.new("L", (400, 300), 255)
+    if mark:
+        image.paste(0, mark)
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def _early(pc, monkeypatch, *answers, after=None, says=None):
+    """A run whose steps come from the small model, and whose pictures are judged by the other."""
+    names = [SimpleNamespace(said=lambda i=i: f"box {i}") for i in range(remote_desktop.ENOUGH_NAMES)]
+    look = remote_desktop.desktop_snapshot
+    monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *a, **k: {**look(), "controls": names})
+    pc.picture = _picture()
+
+    def small(_goal, _history, _seen):
+        if not pc.did:
+            return _type("a", then=[_type("b")])
+        if after:
+            after()
+        return says
+
+    run = live.LiveRun("fill in the form", planner=lambda _s: brain, gate=make_gate())
+    brain = Brain(*answers)
+    run.quick = SimpleNamespace(ready=True, decide=small)
+    return _over(run.start()), brain
+
+
+@pytest.mark.parametrize("says", [{"done": True, "summary": "small says done"}, None])
+def test_the_picture_is_judged_while_the_small_model_still_thinks(pc, monkeypatch, says):
+    run, brain = _early(pc, monkeypatch, {"done": True, "summary": "seen"}, says=says)
+    assert (run.status, run.note) == ("done", "seen")
+    assert pc.did == [("type", "a"), ("type", "b")] and len(brain.goals) == 1
+
+
+def test_an_early_yes_does_not_count_when_the_screen_changed_since(pc, monkeypatch):
+    def error_shows():
+        pc.picture = _picture((50, 50, 200, 90))
+
+    run, brain = _early(
+        pc, monkeypatch, {"done": True, "summary": "too early"}, {"done": True, "summary": "looked again"},
+        after=error_shows,
+    )
+    assert run.note == "looked again" and len(brain.goals) == 2
+
+
+def test_an_early_answer_that_wants_more_steps_is_never_acted_on(pc, monkeypatch):
+    run, _brain = _early(pc, monkeypatch, _type("stale"), {"done": True, "summary": "looked again"})
+    assert run.note == "looked again" and ("type", "stale") not in pc.did
+
+
+def test_a_blinking_cursor_is_not_a_change():
+    now = {"screenshot_b64": _picture((10, 10, 12, 30))}
+    assert remote_desktop._same_picture({"screenshot_b64": _picture()}, now)
+    assert not remote_desktop._same_picture({"screenshot_b64": _picture()}, {"screenshot_b64": ""})

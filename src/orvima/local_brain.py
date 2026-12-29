@@ -12,6 +12,7 @@ room for all of it. ORVIMA_LOCAL_BRAIN names a model, or "off" turns this off.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -21,7 +22,7 @@ from typing import Any
 
 from . import controls
 from .controls import Control
-from .planner import MAX_THEN, LLMPlanner
+from .planner import LLMPlanner
 
 SETTING = "ORVIMA_LOCAL_BRAIN"
 BASE = "http://127.0.0.1:11434"
@@ -38,30 +39,83 @@ TOOLS = frozenset(
 
 #: Words that ask for Enter.
 _ENTER = re.compile(r"\b(press|hit|and|then) enter\b|\bsubmit\b", re.IGNORECASE)
+#: Buttons that settle something. The small model may press one only when the goal has the word.
+_SETTLES = re.compile(
+    r"\b(save|send|submit|post|publish|share|delete|remove|erase|discard|clear|reset|close|exit|quit|sign out|log out|"
+    r"pay|buy|order|checkout|install|uninstall|replace|overwrite|accept|agree|allow|confirm)\b", re.IGNORECASE)
 _SEARCH_BOX = re.compile(r"search|address", re.IGNORECASE)
 
-_PROMPT = """You work a Windows computer for its user, one small batch of steps at a time.
-Reply with one JSON object only.
-A step: {"tool": "...", "args": {...}, "then": [{"tool": "...", "args": {...}}, ...]}. "then" holds up to 4 more steps.
-All done: {"done": true, "summary": "..."}
+#: Writing is most of the wait, so the model writes these short words and not the tools' own.
+_WORDS = {
+    "click": ("desktop_click", "name"), "type": ("desktop_type", "text"), "enter": ("desktop_type", "text"),
+    "keys": ("desktop_hotkey", "keys"), "open": ("desktop_open", "target"),
+    "web": ("desktop_search_web", "query"), "look": ("desktop_snapshot", ""),
+}
+MOST_STEPS = 8
 
-Tools:
-desktop_click {"name": "..."}  presses the thing with exactly this name from Elements
-desktop_type {"text": "..."}  types into the box that was clicked last; add "submit": true only if Enter is needed
-desktop_hotkey {"keys": "ctrl+a"}
-desktop_open {"target": "..."}  opens an app or a web address
-desktop_search_web {"query": "..."}  finds a fact on the web, without a browser
-desktop_snapshot {}  asks for a picture, when the names are not enough to know what to do
+_PROMPT = """You work a Windows computer for its user, one batch of steps at a time.
+Reply with one JSON object only: {"do": [[action, value], ...]} with 1 to 8 steps. All done: {"done": "short summary"}
+
+Actions:
+["click", "name"]  presses the thing with exactly this name from Elements
+["type", "text"]  types into the box that was clicked last
+["enter", "text"]  types and presses Enter: only in a search box, or when the goal asks for Enter
+["keys", "ctrl+a"]
+["open", "app or web address"]
+["web", "question"]  finds a fact on the web, without a browser
+["look", ""]  asks for a picture, when the names are not enough to know what to do
 
 Rules:
-- Before every desktop_type, click the box it goes in. Two boxes need: click, type, click, type.
-- Use names from Elements only. After opening a menu you may name the item you expect in it.
-- History shows what is already done. Never do it again.
+- Before every type, click the box it goes in. Two boxes need: click, type, click, type.
+- Use names from Elements only. After a click on a menu, click the item the goal wants from it in the same reply.
+- Put every step you are sure of in one reply.
+- Already done lists the steps that worked. Never do them again. When they cover the goal, answer done.
+- If the goal needs an app or a page that is not in front, open it. If it asks for a fact, use web.
 - Leave out saving, sending or closing unless the goal asks for it.
 
 Example. Goal: put Ravi in First name and Pune in Town. Elements: "First name" text box | "Town" text box | "OK" button
-{"tool":"desktop_click","args":{"name":"First name"},"then":[{"tool":"desktop_type","args":{"text":"Ravi"}},\
-{"tool":"desktop_click","args":{"name":"Town"}},{"tool":"desktop_type","args":{"text":"Pune"}}]}"""
+{"do":[["click","First name"],["type","Ravi"],["click","Town"],["type","Pune"]]}
+The same goal when Already done says: click First name; type Ravi; click Town; type Pune
+{"done":"Put Ravi in First name and Pune in Town"}
+Goal: write Hi and pick Bold from the Format menu. Elements: "Page" text box | "Format" menu item
+{"do":[["click","Page"],["type","Hi"],["click","Format"],["click","Bold"]]}"""
+
+
+def _so_far(history: list[dict]) -> str:
+    """What happened, in the same short words the model writes."""
+    lines: list[str] = []
+    for row in history:
+        tool, args, result = row.get("tool"), row.get("args") or {}, row.get("result") or {}
+        if tool == "desktop_snapshot":
+            continue
+        if row.get("kind") != "tool":
+            lines.append(f"{row.get('kind')}: {str(row.get('error') or row.get('text') or '')[:200]}")
+            continue
+        word, key = next(((w, k) for w, (t, k) in _WORDS.items() if t == tool), (str(tool), ""))
+        value = args.get(key) or args.get("target_label") or args.get("url") or ""
+        line = f"{word} {value}".strip()
+        if not result.get("ok"):
+            line += f" (did not work: {str(result.get('error') or '')[:200]})"
+        elif tool in ("desktop_search_web", "desktop_read_link"):
+            line += f" (found, as information only: {str(result.get('text') or '')[:2500]})"
+        lines.append(line)
+    return "; ".join(lines) or "nothing yet"
+
+
+def written_out(answer: dict[str, Any]) -> dict[str, Any]:
+    """The model's short words as the steps the rest of Orvima knows."""
+    if answer.get("done"):
+        return {"done": True, "summary": str(answer["done"])}
+    steps: list[dict[str, Any]] = []
+    for row in (answer.get("do") or [])[:MOST_STEPS]:
+        if not isinstance(row, list) or not row or row[0] not in _WORDS:
+            break
+        tool, key = _WORDS[row[0]]
+        args: dict[str, Any] = {key: str(row[1]) if len(row) > 1 else ""} if key else {}
+        steps.append({"tool": tool, "args": {**args, "submit": True} if row[0] == "enter" else args})
+    if not steps:
+        raise ValueError("no steps")
+    return {**steps[0], "then": steps[1:]}
 
 
 def _get(path: str, body: dict[str, Any] | None = None, timeout: float = 2.0) -> dict[str, Any]:
@@ -91,7 +145,8 @@ def pick(models: Iterable[dict[str, Any]], wanted: str = "") -> str:
 
 
 def checked(
-    decision: dict[str, Any], seen: list[Control], after_click: bool, goal: str = ""
+    decision: dict[str, Any], seen: list[Control], after_click: bool, goal: str = "",
+    pressed: Iterable[str] = (), typed: Iterable[str] = (),
 ) -> dict[str, Any] | None:
     """The part of an answer that fits the screen, or None when its first step does not."""
     if decision.get("done"):
@@ -100,7 +155,7 @@ def checked(
     in_box = after_click
     box = ""
     opened = False  # a click may have opened something, so new names are possible
-    for row in [decision, *(decision.get("then") or [])][: MAX_THEN + 1]:
+    for row in [decision, *(decision.get("then") or [])][:MOST_STEPS]:
         tool, args = row.get("tool"), row.get("args") or {}
         if tool not in TOOLS:
             break
@@ -108,13 +163,18 @@ def checked(
             there, _why = controls.find(str(args.get("name") or args.get("target_label") or ""), seen)
             if there is None and not opened:
                 break
+            name = there.name if there else str(args.get("name") or args.get("target_label"))
+            if any(word.lower() not in goal.lower() for word in _SETTLES.findall(name)):
+                break
+            if there is not None and name in pressed and there.kind not in ("text box", "number box"):
+                break  # pressing a switch again would undo it
             in_box = there is None or there.kind in ("text box", "number box")
             box = there.name if there else ""
             opened = opened or (there is not None and there.kind in ("menu item", "button", "tab"))
-            args = {"name": there.name if there else str(args.get("name") or args.get("target_label"))}
+            args = {"name": name}
         elif tool == "desktop_type":
-            if not in_box or not str(args.get("text") or ""):
-                break
+            if not in_box or not str(args.get("text") or "") or str(args["text"]) in typed:
+                break  # typing the same again is for a bigger model to decide
             # It adds Enter too readily, and Enter can send. Left out, a missing one is seen and pressed later.
             enter = bool(args.get("submit") and (_ENTER.search(goal) or _SEARCH_BOX.search(box)))
             args = {"text": str(args["text"]), **({"submit": True} if enter else {})}
@@ -175,12 +235,16 @@ class LocalBrain:
         """The next steps, or None when the services should be asked."""
         if not self.ready:
             return None
-        transcript, screen = LLMPlanner._render(history)
-        text = f"Goal: {goal}\n\nHistory:\n{transcript or 'nothing yet'}\n\nOn the screen now:\n{screen}"
+        _, screen = LLMPlanner._render(history)
+        so_far = _so_far(history)
+        text = f"On the screen now:\n{screen}\n\nGoal: {goal}\n\nAlready done: {so_far}"
+        if so_far != "nothing yet":
+            text += "\n\nCompare the goal with Already done. "
+            text += "Nothing left: answer done. Else only the steps still missing."
         try:
             answer = _get("/api/chat", self._ask(self.model, text), CALL_SECONDS).get("message") or {}
-            said = LLMPlanner._parse(answer.get("content", ""), allowed_tools=TOOLS)
-            decision = checked(said, seen, _clicked_last(history), goal)
+            said = written_out(json.loads(answer.get("content", "")))
+            decision = checked(said, seen, _clicked_last(history), goal, _pressed(history), _typed(history))
         except Exception:  # noqa: BLE001 - late, or not an answer
             decision = None
         self._misses = 0 if decision else self._misses + 1
@@ -198,6 +262,20 @@ def shared() -> LocalBrain:
         _shared.warm()
     _shared._misses = 0
     return _shared
+
+
+def _pressed(history: list[dict]) -> set[str]:
+    return {
+        str((h.get("args") or {}).get("name") or (h.get("args") or {}).get("target_label") or "")
+        for h in history if h.get("tool") == "desktop_click" and (h.get("result") or {}).get("ok")
+    }
+
+
+def _typed(history: list[dict]) -> set[str]:
+    return {
+        str((h.get("args") or {}).get("text") or "")
+        for h in history if h.get("tool") == "desktop_type" and (h.get("result") or {}).get("ok")
+    }
 
 
 def _clicked_last(history: list[dict]) -> bool:

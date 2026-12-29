@@ -34,7 +34,9 @@ T = TypeVar("T")
 CALL_SECONDS = 30.0
 #: A model quiet for this long gets a rival; whichever answers first is used.
 SECOND_OPINION_SECONDS = 3.5
-SECOND_OPINION_SECONDS_PICTURE = 10.0
+SECOND_OPINION_SECONDS_PICTURE = 5.0
+#: While all of those asked stay quiet, one more is asked each time, up to this many together.
+MOST_ASKED = 4
 #: How long to wait for a resting model when every one of them is resting.
 MAX_WAIT_SECONDS = 65.0
 
@@ -303,7 +305,7 @@ class ModelPool:
             if stopped():
                 raise PoolStopped("cancelled")
             now = time.monotonic()
-            if asked == 0 or (asked == 1 and now > patience):
+            if asked == 0 or (asked < MOST_ASKED and now > patience):
                 slot = self._claim(picture, tried, prefer)
                 if slot is not None:
                     tried.add(id(slot))
