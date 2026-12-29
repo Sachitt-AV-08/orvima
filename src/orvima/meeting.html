@@ -115,6 +115,10 @@ input::placeholder{color:#476c70;opacity:1}
 .sw[aria-checked=true] i{background:var(--teal)}.sw[aria-checked=true] i::after{transform:translateX(22px)}
 .row .sw{min-height:62px;margin-left:clamp(0px,1.2vw,24px)}
 .tell{color:var(--ink)}
+.ways{display:flex;gap:6px 26px;flex-wrap:wrap;font-size:18px}.ways button{min-height:44px;color:var(--soft);border-bottom:3px solid transparent}.ways button[aria-pressed=true]{color:var(--ink);font-weight:500;border-color:var(--ink)}
+.begin{max-height:calc(100dvh - 160px);overflow-y:auto}
+.row .when{flex:0 1 270px}.row .when input{font-size:20px;color-scheme:light}
+.online{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}.going{list-style:none;padding:0;display:grid;gap:2px;max-height:24vh;overflow-y:auto}.going li{display:flex;gap:4px 18px;align-items:center;flex-wrap:wrap;min-height:46px;border-top:1px solid var(--line)}.going b{font-weight:500}.going span{color:var(--soft);flex:1 1 200px}.going button,.plain{min-height:44px;color:var(--ink);text-decoration:underline;text-underline-offset:4px;text-decoration-color:#06282c66;text-align:left;justify-self:start}
 .past{display:flex;gap:4px 34px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:14px;font-size:17px;color:var(--soft);align-items:baseline}
 .past button{color:var(--ink);min-height:40px;text-align:left}.past button b{font-weight:500;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#06282c66}.past button:hover b{text-decoration-color:currentColor}.past button span{color:var(--soft);margin-left:9px}
 
@@ -146,11 +150,12 @@ input::placeholder{color:#476c70;opacity:1}
 .acts{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .acts p{flex:1 1 200px;color:var(--soft);font-size:17px;line-height:1.35;overflow-wrap:anywhere}
 
+@media (max-height:720px){.far .start{display:none}}
 @media (max-height:780px) and (min-width:761px){.begin{gap:14px;padding:20px var(--gap) 16px}.notes li{padding:10px 0}.sum{padding-top:16px}.bar{padding:10px var(--gap) 12px}header{height:64px}.letter{padding-top:16px}.fld input{min-height:44px}}
 @media (max-width:760px){
  body{font-size:17px}header{height:60px;gap:14px}header a span{display:none}
  .said{width:auto;right:var(--gap);bottom:16px;top:62px}.by{left:var(--gap)!important;top:58px!important;transform:none;display:flex;align-items:center;min-height:48px;transition:none}[data-mode] .said{top:112px;bottom:12px;-webkit-mask:linear-gradient(transparent,#000 24%);mask:linear-gradient(transparent,#000 24%)}[data-mode=slides] .said,[data-mode=letter] .said{-webkit-mask:none;mask:none}[data-mode=slides] .said li,[data-mode=letter] .said li,[data-mode=ended] .said li{font-size:18px}.gist{width:auto;right:var(--gap);bottom:14px;font-size:19px}
- .start{max-width:62vw;bottom:26px}
+ .start{max-width:62vw;bottom:26px}.far .start{display:none}.begin{max-height:calc(100dvh - 146px)}
  .notes{display:block;overflow-y:auto;padding-top:14px}.notes section{margin-bottom:20px}.notes ul{overflow:visible;padding-bottom:0}
  .fix{opacity:1;position:static;background:none}.fix button{width:36px}
  .sum{padding-top:14px;max-height:5.8em;overflow:auto}
@@ -196,12 +201,33 @@ input::placeholder{color:#476c70;opacity:1}
   <div class="trouble" id="trouble" role="alert" hidden><span></span><button type="button"></button></div>
 
   <form class="begin" id="begin">
-    <div class="row">
+    <div class="ways" role="group" aria-label="Where the meeting is"><button type="button" id="here" aria-pressed="true">In this room</button><button type="button" id="there" aria-pressed="false">Online</button></div>
+    <div class="online" id="online" hidden>
+      <div class="row" id="sendrow">
+        <label>Link of the meeting<input id="link" autocomplete="off" placeholder="Google Meet, Teams or Zoom"></label>
+        <label class="when">When (empty means now)<input id="when" type="datetime-local"></label>
+        <button type="button" class="btn main" id="send">Send Nila</button>
+      </div>
+      <div class="row" id="setup" hidden>
+        <label>Address of your Vexa server<input id="vurl" autocomplete="off" placeholder="http://127.0.0.1:8056"></label>
+        <label>Its key<input id="vkey" type="password" autocomplete="off"></label>
+        <button type="button" class="btn main" id="vsave">Connect</button>
+      </div>
+      <button type="button" class="sw" id="cal" role="switch" aria-checked="false"><i></i>Go to the meetings in my calendar by itself</button>
+      <div class="row" id="calrow" hidden>
+        <label>Private address of your calendar<input id="calurl" type="password" autocomplete="off" placeholder="https://"></label>
+        <button type="button" class="btn main" id="calsave">Use this calendar</button>
+      </div>
+      <p class="tell" id="ntell"></p>
+      <ul class="going" id="going" aria-label="Meetings Nila goes to" hidden></ul>
+      <button type="button" class="plain" id="vgone" hidden>Disconnect the server</button>
+    </div>
+    <div class="row" id="hererow">
       <label>Name of the meeting<input id="name" maxlength="80" autocomplete="off" placeholder="Team meeting"></label>
       <button class="btn main" id="go">Start listening</button>
       <button type="button" class="sw" id="call" role="switch" aria-checked="false"><i></i>Also hear the call in another tab or window</button>
     </div>
-      <p class="tell">Tell everyone that Nila is listening. The words stay on this PC; your AI model reads them to write the notes.</p>
+      <p class="tell" id="htell">Tell everyone that Nila is listening. The words stay on this PC; your AI model reads them to write the notes.</p>
     <div class="past" id="past" hidden></div>
   </form>
 
@@ -261,10 +287,10 @@ const token = (() => {
 const keep = (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v) } catch {} };
 const kept = k => { try { return sessionStorage.getItem(k) } catch { return null } };
 
-async function api(path, body, form) {
-  const o = { headers: { 'X-Orvima-Token': token }, cache: 'no-store' };
+async function api(path, body, form, at = '/api/meeting', method) {
+  const o = { method: method || 'GET', headers: { 'X-Orvima-Token': token }, cache: 'no-store' };
   if (form) { o.method = 'POST'; o.body = form } else if (body) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body) }
-  let r; try { r = await fetch('/api/meeting' + path, o) } catch { throw Object.assign(new Error('gone'), { gone: true }) }
+  let r; try { r = await fetch(at + path, o) } catch { throw Object.assign(new Error('gone'), { gone: true }) }
   let j = {}; try { j = await r.json() } catch {}
   if (r.status === 401 || r.status === 403) throw Object.assign(new Error('This page has lost its password. Go back to Orvima Chat and open Meeting again.'), { fixed: true });
   if (!r.ok || j.ok === false) throw Object.assign(new Error(typeof j.error === 'string' ? j.error : typeof j.detail === 'string' ? j.detail : 'That did not work. Please try again.'), { status: r.status, body: j, gone: r.status === 502 || r.status === 503 && !j.error && !j.detail });
@@ -331,7 +357,7 @@ let M = null, listening = false, talking = false, level = 0, mode = 'start', las
 /** Where the table's edge, the horizon and the moon go for what is happening now. */
 function lay() {
   const W = innerWidth, H = innerHeight, small = W <= 760, head = small ? 56 : 70; let top;
-  if (mode === 'start') top = H - $('begin').offsetHeight - $('trouble').offsetHeight;
+  if (mode === 'start') { const b = $('begin'); b.style.cssText = 'height:max-content;flex:none'; const tall = b.offsetHeight; b.style.cssText = ''; top = H - tall - $('trouble').offsetHeight }
   else if (mode === 'slides') top = Math.max(small ? 200 : 176, H * .235);
   else if (mode === 'letter' || mode === 'ended') top = Math.max(small ? 170 : 178, H * (mode === 'letter' ? .235 : .33));
   else { const few = M ? M.notes.decisions.length + M.notes.tasks.length + M.notes.questions.length : 0; top = small ? H * .40 : H * (few > 5 ? .46 : few ? (H < 800 ? .465 : .52) : .60) - $('trouble').offsetHeight }
@@ -381,12 +407,12 @@ function show(m, first) {
   if (first) { lastSaid = m.said ? m.said.id : null; slideKey = '' }
   drawLines(m, first); drawNotes(m, first || !old); drawDrafts(m); drawSlides(m); shown(); lay();
   if (old && old.said && !m.said) { hush(); lastSaid = null } // someone said stop
-  if (m.said && m.said.id !== lastSaid) { lastSaid = m.said.id; speak({ audio: m.said.audio, text: m.said.text || '' }) }
-  if (m.slides) { const k = m.slides.id + ':' + m.slides.at; if (k !== slideKey) { slideKey = k; if (m.status !== 'ended') talkSlide(m.slides) } } else if (slideKey) { slideKey = ''; [...queue, playing].forEach(j => j && j.slide && j.stop && j.stop()) }
+  if (m.said && m.said.id !== lastSaid) { lastSaid = m.said.id; if (!m.online) speak({ audio: m.said.audio, text: m.said.text || '' }) }
+  if (m.slides) { const k = m.slides.id + ':' + m.slides.at; if (k !== slideKey) { slideKey = k; if (m.status !== 'ended' && !m.online) talkSlide(m.slides) } } else if (slideKey) { slideKey = ''; [...queue, playing].forEach(j => j && j.slide && j.stop && j.stop()) }
 }
 function drawLines(m, first) {
   const box = $('lines'); let last = null, added = false;
-  for (const l of m.lines) { let li = $('line-' + l.id); if (!li) { li = el('li', first ? '' : 'in'); li.id = 'line-' + l.id; if (l.who === 'nila') li.append(el('b', '', 'Nila')); else if (l.who === 'typed') li.append(el('b', '', 'Typed')); li.append(document.createTextNode('')); box.append(li); added = true } const n = li.lastChild; if (n.nodeValue !== l.text) n.nodeValue = l.text; last = li }
+  for (const l of m.lines) { let li = $('line-' + l.id); if (!li) { li = el('li', first ? '' : 'in'); li.id = 'line-' + l.id; if (l.who === 'nila') li.append(el('b', '', 'Nila')); else if (l.who === 'typed') li.append(el('b', '', 'Typed')); else if (l.name) li.append(el('b', '', l.name)); li.append(document.createTextNode('')); box.append(li); added = true } const n = li.lastChild; if (n.nodeValue !== l.text) n.nodeValue = l.text; last = li }
   for (const li of box.children) li.classList.toggle('new', li === last);
   if (first) pinned = true; if (added && pinned) requestAnimationFrame(() => { $('said').scrollTop = 1e9 });
 }
@@ -478,8 +504,8 @@ $('letter').onsubmit = e => e.preventDefault();
 function shown() {
   const m = M; mode = !m ? 'start' : m.slides && m.status !== 'ended' ? 'slides' : live(m).length ? 'letter' : m.status === 'ended' ? 'ended' : 'listen'; const at = mode, on = (id, y) => { $(id).hidden = !y };
   document.body.dataset.mode = at; on('hello', at === 'start'); on('begin', at === 'start'); on('said', at !== 'start'); on('by', at !== 'start'); on('mid', at !== 'start' && at !== 'slides'); on('sum', at !== 'start' && at !== 'slides' && $('sum').textContent && !(m.status === 'ended' || at === 'letter')); on('letters', at === 'letter'); $('table').classList.toggle('has-letter', at === 'letter');
-  on('slide', at === 'slides'); on('sbar', at === 'slides'); const ended = m && m.status === 'ended'; on('bar', m && !ended && at !== 'slides'); on('ebar', ended); on('clock', !!m && !ended); document.body.classList.toggle('over', !!ended); gist(); on('hush', talking); if (!m) { set($('title'), ''); return }
-  const b = m.busy; set($('state'), talking ? 'Nila is speaking' : b === 'answering' ? 'Nila is thinking' : b === 'drafting' ? 'Nila is writing a draft' : b === 'notes' ? 'Nila is taking notes' : ended ? 'Meeting ended' : !listening ? 'Nila is not listening' : muted ? 'You are muted' : 'Nila is listening');
+  on('slide', at === 'slides'); on('sbar', at === 'slides'); const far = m && m.online; on('mic', !far); on('micw', !far); const ended = m && m.status === 'ended'; on('bar', m && !ended && at !== 'slides'); on('ebar', ended); on('clock', !!m && !ended); document.body.classList.toggle('over', !!ended); gist(); on('hush', talking); if (!m) { set($('title'), ''); return }
+  const b = m.busy; set($('state'), talking ? 'Nila is speaking' : b === 'answering' ? 'Nila is thinking' : b === 'drafting' ? 'Nila is writing a draft' : b === 'notes' ? 'Nila is taking notes' : ended ? 'Meeting ended' : far ? 'Nila is in the call' : !listening ? 'Nila is not listening' : muted ? 'You are muted' : 'Nila is listening');
   $('mic').setAttribute('aria-pressed', muted || !listening); $('mic').querySelector('use').setAttribute('href', muted || !listening ? '#i-off' : '#i-mic'); $('mic').setAttribute('aria-label', !listening ? 'Start listening' : muted ? 'Unmute the microphone' : 'Mute the microphone'); set($('micw'), !listening ? 'Start listening' : muted ? 'Muted' : hears() ? 'Hearing you' : 'Listening');
 }
 let heardAt = 0; const hears = () => Date.now() - heardAt < 600;
@@ -529,9 +555,33 @@ $('call').onclick = e => { const b = e.currentTarget; b.setAttribute('aria-check
 $('begin').onsubmit = async e => { e.preventDefault(); const go = $('go'); if (go.disabled) return; go.disabled = true; set(go, 'Starting'); sound(); let st = null; if ($('call').getAttribute('aria-checked') === 'true') st = await shareCall();
   try { const j = await api('', { title: $('name').value.trim() }); woe('gone'); open(j.meeting); await listen(); if (st) { const s = await hear('call', st); s.screen = st.surf } } catch (x) { if (st) st.getTracks().forEach(t => t.stop()); oops(x) } go.disabled = false; set(go, 'Start listening') };
 function open(m) { $('lines').replaceChildren(); for (const k of ['decisions', 'tasks', 'questions']) $(k).replaceChildren(); $('letter').dataset.id = ''; cur = null; dirty = false; M = null; keep('orvima_meeting', m.id); show(m, true); poll(); if (m.status !== 'ended') $('q').focus({ preventScroll: true }) }
+
+/* ---- online meetings: Nila goes there itself, through the owner's own Vexa server ---- */
+let away = null, sent = '', looking = 0, calls = null; const nila = (path, body, method) => api(path, body, null, '/api/nila-calls', method);
+const STATE = { planned: 'Planned', joining: 'On the way', waiting: 'Waiting to be let in', in: 'In the meeting', done: 'Finished', missed: 'Missed', failed: 'Did not get in', cancelled: 'Not going' };
+function way(online) { away = online; document.body.classList.toggle('far', online); $('here').setAttribute('aria-pressed', !online); $('there').setAttribute('aria-pressed', online); $('online').hidden = !online; $('hererow').hidden = $('htell').hidden = online; clearTimeout(looking); if (online) look2(); else lay() }
+$('here').onclick = () => way(false); $('there').onclick = () => way(true);
+async function look2() { clearTimeout(looking); if (!away || M) return; try { drawCalls(await nila('')); woe('gone') } catch (e) { oops(e) } if (away && !M) looking = setTimeout(look2, 3000) }
+function drawCalls(j) {
+  calls = j; const on = !!j.server; $('sendrow').hidden = !on; $('setup').hidden = on; $('vgone').hidden = !on; $('cal').hidden = !on; $('cal').setAttribute('aria-checked', !!j.calendar); if (j.calendar || !on) $('calrow').hidden = true;
+  set($('ntell'), on ? 'Nila joins as a guest named “Nila (AI notes)” and says in the chat that it writes notes. Anyone there can write stop, and it leaves. Orvima must be open on this PC at that time.' : 'Nila needs a Vexa server to enter online meetings. It is a separate open program that you run yourself.');
+  const list = j.calls.slice().sort((a, b) => a.at - b.at), box = $('going'); box.hidden = !on || !list.length; const key = JSON.stringify(list); if (box.dataset.key !== key) { box.dataset.key = key; box.replaceChildren(...list.map(c => {
+    const li = el('li'), t = new Date(c.at * 1000), live = ['planned', 'joining', 'waiting', 'in'].includes(c.state); li.append(el('b', '', c.title || c.link.replace(/^https:\/\//, '').slice(0, 44)), el('span', '', `${t.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. ${STATE[c.state] || c.state}. ${c.note}`));
+    const b = (label, run) => { const x = el('button', '', label); x.type = 'button'; x.setAttribute('aria-label', `${label}: ${c.title || c.link}`); x.onclick = run; li.append(x) };
+    if (c.meeting_id) b('Open', () => api('/' + c.meeting_id).then(r => open(r.meeting), oops)); if (live) b(c.state === 'planned' ? 'Don’t go' : 'Leave', () => nila('/' + c.id, null, 'DELETE').then(drawCalls, oops)); return li })) }
+  const mine = sent && j.calls.find(c => c.id === sent && c.state === 'in' && c.meeting_id); if (mine) { sent = ''; api('/' + mine.meeting_id).then(r => open(r.meeting), oops) } lay();
+}
+const doing = (id, run) => { $(id).onclick = async () => { const b = $(id); if (b.disabled) return; b.disabled = true; try { await run(); woe('act') } catch (e) { oops(e) } b.disabled = false; lay() } };
+doing('send', async () => { const w = $('when').value, had = new Set((calls ? calls.calls : []).map(c => c.id)), j = await nila('', { link: $('link').value.trim() || ' ', at: w ? new Date(w).getTime() / 1000 : null }); const c = j.calls.find(x => !had.has(x.id)); if (c && !w) sent = c.id; $('link').value = $('when').value = ''; drawCalls(j) });
+doing('vsave', async () => { const j = await nila('/server', { url: $('vurl').value.trim(), key: $('vkey').value }); $('vkey').value = ''; drawCalls(j) });
+doing('vgone', async () => drawCalls(await nila('/server', null, 'DELETE')));
+doing('cal', async () => { if (calls && calls.calendar) drawCalls(await nila('/calendar', { on: false })); else $('calrow').hidden = !$('calrow').hidden });
+doing('calsave', async () => { const j = await nila('/calendar', { address: $('calurl').value.trim() || null, on: true }); $('calurl').value = ''; drawCalls(j) });
+for (const [i, b] of [['link', 'send'], ['when', 'send'], ['vurl', 'vsave'], ['vkey', 'vsave'], ['calurl', 'calsave']]) $(i).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $(b).click() } };
+
 let timer = 0, polling = false; const kick = () => { clearTimeout(timer); timer = setTimeout(poll, 60) };
 async function poll() { clearTimeout(timer); if (!M || polling) return; polling = true; const id = M.id; let next = 700; try { const j = await api('/' + id); woe('gone'); if (M && M.id === id) show(j.meeting) } catch (e) { if (e.status === 404) { woe('act', 'This meeting is no longer on this PC.'); home() } else { oops(e); next = 1800 } } polling = false; if (M) timer = setTimeout(poll, M.status === 'ended' && !M.busy ? 2500 : next) }
-function home() { hush(); drop('room'); drop('call'); listening = false; M = null; lastSaid = null; keep('orvima_meeting'); clearTimeout(timer); document.title = 'Nila, in your meeting'; $('name').value = ''; shown(); lay(); past(); $('name').focus({ preventScroll: true }) }
+function home() { hush(); drop('room'); drop('call'); listening = false; M = null; lastSaid = null; keep('orvima_meeting'); clearTimeout(timer); document.title = 'Nila, in your meeting'; $('name').value = ''; shown(); lay(); past(); if (away) look2(); else $('name').focus({ preventScroll: true }) }
 $('again').onclick = async () => { await flush(); home() };
 $('mic').onclick = () => { sound(); if (!listening) return listen(); muted = !muted; shown() };
 $('ask').onsubmit = e => { e.preventDefault(); const q = $('q'), t = q.value.trim(); if (!t || !M) return; sound(); q.value = ''; post('/say', { text: t }).then(kick, () => { if (!q.value) q.value = t }) };

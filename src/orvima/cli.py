@@ -152,11 +152,13 @@ def _cannot_start(host: str, port: int) -> bool:
 
 
 def _keep_jobs(app) -> None:
-    """Standing jobs run, and linked phones can come in, for as long as this server does."""
+    """Standing jobs run, Nila goes to its meetings, and linked phones can come in, while this server does."""
+    from . import nila_calls  # noqa: PLC0415
     from .phone_door import door  # noqa: PLC0415
     from .standing import start_keeper  # noqa: PLC0415
 
     start_keeper(app)
+    nila_calls.start()
     door.begin(app)
 
 

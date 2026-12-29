@@ -103,6 +103,7 @@ Press **Meeting** in Orvima Chat. Nila listens through your microphone and keeps
 - Nothing is sent by voice. A draft goes out only when you press Send
 - Speech becomes text on your computer (faster-whisper). The AI you chose reads that text. Nila's spoken words go to Microsoft's voice service
 - It needs the voice extra and an AI key
+- Nila can also go to online meetings by itself: paste a Google Meet, Teams or Zoom link, pick a time, or switch on your calendar. This needs your own [Vexa](https://github.com/Vexa-ai/vexa) server, a separate open program. Nila says in the chat that it is there and leaves when anyone writes "stop". It has been tested with a stand-in server, not yet in a real call
 - This is a first version. It has been tested with recorded practice meetings, not yet with a room full of people, and it can't hear you while it is speaking
 
 ### The sun, and drawing on your screen

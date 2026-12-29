@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Nila goes to online meetings by itself (Google Meet, Teams, Zoom) through your own Vexa server: from a link, at a time,
+  or from your calendar. It tells the room first and leaves when anyone writes "stop"
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

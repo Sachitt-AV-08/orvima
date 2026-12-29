@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -9,7 +10,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
-from . import meeting
+from . import meeting, nila_calls
 from .api_schemas import _require_owner
 
 PAGE = Path(__file__).with_name("meeting.html")
@@ -50,6 +51,22 @@ class DraftChange(BaseModel):
     body: str | None = Field(default=None, max_length=20000)
 
 
+class NewCall(BaseModel):
+    link: str = Field(min_length=1, max_length=8000)
+    title: str = Field(default="", max_length=200)
+    at: float | None = None
+
+
+class NewServer(BaseModel):
+    url: str = Field(max_length=300)
+    key: str = Field(max_length=300)
+
+
+class CalendarChange(BaseModel):
+    address: str | None = Field(default=None, max_length=2048)
+    on: bool | None = None
+
+
 def register_meeting_routes(app: FastAPI) -> None:
     owner = [Depends(_require_owner)]
 
@@ -67,6 +84,46 @@ def register_meeting_routes(app: FastAPI) -> None:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, **(result or {}), "meeting": found.public()}
+
+    # Online meetings have their own address, outside /api/meeting, so a linked phone cannot reach the server's key.
+    def _online(what: Any, *args: Any) -> dict:
+        try:
+            what(*args)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="there is no such meeting") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except nila_calls.ServerTrouble as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True, **nila_calls.shown()}
+
+    @app.get("/api/nila-calls", dependencies=owner)
+    def list_calls() -> dict:
+        return {"ok": True, **nila_calls.shown()}
+
+    @app.post("/api/nila-calls", status_code=201, dependencies=owner)
+    def new_call(body: NewCall) -> dict:
+        done = _online(nila_calls.plan, body.link, body.title, body.at)
+        threading.Thread(target=nila_calls.go, daemon=True).start()
+        return done
+
+    @app.post("/api/nila-calls/server", dependencies=owner)
+    def set_server(body: NewServer) -> dict:
+        return _online(nila_calls.save_server, body.url, body.key)
+
+    @app.delete("/api/nila-calls/server", dependencies=owner)
+    def remove_server() -> dict:
+        return _online(nila_calls.forget_server)
+
+    @app.post("/api/nila-calls/calendar", dependencies=owner)
+    def set_calendar(body: CalendarChange) -> dict:
+        if body.address:
+            _online(nila_calls.add_calendar, body.address)
+        return _online(nila_calls.use_calendar, body.on) if body.on is not None else _online(lambda: None)
+
+    @app.delete("/api/nila-calls/{call_id}", dependencies=owner)
+    def cancel_call(call_id: str) -> dict:
+        return _online(nila_calls.cancel, call_id)
 
     @app.get("/meeting", include_in_schema=False)
     def meeting_page() -> Response:
