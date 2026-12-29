@@ -3127,6 +3127,7 @@ name = "orvima"
 version = "0.4.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "nest-asyncio" },
@@ -3142,6 +3143,7 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "segno" },
     { name = "sse-starlette" },
     { name = "sympy" },
     { name = "uvicorn" },
@@ -3161,6 +3163,7 @@ cache = [
     { name = "redis", version = "8.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 dev = [
+    { name = "cryptography" },
     { name = "mcp" },
     { name = "nest-asyncio" },
     { name = "pytest" },
@@ -3168,6 +3171,7 @@ dev = [
     { name = "redis", version = "8.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "redis", version = "8.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "ruff" },
+    { name = "segno" },
 ]
 image = [
     { name = "accelerate", version = "1.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -3198,7 +3202,9 @@ voice = [
 requires-dist = [
     { name = "accelerate", marker = "extra == 'image'", specifier = ">=0.33" },
     { name = "av", marker = "extra == 'voice'", specifier = ">=11,<18" },
+    { name = "cryptography", specifier = ">=42" },
     { name = "cryptography", marker = "extra == 'app'", specifier = ">=42" },
+    { name = "cryptography", marker = "extra == 'dev'", specifier = ">=42" },
     { name = "diffusers", marker = "extra == 'image'", specifier = ">=0.30" },
     { name = "edge-tts", marker = "extra == 'voice'", specifier = ">=6.1" },
     { name = "fastapi", specifier = ">=0.111" },
@@ -3224,7 +3230,9 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "safetensors", marker = "extra == 'image'", specifier = ">=0.4" },
     { name = "scipy", specifier = ">=1.12.0" },
+    { name = "segno", specifier = ">=1.6" },
     { name = "segno", marker = "extra == 'app'", specifier = ">=1.6" },
+    { name = "segno", marker = "extra == 'dev'", specifier = ">=1.6" },
     { name = "sounddevice", marker = "extra == 'voice'", specifier = ">=0.4" },
     { name = "soundfile", marker = "extra == 'voice'", specifier = ">=0.12" },
     { name = "sse-starlette", specifier = ">=1.8" },
