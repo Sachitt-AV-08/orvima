@@ -189,6 +189,28 @@ def test_nothing_is_done_on_a_page_the_caller_has_not_seen(real):
     assert real.press("Tab")["url"] == "about:blank", "told once, the caller knows"
 
 
+def test_a_close_that_is_heard_of_only_during_a_step_is_told_and_not_done_again(real):
+    controller = _quit(real)
+    really = controller.check_page
+    asked = []
+
+    def late() -> bool:
+        asked.append(1)
+        return really() if len(asked) > 1 else False
+
+    pressed = []
+
+    def press(key: str) -> dict:
+        pressed.append(key)
+        raise BrowserError("Target page, context or browser has been closed")
+
+    controller.check_page, controller.press = late, press
+    with pytest.raises(BrowserError, match="may not have been done.*take a snapshot"):
+        real.press("Enter")
+    assert pressed == ["Enter"] and real._real is not controller
+    assert real.press("Tab")["url"] == "about:blank", "told once, the caller knows"
+
+
 def test_a_closed_tab_is_replaced_by_another_tab_of_the_same_browser(real):
     real.navigate("data:text/html,<title>First</title>")
     real.open_tab("data:text/html,<title>Second</title>")

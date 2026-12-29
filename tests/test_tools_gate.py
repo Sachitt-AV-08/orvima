@@ -170,6 +170,7 @@ def test_trying_again_without_looking_again_does_not_get_through(ctl):
                 ctl.click("#b")
         assert ctl.page.title() != "PRESSED"
         assert ctl.words_on_target("#b") == ["Send"]
+        ctl.CLICK_WAIT_MS = 10000  # this one is meant to work, also on a slow computer
         ctl.click("#b")
         assert ctl.page.title() == "PRESSED"
     finally:
