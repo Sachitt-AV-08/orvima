@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import okhttp3.OkHttpClient
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -25,6 +26,7 @@ class VoiceCheck : BroadcastReceiver() {
                 if (intent.getBooleanExtra("own", true)) own(app, home, ::note)
                 if (intent.getBooleanExtra("engine", true)) engine(app, home, ::note)
                 choice(app, ::note)
+                if (intent.getBooleanExtra("talk", false)) talk(app, ::note)
             } catch (e: Throwable) {
                 note("stopped: $e")
             }
@@ -39,6 +41,22 @@ class VoiceCheck : BroadcastReceiver() {
             val sound = OwnVoice.say(app, SAID.getValue(tongue), 1f)
             note("own ${tongue.code} $n: ${sound?.size} bytes in ${(System.nanoTime() - began) / 1_000_000} ms")
             sound?.let { File(home, "${tongue.code}-own$n.wav").writeBytes(it) }
+        }
+    }
+
+    /** What the person's own AI makes of a few questions, and how long it takes. Nothing is done and the key is never written. */
+    private fun talk(app: Context, note: (String) -> Unit) {
+        val prefs = app.getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
+        fun kept(name: String) = prefs.getString(name, "").orEmpty()
+        val asked = listOf(
+            emptyList<Pair<String, String>>() to "अपने बारे में कुछ बताओ", emptyList<Pair<String, String>>() to "तुम मुझे बता सकते हो कि आईपीएल 2027 कब से चालू होने वाला है",
+            listOf("Person" to "आईपीएल 2027 कब से चालू होगा", "Orvima" to "मुझे नहीं पता।") to "ढूंढ के बता सकते हो",
+            emptyList<Pair<String, String>>() to "మీరు ఏ ఏ భాషలో మాట్లాడగలరు", emptyList<Pair<String, String>>() to "aap kya kar sakte hain",
+        )
+        for ((before, said) in asked) {
+            val began = System.nanoTime()
+            val turn = try { Talk.ask(OkHttpClient(), kept("brain_key"), kept("brain_url"), kept("brain_model"), before, said, true).toString() } catch (e: Exception) { e.javaClass.simpleName }
+            note("$said -> $turn in ${(System.nanoTime() - began) / 1_000_000} ms")
         }
     }
 

@@ -297,15 +297,13 @@ class MainActivity : Activity(), UnderSky {
                     setVoiceUi(VoiceOrbState.IDLE, "I didn't catch that", "Tap the sun and try again", "Orvima", "Say it once more?")
                     return
                 }
-                Tongue.asked(spoken)?.let { tongue ->
-                    Tongue.choose(this@MainActivity, tongue)
-                    showTongue()
-                    sayAloud(tongue.sample)
-                    return
-                }
+                if (goOnIn(Tongue.asked(spoken))) return
                 setVoiceUi(VoiceOrbState.THINKING, "Thinking", "Working on it", "You", "\"$spoken\"")
-                understand(spoken) { asked ->
-                    if (asked != null && Route.of(asked, OrvimaAccessibilityService.instance != null, cutOffBefore()) != Route.ANSWER) doByVoice(asked, spoken) else {
+                understand(spoken, aloud = true) { asked, answer ->
+                    if (answer != null) {
+                        addSaid(spoken, answer)
+                        sayAloud(answer)
+                    } else if (asked != null && goOnIn(Tongue.asked(asked))) Unit else if (asked != null && Route.of(asked, OrvimaAccessibilityService.instance != null, cutOffBefore()) != Route.ANSWER) doByVoice(asked, spoken) else {
                         sendMobileChat(spoken, chatApiInput.text.toString(), brainKeyInput.text.toString(), fromVoice = true)
                     }
                 }
@@ -740,25 +738,34 @@ class MainActivity : Activity(), UnderSky {
     private fun cutOffBefore() = getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE).getBoolean("cut_off_before", false)
 
     /** What was typed, in whatever language. */
-    private fun ask(typed: String) = understand(typed) { asked ->
-        if (asked == null) sendMobileChat(typed, chatApiInput.text.toString(), brainKeyInput.text.toString()) else submit(asked, said = typed)
+    private fun ask(typed: String) = understand(typed, aloud = false) { asked, answer ->
+        if (answer != null) addSaid(typed, answer) else if (asked == null) sendMobileChat(typed, chatApiInput.text.toString(), brainKeyInput.text.toString()) else submit(asked, said = typed)
     }
 
-    /** Gives [then] the request in English, on the main thread, or null when only words are wanted as an answer. */
-    private fun understand(said: String, then: (String?) -> Unit) {
-        if (!Tongue.foreign(said)) return then(said)
-        Tongue.quick(said)?.let { return then(it) }
+    /** A question and its answer that came with it, put into the chat. */
+    private fun addSaid(asked: String, answer: String) {
+        val now = System.currentTimeMillis()
+        chatHistory.add(MobileChatMsg("u-$now", "user", asked))
+        chatHistory.add(MobileChatMsg("a-$now", "assistant", answer, "done"))
+        renderChatMessages()
+    }
+
+    /** Gives [then], on the main thread, the request in English, or the answer when only words are wanted. Neither: the chat has to answer. */
+    private fun understand(said: String, aloud: Boolean, then: (String?, String?) -> Unit) {
+        if (!Tongue.foreign(said)) return then(said, null)
+        Tongue.quick(said)?.let { return then(it, null) }
         val key = brainKeyInput.text.toString()
         val address = brainUrlInput.text.toString()
         val model = brainModelInput.text.toString()
-        if (!Brain.ready(key, address)) return then(null)
+        val before = chatHistory.takeLast(6).map { (if (it.role == "user") "Person" else "Orvima") to it.content }
+        if (!Brain.ready(key, address)) return then(null, null)
         thread {
-            val english = try {
-                Brain.ask(http, key, address, model, Tongue.TURN, said, "", asJson = false).trim().trim('"').lineSequence().first().take(300)
+            val turn = try {
+                Talk.ask(http, key, address, model, before, said, aloud)
             } catch (_: Exception) {
-                ""
+                Talk.Turn(null, null)
             }
-            runOnUiThread { then(english.takeIf { it.isNotBlank() && !it.startsWith("ANSWER") }) }
+            runOnUiThread { then(turn.job, turn.answer) }
         }
     }
 
@@ -890,6 +897,15 @@ class MainActivity : Activity(), UnderSky {
         sayAloud(said)
     }
 
+    /** Goes on in the language that was asked for, if one was. */
+    private fun goOnIn(tongue: Tongue?): Boolean {
+        if (tongue == null) return false
+        Tongue.choose(this, tongue)
+        showTongue()
+        sayAloud(tongue.sample)
+        return true
+    }
+
     /** The words are shown when the voice begins to say them. When it can't, they are shown at once. */
     private fun sayAloud(text: String) {
         if (!tts.speak(text, flush = true)) showSaid(text)
@@ -943,7 +959,7 @@ class MainActivity : Activity(), UnderSky {
                     sb.append(
                         Brain.ask(
                             http, providerKey, "", brainModelInput.text.toString(),
-                            "${About.FACT} Now it is ${java.text.SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.US).format(java.util.Date())}. You are Orvima, " +
+                            "${About.FACT} ${Talk.MANNERS} Now it is ${java.text.SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.US).format(java.util.Date())}. You are Orvima, " +
                                 "a calm and capable assistant on the person's phone. Answer the person's last message in plain words, shortly, " +
                                 "with no headings. This answer is only words: never say that you did, or will do, something on the phone. You can't look " +
                                 "anything up: never guess a score, a price or news. Answer in the language of the last message" +
