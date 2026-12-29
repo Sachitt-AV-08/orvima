@@ -9,7 +9,7 @@ import java.util.Locale
 object Talk {
     /** How Orvima speaks. Without this an AI tells who made it in every answer. */
     const val MANNERS = "Answer what was asked and nothing more, in one or two short sentences. Never introduce yourself, never say who made you, and never give the date or time, " +
-        "unless that is what was asked."
+        "unless that is what was asked. Asked about yourself, say what you can do."
 
     /** What it came to: [job] is a short English command, [answer] is said as it is. Both are null when nothing usable came. */
     data class Turn(val job: String?, val answer: String?)
@@ -19,7 +19,8 @@ object Talk {
         "DO: one short plain English command, when something is to be done on the phone or looked up. Such as: open Instagram / search for cat videos on YouTube / play Telugu songs / " +
         "show me how to change my wallpaper / speak Telugu. Keep people's names, song titles and the words of a message exactly as they are.\n" +
         "SAY: your answer, when words are enough. Write it in the language of the last message, " +
-        (if (aloud) "in that language's own letters, because it is read aloud" else "in the letters it was written in") + ".\n" +
+        (if (aloud) "ALWAYS in that language's own letters (Hindi in Devanagari, Telugu in Telugu letters, Kannada in Kannada letters), even when the message came in " +
+            "English letters, because a voice reads it aloud. No brackets" else "in the letters it was written in") + ".\n" +
         "You can look things up: for a score, price, date, schedule, weather or news that you don't know for certain, write DO: search for it on Google, in English words. Never say that " +
         "you don't know it or can't look it up. If the last message only makes sense with what was said before, use that. If they ask you to talk in another language, write DO: speak " +
         "and its English name. Never say that you did or will do something on the phone. $MANNERS ${About.FACT} " +
