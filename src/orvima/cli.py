@@ -1145,7 +1145,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_keys = sub.add_parser("keys", help="save free AI keys for the model pool, or check them")
     p_keys.add_argument("action", nargs="?", default="list", choices=["list", "add", "test"])
-    p_keys.add_argument("service", nargs="?", default="", help="gemini, openrouter, nvidia or kilo")
+    p_keys.add_argument("service", nargs="?", default="", help="which service, such as gemini or groq")
 
     p_media = sub.add_parser("media", help="fetch the free picture and clip models (4.5 GB, once), or check them")
     p_media.add_argument("action", choices=("setup", "status"))

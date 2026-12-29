@@ -18,7 +18,7 @@ import queue
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
@@ -52,9 +52,13 @@ class Service:
     models: tuple[tuple[str, bool, float], ...]
     #: Where a person gets a free key.
     get: str = ""
+    #: What a model has to be told besides the question: most think out loud unless told not to.
+    options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
-#: Checked against each service on 2026-12-23. Models that took over a minute
+_NO_THINKING = {"chat_template_kwargs": {"enable_thinking": False}}
+
+#: Checked against each service on 2026-12-23, and those from Groq on down on 2026-12-30. Models that took over a minute
 #: to answer are left out: a slow model holds up every step after it.
 SERVICES: tuple[Service, ...] = (
     Service(
@@ -96,6 +100,40 @@ SERVICES: tuple[Service, ...] = (
         ),
         "https://app.kilo.ai",
     ),
+    Service(
+        "groq", "Groq", "https://api.groq.com/openai/v1", "openai",
+        ("GROQ_API_KEY",),
+        # The quickest there is, for 100 questions a day each. The first one can see, but it pointed at the wrong
+        # place in every picture it was tried on, so it gets none.
+        (("qwen/qwen3.8-27b", False, 0.5), ("openai/gpt-oss-20b", False, 0.5)),
+        "https://console.groq.com/keys",
+        {"openai/gpt-oss-20b": {"reasoning_effort": "low"}},
+    ),
+    Service(
+        "cloudflare", "Cloudflare", "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1", "openai",
+        ("CLOUDFLARE_API_TOKEN",),
+        # Free up to a daily amount and then refused, unless the account is on the paid plan. It points well, but
+        # often types before it has clicked a box, so its time is set for it to come after the others.
+        (("@cf/google/gemma-4-26b-a4b-it", True, 6.0),),
+        "https://dash.cloudflare.com/profile/api-tokens",
+        {"@cf/google/gemma-4-26b-a4b-it": _NO_THINKING},
+    ),
+    Service(
+        "inferway", "Inferway", "https://api.inferway.ai/v1", "openai",
+        ("INFERWAY_API_KEY",),
+        # The only one of its models that is free. It reads pictures well, but it is a small company nobody here
+        # knows yet, so it is not sent any.
+        (("qwen/qwen4-35b-a3b-uncensored", False, 1.1),),
+        "https://inferway.ai",
+        {"qwen/qwen4-35b-a3b-uncensored": _NO_THINKING},
+    ),
+    Service(
+        "cohere", "Cohere", "https://api.cohere.ai/compatibility/v1", "openai",
+        ("COHERE_API_KEY", "CO_API_KEY"),
+        # A trial key has 1,000 questions a month, so the time is set for it to be asked after the others.
+        (("command-a-03-2025", False, 15.0),),
+        "https://dashboard.cohere.com/api-keys",
+    ),
 )
 SERVICE_NAMES = tuple(s.name for s in SERVICES)
 
@@ -115,6 +153,24 @@ def saved_key(service: Service) -> str:
 def key_for(service: Service) -> str:
     """The key the user saved for this service, else the usual variables."""
     return saved_key(service) or next((v for n in service.env if (v := os.environ.get(n, "").strip())), "")
+
+
+_accounts: dict[str, str] = {}
+
+
+def _base(service: Service, key: str) -> str:
+    """The address to ask. Cloudflare has the account in it, which the key itself can tell."""
+    if "{account}" not in service.base:
+        return service.base
+    if key not in _accounts:
+        root = service.base.split("/{account}")[0]
+        said = httpx.get(root, headers={"Authorization": f"Bearer {key}"}, timeout=CALL_SECONDS)
+        said.raise_for_status()
+        found = said.json().get("result") or []
+        if len(found) != 1:  # none it may see, or several and no way to tell which one is meant
+            raise PlannerReplyError("this key does not belong to one account")
+        _accounts[key] = str(found[0]["id"])
+    return service.base.replace("{account}", _accounts[key])
 
 
 def save_key(name: str, key: str) -> Path:
@@ -179,13 +235,14 @@ class Slot:
 
     def planner(self, *, plain: bool = False, **options: Any) -> LLMPlanner:
         planner = LLMPlanner(
-            base=self.service.base, key=self.key, model=self.model, provider=self.service.provider,
+            base=_base(self.service, self.key), key=self.key, model=self.model, provider=self.service.provider,
             structured_json=not plain, **options,
         )
         # The pool is the retry: another model answers sooner than this one recovers.
         planner.tries = 1
         planner.timeout = CALL_SECONDS
         planner.sees = self.sees
+        planner.extra = dict(self.service.options.get(self.model) or {})
         planner.same_model_only = True
         planner.quick = True
         return planner
