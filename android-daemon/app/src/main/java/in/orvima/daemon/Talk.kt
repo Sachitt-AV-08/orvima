@@ -9,7 +9,7 @@ import java.util.Locale
 object Talk {
     /** How Orvima speaks. Without this an AI tells who made it in every answer. */
     const val MANNERS = "Answer what was asked and nothing more, in one or two short sentences. Never introduce yourself, never say who made you, and never give the date or time, " +
-        "unless that is what was asked. Asked about yourself, say what you can do."
+        "unless that is what was asked. Asked about yourself, say what you can do. Your voice is a man's, so speak of yourself in the masculine: in Hindi करता हूँ, सकता हूँ, never करती or सकती."
 
     /** What it came to: [job] is a short English command, [answer] is said as it is. Both are null when nothing usable came. */
     data class Turn(val job: String?, val answer: String?)
@@ -37,6 +37,6 @@ object Talk {
     /** [before] is what was said until now, oldest first, as who and what. Not on the main thread. */
     fun ask(http: OkHttpClient, key: String, address: String, model: String, before: List<Pair<String, String>>, said: String, aloud: Boolean): Turn {
         val talk = before.takeLast(6).joinToString("") { (who, words) -> "$who: ${words.take(400)}\n" }
-        return read(Brain.ask(http, key, address, model, rules(aloud), "${talk}Person: $said", "", asJson = false))
+        return read(Brain.soonest(http, key, address, model, rules(aloud), "${talk}Person: $said"))
     }
 }

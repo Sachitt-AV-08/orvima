@@ -7,6 +7,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** The AI that decides each step on this phone. The key says which service it is, so nobody has to type an address. */
 object Brain {
@@ -86,6 +89,30 @@ object Brain {
         }
         throw last ?: NotSet()
     }
+
+    /** As [ask], for when somebody is waiting to hear the answer: when the first model is slow the next one is asked too, and the first to answer counts. */
+    fun soonest(client: OkHttpClient, key: String, address: String, model: String, system: String, prompt: String): String {
+        val models = home(key, address, model)?.models ?: throw NotSet()
+        return first(listOf(model) + models.drop(1).take(1), WAIT_MS) { ask(client, key, address, it, system, prompt, "", asJson = false) }
+    }
+
+    /** Runs [one] with the first of [ways], and with the next as soon as that failed or took [wait] ms. Fails only when all did. */
+    internal fun first(ways: List<String>, wait: Long, one: (String) -> String): String {
+        val came = LinkedBlockingQueue<Result<String>>()
+        var out = 0
+        var problem: Throwable? = null
+        for (way in ways) {
+            thread { came.put(runCatching { one(way) }) }
+            out++
+            val got = came.poll(wait, TimeUnit.MILLISECONDS) ?: continue
+            out--
+            got.onSuccess { return it }.onFailure { problem = it }
+        }
+        while (out-- > 0) came.take().onSuccess { return it }.onFailure { problem = it }
+        throw problem ?: NotSet()
+    }
+
+    private const val WAIT_MS = 2500L
 
     private fun once(
         client: OkHttpClient, home: Home, key: String, model: String, system: String, prompt: String, picture: String, asJson: Boolean,
