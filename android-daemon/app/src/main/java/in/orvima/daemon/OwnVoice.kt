@@ -133,6 +133,13 @@ object OwnVoice {
 
     private fun home(context: Context) = File(context.applicationContext.filesDir, "voice")
 
+    /** The person turned it on. It is heavier and starts later than the phone's voices, so it never takes over by itself. */
+    fun wanted(context: Context) = prefs(context).getBoolean("own_voice", false)
+
+    fun want(context: Context, on: Boolean) = prefs(context).edit().putBoolean("own_voice", on).apply()
+
+    private fun prefs(context: Context) = context.getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
+
     fun ready(context: Context) = parts.all { File(home(context), it.name).length() == it.size }
 
     /** By itself, but only on Wi-Fi that costs nothing, and once a day at most when it did not work. */
@@ -140,7 +147,7 @@ object OwnVoice {
         val prefs = context.getSharedPreferences("orvima_daemon", Context.MODE_PRIVATE)
         val network = context.getSystemService(android.net.ConnectivityManager::class.java)
         val now = System.currentTimeMillis()
-        if (ready(context) || network.isActiveNetworkMetered || !prefs.getBoolean("tts_enabled", true)) return
+        if (!wanted(context) || ready(context) || network.isActiveNetworkMetered || !prefs.getBoolean("tts_enabled", true)) return
         if (now - prefs.getLong("voice_tried", 0) < 86_400_000L && now > prefs.getLong("voice_tried", 0)) return
         prefs.edit().putLong("voice_tried", now).apply()
         fetch(context, client)

@@ -297,6 +297,12 @@ class MainActivity : Activity(), UnderSky {
                     setVoiceUi(VoiceOrbState.IDLE, "I didn't catch that", "Tap the sun and try again", "Orvima", "Say it once more?")
                     return
                 }
+                Tongue.asked(spoken)?.let { tongue ->
+                    Tongue.choose(this@MainActivity, tongue)
+                    showTongue()
+                    sayAloud(tongue.sample)
+                    return
+                }
                 setVoiceUi(VoiceOrbState.THINKING, "Thinking", "Working on it", "You", "\"$spoken\"")
                 understand(spoken) { asked ->
                     if (asked != null && Route.of(asked, OrvimaAccessibilityService.instance != null, cutOffBefore()) != Route.ANSWER) doByVoice(asked, spoken) else {
@@ -881,8 +887,18 @@ class MainActivity : Activity(), UnderSky {
     private fun doByVoice(asked: String, spoken: String) {
         submit(asked, aloud = true, said = spoken)
         val said = chatHistory.lastOrNull()?.content.orEmpty()
-        setVoiceUi(VoiceOrbState.SPEAKING, "Orvima", "Tap the sun to interrupt", "Orvima", said)
-        tts.speak(said, flush = true)
+        sayAloud(said)
+    }
+
+    /** The words are shown when the voice begins to say them. When it can't, they are shown at once. */
+    private fun sayAloud(text: String) {
+        if (!tts.speak(text, flush = true)) showSaid(text)
+    }
+
+    private val showHeard: (String) -> Unit = { showSaid(it) }
+
+    private fun showSaid(text: String) {
+        if (voiceCallActive) setVoiceUi(VoiceOrbState.SPEAKING, "Orvima", "Tap the sun to interrupt", "Orvima", text)
     }
 
     private fun sendMobileChat(prompt: String, apiBase: String, providerKey: String, fromVoice: Boolean = false) {
@@ -959,9 +975,6 @@ class MainActivity : Activity(), UnderSky {
                                 uiHandler.post {
                                     asstMsg.content = snap
                                     renderChatMessages()
-                                    if (fromVoice && voiceCallActive) {
-                                        voiceLineRef?.text = snap
-                                    }
                                 }
                             }
                         }
@@ -977,12 +990,7 @@ class MainActivity : Activity(), UnderSky {
                     asstMsg.meta = "done"
                     chatStreaming = false
                     renderChatMessages()
-                    if (fromVoice && voiceCallActive) {
-                        setVoiceUi(VoiceOrbState.SPEAKING, "Orvima", "Tap the sun to interrupt", "Orvima", finalReply)
-                    }
-                    if (ttsEnabled || fromVoice) {
-                        tts.speak(finalReply, flush = true)
-                    }
+                    if (fromVoice) sayAloud(finalReply) else if (ttsEnabled) tts.speak(finalReply, flush = true)
                 }
             } catch (exc: Exception) {
                 uiHandler.post {
@@ -1099,6 +1107,9 @@ class MainActivity : Activity(), UnderSky {
     }
 
     /** Which language the person speaks. Orvima answers in whatever language it is asked in, with or without this. */
+    /** Marks the language that is chosen now. It can also be chosen by saying its name. */
+    private var showTongue: () -> Unit = {}
+
     private fun tongueRow(): View {
         val row = LinearLayout(this).apply { setPadding(0, 0, 0, dp(10f)) }
         val all = listOf<Tongue?>(null) + Tongue.entries
@@ -1131,6 +1142,7 @@ class MainActivity : Activity(), UnderSky {
             row.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48f)).apply { rightMargin = dp(8f) })
         }
         show()
+        showTongue = { show() }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(TextView(this@MainActivity).apply {
@@ -1217,6 +1229,7 @@ class MainActivity : Activity(), UnderSky {
         uiHandler.removeCallbacks(statusTicker)
         stopVoiceCallSession()
         speechRecognizer?.destroy()
+        if (OrvimaTts.heard === showHeard) OrvimaTts.heard = null
         tts.shutdown()
         super.onDestroy()
     }
@@ -1236,6 +1249,7 @@ class MainActivity : Activity(), UnderSky {
         handsFreeEnabled = prefs.getBoolean("hands_free", true)
         voiceStyle = prefs.getString("voice_style", "Natural") ?: "Natural"
 
+        OrvimaTts.heard = showHeard
         tts = OrvimaTts(this) {
             tts.setRate(when (voiceStyle) { "Warm" -> 0.96f; "Concise" -> 1.15f; else -> 1.04f })
             uiHandler.post { refreshUiState() }

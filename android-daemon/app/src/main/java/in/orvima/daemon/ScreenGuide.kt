@@ -1021,7 +1021,10 @@ class ScreenGuide : Service() {
 
     private fun speak(text: String) {
         if (!prefs.getBoolean("tts_enabled", true)) return
-        voice?.let { return it.speak(text) }
+        voice?.let {
+            it.speak(text)
+            return
+        }
         var waiting: String? = text
         voice = OrvimaTts(this) {
             main.post {

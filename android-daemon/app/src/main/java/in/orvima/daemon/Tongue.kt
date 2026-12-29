@@ -64,10 +64,39 @@ enum class Tongue(val code: String, val own: String, private val letters: CharRa
         private val spoken = mapOf(
             "तेलुगु|తెలుగు|telugu" to "Telugu", "हिंदी|हिन्दी|హిందీ|hindi" to "Hindi", "तमिल|తమిళ|tamil" to "Tamil", "कन्नड़|కన్నడ|kannada" to "Kannada",
         ).mapKeys { Regex(it.key, RegexOption.IGNORE_CASE) }
+        private val languages = mapOf(
+            "english" to ENGLISH, "अंग्रेज़ी" to ENGLISH, "अंग्रेजी" to ENGLISH, "ఇంగ్లీష్" to ENGLISH, "hindi" to HINDI, "हिंदी" to HINDI, "हिन्दी" to HINDI, "హిందీ" to HINDI,
+            "telugu" to TELUGU, "తెలుగు" to TELUGU, "तेलुगु" to TELUGU, "tamil" to TAMIL, "தமிழ்" to TAMIL, "kannada" to KANNADA, "ಕನ್ನಡ" to KANNADA, "కన్నడ" to KANNADA, "कन्नड़" to KANNADA,
+            "malayalam" to MALAYALAM, "മലയാളം" to MALAYALAM, "bengali" to BENGALI, "বাংলা" to BENGALI, "marathi" to MARATHI, "मराठी" to MARATHI, "gujarati" to GUJARATI, "ગુજરાતી" to GUJARATI,
+        )
         private val romanJob = Regex("\\b(?:kholo|khol do|chalao|chala do|bajao|baja do|sunao|karo|kar do|kardo|dikhao|bhejo|bhej do|batao|lagao|cheyyi|cheyi|cheyyandi|cheyandi|teruvu|pettu|pampinchu|pampu|chupinchu|cheppu)\\b", RegexOption.IGNORE_CASE)
 
         /** It isn't said in English, so it has to be understood before it is sorted. */
-        fun foreign(text: String) = of(text) != ENGLISH || romanJob.containsMatchIn(text)
+        fun foreign(text: String) = of(text) != ENGLISH || romanJob.containsMatchIn(text) || romanTalk(text)
+
+        /** Hindi, Telugu or Kannada written with English letters, as the recogniser does when it expects English. */
+        private fun romanTalk(text: String): Boolean {
+            val words = text.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
+            return words.count { it in romanWords }.let { it >= 2 || it == 1 && words.size <= 2 }
+        }
+
+        private val romanWords = (
+            "kya kyun kyu kaun kaise kaisa kahan kab kitna kitne hai hain hoon tha thi aap aapka aapki aapko mera meri mujhe tum tumhara tumhe naam nahi nahin " +
+                "haan accha acha namaste shukriya dhanyavaad chahiye sakte sakta sakti raha rahe rahi mein karte karta hota abhi aaj " +
+                "enti emiti evaru ela ekkada eppudu enduku nuvvu neeku neevu meeru meeku naaku nenu peru perenti cheppandi unnav unnaru undi ledu avunu bagunnava telusu kavali " +
+                "yenu enu yaaru hege elli yavaga yaake neenu neevu nimma nanna nanage hesaru hesarenu beku illa gottu maadu"
+            ).split(' ').toSet()
+
+        private val switch = Regex(
+            "^(?:please |now |ok(?:ay)? |hey orvima |orvima )*(?:(?:speak|talk|answer|reply|change|switch)(?: to me| with me)?(?: in| to| into)? |(?:in|to) |let's (?:speak|talk) in |can you (?:speak|talk)(?: in)? )?" +
+                "(NAMES)(?: language)?(?: please| now)?$|^(NAMES)\\s*(?:lo|mein|me|dalli|లో|में|ದಲ್ಲಿ|ನಲ್ಲಿ)\\s*(?:matladu|matladandi|maatladu|baat karo|bolo|boliye|maatadu|maathadi|మాట్లాడు|మాట్లాడండి|बात करो|बोलो|बोलिए|ಮಾತಾಡು|ಮಾತನಾಡಿ|ಮಾತನಾಡು)?$"
+                    .replace("NAMES", languages.keys.joinToString("|")),
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** "Telugu", or "speak in Kannada": the language to go on in. Null when something else is asked. */
+        fun asked(text: String): Tongue? = switch.find(text.trim().trimEnd('.', '!', '?', '।').trim())
+            ?.let { hit -> languages[hit.groupValues.drop(1).first { it.isNotEmpty() }.lowercase()] }
 
         /** The commonest requests, understood here at once, with no AI. Null for the rest. */
         fun quick(text: String): String? {

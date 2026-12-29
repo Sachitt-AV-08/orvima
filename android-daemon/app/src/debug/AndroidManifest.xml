@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Test builds only. DUMP is held by adb and by no ordinary app. -->
+        <receiver android:name=".VoiceCheck" android:exported="true" android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

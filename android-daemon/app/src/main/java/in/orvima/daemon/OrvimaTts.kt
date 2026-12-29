@@ -13,6 +13,7 @@ import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -83,8 +84,8 @@ private object ComputerVoice {
 }
 
 /**
- * Speaks with Orvima's own voice: from the linked computer, or made on this phone once it has been fetched. Until then
- * with the best deep voice the phone has.
+ * Speaks with Orvima's own voice from the linked computer. Without one, with the phone's clear deep voices, which begin
+ * at once and are one kind of voice in every language. The heavier voice made here is used only when the person turned it on.
  */
 class OrvimaTts(
     context: Context,
@@ -97,12 +98,16 @@ class OrvimaTts(
     private var player: MediaPlayer? = null
     private var rate = USUAL_RATE
     private var deep: Voice? = null
-    private var dressed = Tongue.ENGLISH
+    private var dressed: Tongue? = Tongue.ENGLISH
 
     /** Goes up when something new is said or it is stopped, so late sound from before is dropped. */
     @Volatile
     private var turn = 0
     private var lastPart = ""
+
+    /** The words being said, whole, and those added while speaking. */
+    private var words = ""
+    private var more = ""
 
     @Volatile
     var ready: Boolean = false
@@ -161,7 +166,11 @@ class OrvimaTts(
         }
         voice.setSpeechRate(rate)
         voice.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) = main.post { if (mine(id)) move(true) }.let {}
+            override fun onStart(id: String?) = main.post {
+                if (!mine(id)) return@post
+                move(true)
+                if (id == "orvima-$turn-0") heard?.invoke(words) else if (id?.startsWith("orvima-$turn-more-") == true) heard?.invoke(more)
+            }.let {}
             override fun onDone(id: String?) = main.post { if (mine(id) && id == lastPart) move(false) }.let {}
 
             @Deprecated("Deprecated in Java")
@@ -186,27 +195,37 @@ class OrvimaTts(
         tts?.setSpeechRate(this.rate)
     }
 
-    fun speak(text: String, flush: Boolean = true) {
+    /** False when nothing on this phone can say it. [heard] is told the words when the sound begins. */
+    fun speak(text: String, flush: Boolean = true): Boolean {
         val clean = Speech.plain(text)
-        if (!ready || clean.isEmpty()) return
+        val own = OwnVoice.ready(app) && (OwnVoice.wanted(app) || failed)
+        if (clean.isEmpty() || !ready && !own && ComputerVoice.link(app) == null) return false
         if (!flush && speaking) {
+            more = clean
             lastPart = "orvima-$turn-more-${System.nanoTime()}"
             tts?.let { dress(it, clean) }
             tts?.speak(clean, TextToSpeech.QUEUE_ADD, null, lastPart)
-            return
+            return true
         }
+        // One Orvima speaks at a time. A report on a call is not cut short.
+        latest?.get()?.let { if (it !== this && it.attributes == null && it.speaking) it.stop() }
+        latest = WeakReference(this)
         hush()
+        words = clean
         finished = false
         val now = turn
         val link = ComputerVoice.link(app)
-        val own = OwnVoice.ready(app)
-        if (link == null && !own) return phone(Speech.parts(clean), now)
+        if (link == null && !own) {
+            phone(Speech.parts(clean), now)
+            return true
+        }
         speaking = true
         MusicService.quieter(true)
         onStateChanged()
         val pace = rate / USUAL_RATE
         // The computer can go away in the middle: then this phone's own voice says the rest.
         thread { made(Speech.parts(clean), now) { part -> sound(app, part, pace) } }
+        return true
     }
 
     private fun phone(parts: List<String>, now: Int) {
@@ -233,15 +252,28 @@ class OrvimaTts(
             }
             voice.setPitch(1f)
             if (voice.setLanguage(Locale(tongue.code, "IN")) < TextToSpeech.LANG_AVAILABLE) {
+                dressed = null // so that it is tried again next time, once the voice has been added
                 main.post { Toast.makeText(app, "Your phone has no ${tongue.own} voice yet. Add it in Android's Settings, under Text-to-speech.", Toast.LENGTH_LONG).show() }
                 return
             }
-            voice.voices.orEmpty().filter {
-                it.locale.language == tongue.code && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-            }.maxByOrNull { it.quality }?.let { if (it.quality > (voice.voice?.quality ?: 0)) voice.voice = it }
+            man(voice, tongue)?.let { voice.voice = it }
         } catch (_: Exception) {
             // It keeps the engine's own choice.
         }
+    }
+
+    /** The name of the voice that would say [text], for the check in test builds. */
+    internal fun voiceFor(text: String): String? = tts?.let {
+        dress(it, text)
+        it.voice?.name
+    }
+
+    /** The deep voice for [tongue]: one that is on the phone, or one from the internet while the phone fetches its own. */
+    private fun man(voice: TextToSpeech, tongue: Tongue): Voice? {
+        val all = voice.voices.orEmpty().associateBy { it.name }
+        val names = MEN[tongue.code].orEmpty()
+        return names.firstNotNullOfOrNull { n -> all["$n-local"]?.takeIf { TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() } }
+            ?: names.firstNotNullOfOrNull { all["$it-network"] }
     }
 
     /** Each part is made while the one before is playing. What can't be made is said by the phone's usual voice. */
@@ -263,6 +295,7 @@ class OrvimaTts(
                 sound = got.poll(200, TimeUnit.MILLISECONDS)?.second
             }
             if (turn != now) return
+            if (n == 0 && sound.isNotEmpty()) main.post { if (turn == now) heard?.invoke(words) }
             if (sound.isEmpty() || !play(sound, now)) {
                 main.post { if (turn == now) phone(parts.drop(n), now) }
                 return
@@ -330,6 +363,11 @@ class OrvimaTts(
     }
 
     companion object {
+        private var latest: WeakReference<OrvimaTts>? = null
+
+        /** Told the words at the moment they begin to be heard, so that the screen never runs ahead of the voice. */
+        var heard: ((String) -> Unit)? = null
+
         /** What was made lately, so that it is not made twice: a report is made before the phone rings. */
         private val kept = object : LinkedHashMap<String, ByteArray>(8, .75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 6
@@ -341,7 +379,7 @@ class OrvimaTts(
             fun known() = synchronized(kept) { kept[name] }
             known()?.let { return it }
             val made = ComputerVoice.link(app)?.let { ComputerVoice.say(it, part) }
-                ?: synchronized(OwnVoice) { known() ?: if (OwnVoice.knows(part) && OwnVoice.ready(app)) OwnVoice.say(app, part, pace) else null }
+                ?: synchronized(OwnVoice) { known() ?: if (OwnVoice.wanted(app) && OwnVoice.knows(part) && OwnVoice.ready(app)) OwnVoice.say(app, part, pace) else null }
             if (made != null) synchronized(kept) { kept[name] = made }
             return made
         }
@@ -357,6 +395,12 @@ class OrvimaTts(
 
         private const val USUAL_RATE = 1.02f
         private const val GOOGLE = "com.google.android.tts"
+
+        /** Google's men, by language, so that Orvima stays one person when the language changes. */
+        private val MEN = mapOf(
+            "hi" to listOf("hi-in-x-hid", "hi-in-x-hie"), "te" to listOf("te-in-x-teg", "te-in-x-tem"),
+            "kn" to listOf("kn-in-x-knd", "kn-in-x-knm"), "ta" to listOf("ta-in-x-tad"),
+        )
 
         /** Google's deep American voices, the calmest first. The ones on the phone answer at once. */
         private val DEEP = listOf("iom", "iol", "tpd").flatMap { listOf("en-us-x-$it-local", "en-us-x-$it-network") }

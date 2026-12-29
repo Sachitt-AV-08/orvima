@@ -8,7 +8,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import okhttp3.OkHttpClient
 
-/** The line that fetches Orvima's own voice, once, when the person wants it. */
+/** The line that fetches the voice made on this phone, once, and turns it on and off. */
 object VoiceRow {
     fun make(activity: Activity, client: OkHttpClient): View = with(activity) {
         fun words(size: Float, color: Int, weight: Int = 400) = TextView(this).apply {
@@ -21,14 +21,15 @@ object VoiceRow {
         fun show() {
             val here = OwnVoice.ready(this)
             val coming = OwnVoice.coming
-            mark.text = if (here) "On" else if (coming >= 0) "$coming%" else "Get it"
-            mark.setTextColor(if (here) OrvimaColors.OK else OrvimaColors.ON_KEY)
-            mark.background = roundedBox(if (here) OrvimaColors.OK_TONAL else OrvimaColors.KEY, Color.TRANSPARENT, 999f)
+            val on = here && OwnVoice.wanted(this)
+            mark.text = if (on) "On" else if (here) "Off" else if (coming >= 0) "$coming%" else "Get it"
+            mark.setTextColor(if (on) OrvimaColors.OK else if (here) OrvimaColors.TEXT else OrvimaColors.ON_KEY)
+            mark.background = roundedBox(if (on) OrvimaColors.OK_TONAL else if (here) OrvimaColors.SURFACE_LOW else OrvimaColors.KEY, Color.TRANSPARENT, 999f)
             why.text = when {
-                here -> "Made on this phone. Nothing it says leaves it"
+                here -> "Deeper, made on this phone. It starts a few seconds later"
                 coming >= 0 -> "Fetching it. You can go on"
                 OwnVoice.problem.isNotEmpty() -> OwnVoice.problem
-                else -> "The deep one, made on this phone. 145 MB, once. It comes by itself on Wi-Fi"
+                else -> "Deeper, for English and Hindi. 145 MB, once. It starts a few seconds later"
             }
         }
         val row = LinearLayout(this).apply {
@@ -37,7 +38,7 @@ object VoiceRow {
             setPadding(0, dp(8f), 0, dp(8f))
             addView(LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(words(18f, OrvimaColors.TEXT, 500).apply { text = "Orvima's own voice" })
+                addView(words(18f, OrvimaColors.TEXT, 500).apply { text = "Studio voice" })
                 addView(why)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(mark)
@@ -49,7 +50,10 @@ object VoiceRow {
             }
         }
         row.setOnClickListener {
-            OwnVoice.fetch(this, client)
+            if (OwnVoice.ready(this)) OwnVoice.want(this, !OwnVoice.wanted(this)) else {
+                OwnVoice.want(this, true)
+                OwnVoice.fetch(this, client)
+            }
             tick.run()
         }
         row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
