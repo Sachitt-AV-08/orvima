@@ -176,7 +176,8 @@ The same look as the chat, with a short setup the first time. Add a free AI key,
 
 **Good to know**
 
-- **Its own voice.** Settings fetches a deep voice, once (145 MB). It is made on the phone, so what it says goes nowhere
+- **A clear voice in your language.** It speaks with the phone's own male voices, the same kind of voice in English, Hindi, Telugu,
+  Kannada and Tamil. A deeper Studio voice (145 MB, English and Hindi) can be turned on in Settings. It starts a little later.
 - **Some phones switch the screen permission off by themselves**, seconds after a job starts, to protect you from harmful apps. Orvima doesn't try to get round that. It tells you, and everything else in the table, and the link, goes on working
 - Your AI key goes straight to the service it belongs to
 - It is built from source for now, and is not on Google Play. Google's rules don't allow AI apps to control the screen there
