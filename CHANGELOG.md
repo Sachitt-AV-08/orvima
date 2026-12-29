@@ -17,12 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A simple job is confirmed on your own computer, with nothing sent anywhere: Orvima reads back from Windows what each box
   holds and whether each switch is on. It does so only when it can account for every word of what you asked and every
   change in the window. Anything else is still judged from the picture
+- The writing area of a word processor, the choices of a drop-down, replacing what a box holds and adding to it are all
+  worked by name too, and read back the same way
 - When a planned set of steps has all worked, the picture is checked while the next step is still being worked out, so a
   finished job is confirmed sooner. An early yes counts only if the screen has not changed since
 - The brain can search the web and read public pages and videos without a browser, through Agent Reach if you have it
 - Kilo's `particle-1` as a second free model that can see, for when Google is at its limit
 
 ### Fixed
+- The small model never types words that are not yours, and leaves a switch alone that is right already
 - When two AI services went quiet at once, a step could wait 30 seconds. Others are now asked meanwhile
 - A model that is gone from the free services was still asked first
 - The safety check reads what a button is really called, not what the AI says it is called

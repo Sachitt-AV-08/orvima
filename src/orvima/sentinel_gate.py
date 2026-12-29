@@ -210,7 +210,8 @@ _HARMLESS_KEYS = frozenset(
     {
         "ctrl+c", "ctrl+v", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+f", "ctrl+l", "ctrl+t", "ctrl+w",
         "ctrl+tab", "ctrl+shift+tab", "ctrl+plus", "ctrl+minus", "ctrl+0", "alt+tab", "alt+left", "alt+right",
-        "tab", "shift+tab", "esc", "escape", "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+        "tab", "shift+tab", "esc", "escape", "up", "down", "left", "right", "home", "end",
+        "ctrl+home", "ctrl+end", "pageup", "pagedown",
         "pgup", "pgdn", "f5", "f11", "win", "win+d", "win+tab", "backspace",
         "back", "recents", "volume_up", "volume_down", "wakeup",
     }

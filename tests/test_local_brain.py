@@ -10,6 +10,7 @@ from orvima.controls import Control
 
 NAME = Control("Name", "text box", (0, 0, 100, 20))
 CITY = Control("City", "text box", (0, 30, 100, 50))
+BOTH = "name Asha, city Mysuru"
 EDIT = Control("Edit", "menu item", (0, 60, 40, 80))
 SEEN = [NAME, CITY, EDIT]
 
@@ -24,12 +25,12 @@ def write(text):
 
 def test_a_good_batch_is_kept_whole():
     plan = {**click("Name"), "then": [write("Asha"), click("City"), write("Mysuru")]}
-    assert lb.checked(plan, SEEN, False) == plan
+    assert lb.checked(plan, SEEN, False, BOTH) == plan
 
 
 def test_typing_twice_into_one_box_is_cut_off():
     plan = {**click("Name"), "then": [write("Asha"), write("Mysuru")]}
-    assert lb.checked(plan, SEEN, False)["then"] == [write("Asha")]
+    assert lb.checked(plan, SEEN, False, BOTH)["then"] == [write("Asha")]
 
 
 def test_enter_is_pressed_only_when_the_goal_asks_for_it():
@@ -42,8 +43,8 @@ def test_enter_is_pressed_only_when_the_goal_asks_for_it():
 
 
 def test_typing_with_no_box_chosen_is_not_used():
-    assert lb.checked(write("Asha"), SEEN, after_click=False) is None
-    assert lb.checked(write("Asha"), SEEN, after_click=True) == write("Asha")
+    assert lb.checked(write("Asha"), SEEN, after_click=False, goal=BOTH) is None
+    assert lb.checked(write("Asha"), SEEN, after_click=True, goal=BOTH) == write("Asha")
 
 
 def test_a_made_up_name_is_not_used_unless_a_menu_was_opened_first():
@@ -130,7 +131,7 @@ def test_a_switch_is_not_pressed_twice_but_a_box_may_be():
 
 def test_the_same_text_is_not_typed_again():
     plan = {**click("Name"), "then": [write("Asha")]}
-    assert lb.checked(plan, SEEN, False, typed={"Asha"}) == click("Name")
+    assert lb.checked(plan, SEEN, False, BOTH, typed={"Asha"}) == click("Name")
 
 
 def test_it_is_told_what_worked_in_its_own_words():
@@ -146,3 +147,43 @@ def test_it_is_told_what_worked_in_its_own_words():
         "click City; type Pune; click Buy (did not work: not there); web tea (found, as information only: a drink)"
     )
     assert lb._so_far([]) == "nothing yet"
+
+
+def keys(what):
+    return {"tool": "desktop_hotkey", "args": {"keys": what}}
+
+
+FULL = [Control("City", "text box", (0, 0, 9, 9), state="Delhi"), Control("Wi-Fi", "option", (0, 0, 9, 9), state="on")]
+
+
+def test_what_a_box_holds_is_wiped_only_when_the_goal_wants_it_changed():
+    over = {**click("City"), "then": [keys("ctrl+a"), write("Pune")]}
+    assert lb.checked(over, FULL, False, "change the city to Pune") == over
+    assert lb.checked(over, FULL, False, "write Pune in the city") == click("City")
+    assert lb.checked({**click("City"), "then": [write("Pune")]}, FULL, False, "city Pune") == click("City")
+    after = {**click("City"), "then": [keys("ctrl+end"), write(" North")]}
+    assert lb.checked(after, FULL, False, "add North") == after
+
+
+def test_keys_that_do_something_are_left_to_the_services():
+    for what in ("ctrl+s", "alt+f4", "delete", "ctrl+w"):
+        assert lb.checked(keys(what), FULL, True, "write Pune") is None
+    assert lb.checked(keys("ctrl+s"), FULL, True, "write Pune and press ctrl+s") == keys("ctrl+s")
+
+
+def test_a_switch_that_is_right_already_is_left_alone():
+    assert lb.checked(click("Wi-Fi"), FULL, False, "turn on Wi-Fi") is None
+    assert lb.checked(click("Wi-Fi"), FULL, False, "turn off Wi-Fi") == click("Wi-Fi")
+
+
+def test_it_is_told_what_boxes_hold_but_as_little_as_it_needs():
+    long = Control("Page", "text box", (0, 0, 9, 9), state="x" * 5000)
+    told = lb._seen([*FULL, long])
+    assert "\"City\" text box holds 'Delhi'" in told and '"Wi-Fi" option, on' in told and len(told) < 400
+
+
+def test_it_never_types_words_of_its_own():
+    made_up = {**click("City"), "then": [write("123")]}
+    assert lb.checked(made_up, SEEN, False, "name Asha, city Goa") == click("City")
+    assert lb.checked(write("Goa"), SEEN, True, "tell me about goals") is None  # part of a word is not the word
+    assert lb.checked(write("8849"), SEEN, True, "how tall is it", found="It is 8849 metres") == write("8849")

@@ -11,8 +11,10 @@ import re
 from typing import Any
 
 from .controls import Control
+from .local_brain import ADDS, CHANGES
 
 _BOXES = ("text box", "number box")
+_LIST = "list box"
 _SWITCHES = ("checkbox", "option", "tab", "list item", "button")
 _TROUBLE = re.compile(
     r"error|invalid|fail|required|wrong|incorrect|not (?:valid|allowed|found|saved)|can.?t|cannot|denied|try again|"
@@ -27,12 +29,38 @@ def _boxes(seen: list[Control]) -> dict[str, str] | None:
 
 
 def _switches(seen: list[Control]) -> dict[str, str]:
-    return {c.name: c.state for c in seen if c.kind in _SWITCHES and c.state}
+    return {c.name: c.state for c in seen if c.kind in (*_SWITCHES, _LIST) and c.state}
 
 
 def _one(seen: list[Control], name: str) -> Control | None:
     same = [c for c in seen if c.name == name]
     return same[0] if len(same) == 1 else None
+
+
+def _filled(steps: list[dict[str, Any]], before: list[Control]) -> list[tuple[str, str, bool]]:
+    """(box, what was put in it, whether that took the place of what was there), for every box and list."""
+    rows: list[tuple[str, str, bool]] = []
+    box, over, listed = "", False, ""
+    for step in steps:
+        tool, args = step.get("tool"), step.get("args") or {}
+        if tool == "desktop_click":
+            name = _name(step)
+            there = _one(before, name)
+            if listed and there is None:
+                rows.append((listed, name, True))
+            listed = name if there is not None and there.kind == _LIST else ""
+            box, over = (name if there is not None and there.kind in _BOXES else ""), False
+        elif tool == "desktop_hotkey":
+            over = over or _keys(args) == "ctrl+a"
+        elif tool == "desktop_type" and box:
+            rows.append((box, str(args.get("text") or ""), over))
+            over = False
+    return rows
+
+
+def _keys(args: dict[str, Any]) -> str:
+    keys = args.get("keys") or ""
+    return (keys if isinstance(keys, str) else "+".join(map(str, keys))).lower().replace(" ", "")
 
 
 def left_its_marks(
@@ -46,8 +74,9 @@ def left_its_marks(
         return False  # something came up that was not there
     expected = dict(old)  # what the boxes hold if every step did just what it said
     switched: dict[str, int] = {}
+    picked: dict[str, str] = {}
     unseen = 0  # clicks whose effect has to show somewhere
-    box = ""
+    box, over = "", False
     for i, step in enumerate(steps):
         tool, args = step.get("tool"), step.get("args") or {}
         if not (step.get("result") or {}).get("ok"):
@@ -56,14 +85,28 @@ def left_its_marks(
             text = str(args.get("text") or "")
             if not box or not text or args.get("submit"):
                 return False
-            expected[box] += text
+            expected[box] = text if over else expected[box] + text
+            over = False
+        elif tool == "desktop_hotkey":
+            if not box or _keys(args) not in ("ctrl+a", "ctrl+end"):
+                return False
+            over = _keys(args) == "ctrl+a"
         elif tool == "desktop_click":
             name = str(args.get("target_label") or args.get("name") or "")
             if not name or settles.search(name):
                 return False
             there = _one(before, name)
-            if there is not None and there.kind in _BOXES:
-                box = name
+            if over:
+                return False  # all of it was marked and then left so
+            came_from = _one(before, _name(steps[i - 1])) if i else None
+            box = name if there is not None and there.kind in _BOXES else ""
+            if box:
+                pass
+            elif there is not None and there.kind == _LIST:
+                if i + 1 == len(steps) or _one(before, _name(steps[i + 1])) is not None:
+                    return False  # it opened a list and nothing was chosen in it
+            elif there is None and came_from is not None and came_from.kind == _LIST:
+                picked[came_from.name] = name
             elif there is not None and there.kind in _SWITCHES and there.state:
                 switched[name] = switched.get(name, 0) + 1
             elif there is not None and there.kind == "menu item":
@@ -74,9 +117,17 @@ def left_its_marks(
                 unseen += 1
         else:
             return False
+    if over:
+        return False
     was, now = _switches(before), _switches(after)
     if any(count != 1 or was.get(name) == now.get(name) for name, count in switched.items()):
         return False
+    if any(now.get(name) != choice for name, choice in picked.items()):
+        return False
+    one_of = ("option", "tab", "list item")  # choosing one of these lets go of another
+    let_go = {c.name for c in before if switched and c.kind in one_of and c.state == "on"}
+    if any(was[n] != now.get(n) for n in was if n not in switched and n not in picked and n not in let_go):
+        return False  # one that nobody touched
     extra = [name for name, text in expected.items() if new[name] != text]
     if unseen == 0:
         return not extra
@@ -89,13 +140,12 @@ _LEAVE = re.compile(r"\b(?:do not|don.?t|without|never|no need to|leave|except|b
 #: The words a plain request is made of. With any other word left over, somebody has to look.
 _PLAIN = frozenset(
     "type write put enter fill set add append note down in into to the a an my your is as and then also please "
-    "open click press choose pick use using menu item button box field form window editor text called "
-    "name front already at end of with for from it its this that there here now i want you can could "
-    "would me be has have switch turn on off enable disable option checkbox tab go".split()
+    "open click press choose pick change replace update instead list use using menu item button box field form "
+    "window editor text called name front already at end of with for from it its this that there here now i want "
+    "you can could would me be has have switch turn on off enable disable option checkbox tab go".split()
 )
 #: Words that point at something else instead of being the text itself.
 _POINTS = re.compile(r"\b(my|our|your|his|her|their|the|this|that|same|today|now|current)\b", re.IGNORECASE)
-_ADDS = re.compile(r"\b(add|append|end|after)\b", re.IGNORECASE)
 
 
 def nothing_left_out(goal: str, steps: list[dict[str, Any]], before: list[Control], title: str = "") -> bool:
@@ -111,9 +161,11 @@ def nothing_left_out(goal: str, steps: list[dict[str, Any]], before: list[Contro
     if any(_describes(text, left) for text in texts):
         return False
     held = _boxes(before) or {}
-    typed_into = [_name(a) for a, b in zip(steps, steps[1:], strict=False) if b.get("tool") == "desktop_type"]
-    if any(held.get(box) for box in typed_into) and not _ADDS.search(left):
-        return False  # there was something in it already
+    for box, _text, over in _filled(steps, before):
+        if held.get(box) and not (CHANGES if over else ADDS).search(left):
+            return False  # there was something in it already
+        if held.get(box) and over:  # "from Delhi to Pune"
+            left = re.sub(rf"(?<!\w){re.escape(held[box])}(?!\w)", " ", left, count=1, flags=re.IGNORECASE)
     if not _right_way_round(left, steps, before):
         return False
     touched = [_name(s) for s in steps if s.get("tool") == "desktop_click"]
@@ -143,16 +195,13 @@ def _describes(text: str, goal: str) -> bool:
 def _right_way_round(goal: str, steps: list[dict[str, Any]], before: list[Control]) -> bool:
     """Whether texts and boxes come in the same order in the goal, and switches went the way it says."""
     said = goal.casefold()
-    typed = [
-        (said.find(_name(a).casefold()), said.find(str((b.get("args") or {}).get("text") or "").casefold()))
-        for a, b in zip(steps, steps[1:], strict=False) if b.get("tool") == "desktop_type"
-    ]
+    typed = [(said.find(box.casefold()), said.find(text.casefold())) for box, text, _ in _filled(steps, before)]
     if len(typed) > 1:
         if any(box < 0 for box, _ in typed) or len({text for _, text in typed}) < len(typed):
             return False
         if [t for _, t in sorted(typed)] != sorted(t for _, t in typed):
             return False
-    was = _switches(before)
+    was = {c.name: c.state for c in before if c.kind in _SWITCHES and c.state}
     went = {"on" if was[_name(s)] == "off" else "off" for s in steps if _name(s) in was}
     asked = {way for way, how in (("on", r"\b(on|enable)\b"), ("off", r"\b(off|disable)\b")) if re.search(how, said)}
     return not went or (len(asked) == 1 and went == asked)

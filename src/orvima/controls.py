@@ -27,14 +27,20 @@ KINDS = {
     50031: "button",
 }
 _DOCUMENT = 50030
-_MENU_ITEM, _MENU = 50011, 50009
+_HOLDERS = (50003, 50004, 50016)  # a link holds its address, which nobody needs here
+_MENU_ITEM, _MENU, _LIST_ITEM, _LIST_BOX = 50011, 50009, 50007, 50003
+_OPEN = 30070  # whether a list box is unfolded: 1
 _NAME, _TYPE, _BOX, _ENABLED, _OFFSCREEN = 30005, 30003, 30001, 30010, 30022
 _TEXT = 50020
 #: What a box holds, whether it is a password, whether a switch is on, whether a row is chosen.
 _HOLDS, _SECRET, _ON, _CHOSEN = 30045, 30019, 30086, 30079
 _CAN_HOLD, _CAN_SWITCH, _CAN_CHOOSE = 30043, 30041, 30036
-_STATES = (_HOLDS, _SECRET, _ON, _CHOSEN, _CAN_HOLD, _CAN_SWITCH, _CAN_CHOOSE)
-MOST_HELD = 4000
+_LOCKED, _CAN_READ, _CAN_FOCUS = 30046, 30040, 30009
+_STATES = (
+    _HOLDS, _SECRET, _ON, _CHOSEN, _CAN_HOLD, _CAN_SWITCH, _CAN_CHOOSE, _LOCKED, _CAN_READ, _CAN_FOCUS, _OPEN,
+)
+_TEXT_PATTERN, _READ_ONLY = 10014, 40015
+MOST_HELD = 20000
 _SUBTREE = 7
 
 
@@ -76,6 +82,7 @@ def read(handle: int, *, menu_items: bool = False) -> list[Control]:
     """The named controls on show in this window, a web page's own before the browser's. Empty when unknown.
 
     `menu_items` asks for only those, and also the ones called off screen: older apps say so of an open menu.
+    The choices of an unfolded list box count as such.
     """
     if os.name != "nt" or not handle:
         return []
@@ -92,23 +99,55 @@ def read(handle: int, *, menu_items: bool = False) -> list[Control]:
         )
         wanted = auto.CreateAndCondition(kinds, on_show)
         if menu_items:
-            wanted = auto.CreatePropertyCondition(_TYPE, _MENU_ITEM)
+            choices = [auto.CreatePropertyCondition(_TYPE, kind) for kind in (_MENU_ITEM, _LIST_ITEM, _LIST_BOX)]
+            wanted = auto.CreateOrConditionFromArray(choices)
         window = auto.ElementFromHandle(handle)
         found = window.FindAllBuildCache(_SUBTREE, wanted, want)
-        rows, pages = [], []
+        rows, pages, unfolded = [], [], False
         for i in range(min(found.Length, MOST)):
             one = found.GetElement(i)
             r = one.CachedBoundingRectangle
             box = (r.left, r.top, r.right, r.bottom)
-            if one.CachedControlType == _DOCUMENT:
-                pages.append(box)
-                continue
             name = " ".join((one.CachedName or "").split())[:80]
+            if one.CachedControlType == _LIST_BOX and menu_items:
+                unfolded = unfolded or one.GetCachedPropertyValue(_OPEN) == 1
+                continue
+            if one.CachedControlType == _DOCUMENT:
+                written = _written(one)
+                if written is None:
+                    pages.append(box)  # a page to read, not one to write on
+                else:
+                    rows.append(Control(name or "Document", "text box", box, state=written))
+                continue
             if name and box[2] - box[0] > 2 and box[3] - box[1] > 2:
                 rows.append(Control(name, KINDS[one.CachedControlType], box, state=_state(one)))
     except Exception:  # noqa: BLE001 - no list, no COM, or a window that closed: the picture is still there
         return []
+    if menu_items and not unfolded:
+        rows = [c for c in rows if c.kind != KINDS[_LIST_ITEM]]
     return sorted(rows, key=lambda c: not any(_inside(c.middle, page) for page in pages))
+
+
+def _tidy(text: str) -> str:
+    """The text without the empty last line some editors always count."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").removesuffix("\n")[:MOST_HELD]
+
+
+def _written(one: Any) -> str | None:
+    """What a writing area holds, such as the page of a word processor. None when it is only for reading."""
+    try:
+        if not one.GetCachedPropertyValue(_CAN_FOCUS):
+            return None
+        if one.GetCachedPropertyValue(_CAN_HOLD) and not one.GetCachedPropertyValue(_LOCKED):
+            return _tidy(str(one.GetCachedPropertyValue(_HOLDS) or ""))
+        if not one.GetCachedPropertyValue(_CAN_READ):
+            return None
+        import comtypes.gen.UIAutomationClient as lib  # noqa: PLC0415
+
+        whole = one.GetCurrentPattern(_TEXT_PATTERN).QueryInterface(lib.IUIAutomationTextPattern).DocumentRange
+        return _tidy(whole.GetText(MOST_HELD)) if whole.GetAttributeValue(_READ_ONLY) is False else None
+    except Exception:  # noqa: BLE001 - it does not say, so it is not offered
+        return None
 
 
 def _state(one: Any) -> str:
@@ -120,7 +159,8 @@ def _state(one: Any) -> str:
         if one.GetCachedPropertyValue(_CAN_CHOOSE):
             return "on" if one.GetCachedPropertyValue(_CHOSEN) else "off"
         if one.GetCachedPropertyValue(_CAN_HOLD):
-            return str(one.GetCachedPropertyValue(_HOLDS) or "")[:MOST_HELD]
+            held = one.CachedControlType in _HOLDERS
+            return _tidy(str(one.GetCachedPropertyValue(_HOLDS) or "")) if held else ""
     except Exception:  # noqa: BLE001 - an app that does not say: its picture is looked at
         pass
     return ""
@@ -164,7 +204,8 @@ def on_screen(front: Any) -> list[Control]:
             # Some apps list an open menu's items under the window and only draw them in the menu.
             drawn = [
                 (c, box) for c in (read(layer.handle, menu_items=True) if nameless else []) for box in nameless
-                if _inside(c.box[:2], box) and _inside(c.box[2:], box) and is_at(c)
+                if _inside(c.box[:2], box) and _inside(c.box[2:], box)
+                and (c.kind == KINDS[_LIST_ITEM] or is_at(c))
             ]
             rows = [c._replace(over=tuple(b for b in over if b != box)) for c, box in drawn] + rows + own
             nameless = [] if drawn else nameless + ([layer.box] if not own else [])

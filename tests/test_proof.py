@@ -124,3 +124,35 @@ def test_both_keys_are_needed_and_the_window_must_be_the_same(monkeypatch):
 def test_what_a_box_holds_is_never_in_what_the_online_brain_is_told():
     seen = [Control("Name", "text box", BOX, state="private words")]
     assert "private" not in str(rd._brain_view({"controls": seen}))
+
+
+def keys(what):
+    return {"tool": "desktop_hotkey", "args": {"keys": what}, "result": {"ok": True}}
+
+
+def test_replacing_and_adding_are_told_apart():
+    over = [click("City"), keys("ctrl+a"), write("Pune")]
+    assert marks(over, form(city="Delhi"), form(city="Pune"))
+    assert not marks(over, form(city="Delhi"), form(city="DelhiPune"))
+    assert proof.nothing_left_out("change the city from Delhi to Pune", over, form(city="Delhi"))
+    assert not proof.nothing_left_out("write Pune in city", over, form(city="Delhi"))  # it wiped something
+    after = [click("City"), keys("ctrl+end"), write(" North")]
+    assert marks(after, form(city="Pune"), form(city="Pune North"))
+    assert not marks([click("City"), keys("ctrl+a")], form(city="Pune"), form(city="Pune"))
+    assert not marks([click("City"), keys("delete"), write("x")], form(), form(city="x"))
+
+
+def test_a_choice_from_a_list_is_read_back():
+    def meal(now):
+        return [*form(), Control("Meal", "list box", BOX, state=now)]
+
+    chose = [click("Meal"), click("Veg")]
+    assert marks(chose, meal("None"), meal("Veg"))
+    assert not marks(chose, meal("None"), meal("Fish"))
+    assert not marks([click("Meal")], meal("None"), meal("None"))
+    assert proof.nothing_left_out("choose Veg for the meal", chose, meal("None"))
+    assert not proof.nothing_left_out("choose the cheapest meal", chose, meal("None"))
+
+
+def test_a_switch_nobody_touched_must_not_have_moved():
+    assert not marks(PUNE, form(), form(city="Pune", news="on"))

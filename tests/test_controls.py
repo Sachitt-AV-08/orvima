@@ -224,3 +224,43 @@ def test_reading_works_from_any_thread_and_a_closed_window_gives_nothing():
     for t in threads:
         t.join(10)
     assert out == [[], [], []]
+
+
+class _Thing:
+    """What Windows answers about one control."""
+
+    def __init__(self, kind, **props):
+        self.CachedControlType, self._props = kind, props
+
+    def GetCachedPropertyValue(self, prop):  # noqa: N802
+        return self._props.get({v: k for k, v in vars(controls).items() if isinstance(v, int)}[prop], False)
+
+
+def test_a_writing_area_is_a_box_and_a_page_to_read_is_not():
+    page = _Thing(controls._DOCUMENT, _CAN_FOCUS=True, _CAN_HOLD=True, _HOLDS="Dear Anu\r\nbye\r")
+    assert controls._written(page) == "Dear Anu\nbye"
+    assert controls._written(_Thing(controls._DOCUMENT, _CAN_FOCUS=True, _CAN_HOLD=True, _LOCKED=True)) is None
+    assert controls._written(_Thing(controls._DOCUMENT)) is None
+
+
+def test_a_password_and_a_link_never_give_what_they_hold():
+    assert controls._state(_Thing(50004, _SECRET=True, _CAN_HOLD=True, _HOLDS="hush")) == "(hidden)"
+    assert controls._state(_Thing(50005, _CAN_HOLD=True, _HOLDS="https://example.com")) == ""
+    assert controls._state(_Thing(50004, _CAN_HOLD=True, _HOLDS="Pune")) == "Pune"
+    assert controls._state(_Thing(50002, _CAN_SWITCH=True, _ON=1)) == "on"
+
+
+def test_the_choices_of_an_open_list_are_offered_though_it_lies_on_top(monkeypatch):
+    fish = Control("Fish", "list item", (10, 60, 40, 80))
+    outside = Control("Elsewhere", "list item", (10, 400, 40, 420))
+    meal = Control("Meal", "list box", (0, 20, 90, 40))
+
+    def read(at, menu_items=False):
+        return ([fish, outside] if menu_items else [meal]) if at == 1 else []
+
+    layer = window_only.Layer
+    monkeypatch.setattr(window_only, "layers", lambda _f: [
+        layer((0, 0, 500, 500), True, 1), layer((0, 50, 90, 100), True, 2),
+    ])
+    monkeypatch.setattr(controls, "read", read)
+    assert [c.name for c in controls.on_screen(object())] == ["Fish", "Meal"]
