@@ -29,6 +29,7 @@ class Layer(NamedTuple):
 
     box: Box
     ours: bool
+    handle: int = 0  # 0 when a click goes through it, or it is not known
 
 
 def whole_screen_allowed() -> bool:
@@ -84,7 +85,8 @@ def _windows_layers(front: int) -> list[Layer]:
         if dwm.DwmGetWindowAttribute(handle, BOUNDS, ctypes.byref(r), ctypes.sizeof(r)):
             raise OSError("cannot tell where a window is")
         if r.right > r.left and r.bottom > r.top:
-            found.append(Layer((r.left, r.top, r.right, r.bottom), bool(ours)))
+            through = u32.GetWindowLongW(handle, EXSTYLE) & CLICK_THROUGH
+            found.append(Layer((r.left, r.top, r.right, r.bottom), bool(ours), 0 if through else int(handle)))
         return True
 
     # An error inside the callback does not come out, so check that the walk got to the end.
@@ -121,7 +123,7 @@ def only(picture: Any, stack: list[Layer]) -> Any:
     from PIL import Image  # noqa: PLC0415
 
     shown = Image.new("RGB", picture.size)
-    for box, ours in stack:
+    for box, ours, *_ in stack:
         left, top = max(0, box[0]), max(0, box[1])
         right, bottom = min(picture.width, box[2]), min(picture.height, box[3])
         if right <= left or bottom <= top:

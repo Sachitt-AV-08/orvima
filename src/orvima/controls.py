@@ -13,9 +13,13 @@ import os
 import threading
 from typing import Any, NamedTuple
 
+from . import window_only
+
 #: A window that does not answer Windows for this long is left to its picture.
 WAIT_MS = 700
 MOST = 400
+#: A window with this many menus and boxes over it is read from the top down to here.
+DEEPEST = 6
 #: Control type ids of UI Automation, and what a person calls them.
 KINDS = {
     50000: "button", 50002: "checkbox", 50003: "list box", 50004: "text box", 50005: "link", 50007: "list item",
@@ -23,6 +27,7 @@ KINDS = {
     50031: "button",
 }
 _DOCUMENT = 50030
+_MENU_ITEM, _MENU = 50011, 50009
 _NAME, _TYPE, _BOX, _ENABLED, _OFFSCREEN = 30005, 30003, 30001, 30010, 30022
 _SUBTREE = 7
 
@@ -31,6 +36,7 @@ class Control(NamedTuple):
     name: str
     kind: str
     box: tuple[int, int, int, int]  # left, top, right, bottom, in pixels of the screen
+    over: tuple[tuple[int, int, int, int], ...] = ()  # what lies on top of its window
 
     @property
     def middle(self) -> tuple[int, int]:
@@ -59,8 +65,11 @@ def _automation() -> Any:
     return _mine.auto
 
 
-def read(handle: int) -> list[Control]:
-    """The named controls on show in this window, a web page's own before the browser's. Empty when unknown."""
+def read(handle: int, *, menu_items: bool = False) -> list[Control]:
+    """The named controls on show in this window, a web page's own before the browser's. Empty when unknown.
+
+    `menu_items` asks for only those, and also the ones called off screen: older apps say so of an open menu.
+    """
     if os.name != "nt" or not handle:
         return []
     try:
@@ -74,8 +83,11 @@ def read(handle: int) -> list[Control]:
         on_show = auto.CreateAndCondition(
             auto.CreatePropertyCondition(_OFFSCREEN, False), auto.CreatePropertyCondition(_ENABLED, True)
         )
+        wanted = auto.CreateAndCondition(kinds, on_show)
+        if menu_items:
+            wanted = auto.CreatePropertyCondition(_TYPE, _MENU_ITEM)
         window = auto.ElementFromHandle(handle)
-        found = window.FindAllBuildCache(_SUBTREE, auto.CreateAndCondition(kinds, on_show), want)
+        found = window.FindAllBuildCache(_SUBTREE, wanted, want)
         rows, pages = [], []
         for i in range(min(found.Length, MOST)):
             one = found.GetElement(i)
@@ -90,6 +102,47 @@ def read(handle: int) -> list[Control]:
     except Exception:  # noqa: BLE001 - no list, no COM, or a window that closed: the picture is still there
         return []
     return sorted(rows, key=lambda c: not any(_inside(c.middle, page) for page in pages))
+
+
+def on_screen(front: Any) -> list[Control]:
+    """The controls that can be reached now: an open menu or box first, and nothing that lies under one."""
+    if front is None:
+        return []
+    try:
+        stack = [layer for layer in window_only.layers(front) if layer.handle]
+    except Exception:  # noqa: BLE001 - without knowing what covers what, a name could be of something hidden
+        return []
+    rows: list[Control] = []
+    above: list[Any] = []
+    nameless: list[tuple[int, int, int, int]] = []  # menus on top that list nothing themselves
+    read_so_far = 0
+    for layer in reversed(stack):
+        if layer.ours and read_so_far < DEEPEST:
+            read_so_far += 1
+            over = tuple(o.box for o in above)
+            own = [c._replace(over=over) for c in read(layer.handle) if not any(_inside(c.middle, box) for box in over)]
+            # Some apps list an open menu's items under the window and only draw them in the menu.
+            drawn = [
+                (c, box) for c in (read(layer.handle, menu_items=True) if nameless else []) for box in nameless
+                if _inside(c.box[:2], box) and _inside(c.box[2:], box) and is_at(c)
+            ]
+            rows = [c._replace(over=tuple(b for b in over if b != box)) for c, box in drawn] + rows + own
+            nameless = [] if drawn else nameless + ([layer.box] if not own else [])
+        above.append(layer)
+    return rows
+
+
+def is_at(control: Control) -> bool:
+    """Whether Windows finds this menu item, or the menu it is in, at its own middle."""
+    try:
+        from ctypes.wintypes import POINT  # noqa: PLC0415
+
+        there = _automation().ElementFromPoint(POINT(*control.middle))
+        kind = there.CurrentControlType
+        name = " ".join((there.CurrentName or "").split())[:80]
+        return kind == _MENU or (kind == _MENU_ITEM and name == control.name)
+    except Exception:  # noqa: BLE001 - not known, so not offered
+        return False
 
 
 def _inside(point: tuple[float, float], box: tuple[int, int, int, int]) -> bool:
@@ -119,5 +172,5 @@ def find(name: str, controls: list[Control]) -> tuple[Control | None, str]:
 
 def under(point: tuple[float, float], controls: list[Control]) -> Control | None:
     """The smallest control at this point."""
-    here = [c for c in controls if _inside(point, c.box)]
+    here = [c for c in controls if _inside(point, c.box) and not any(_inside(point, box) for box in c.over)]
     return min(here, key=lambda c: (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]), default=None)

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orvima import controls, front_window
+from orvima import controls, front_window, window_only
 from orvima import remote_desktop as rd
 from orvima.controls import Control
 
@@ -55,7 +55,7 @@ def test_a_wrong_label_cannot_hide_a_delete_button():
     assert args["target_label"] == "the gear icon"
 
 
-def _run(monkeypatch, steps, gate=None, seen=SEEN, picture="", pictures=None):
+def _run(monkeypatch, steps, *, gate=None, seen=SEEN, picture="", pictures=None, control=None):
     clicked, asked = [], []
     snap = {"ok": True, "controls": seen, "screen_text": "", "screenshot_b64": picture, "scale_x": 1.0, "scale_y": 1.0}
     monkeypatch.setattr(rd, "desktop_snapshot", lambda *_a, **_k: dict(snap))
@@ -72,6 +72,7 @@ def _run(monkeypatch, steps, gate=None, seen=SEEN, picture="", pictures=None):
 
     done = rd.run_remote_brain_goal(
         "local:desktop", "tidy my notes", planner=SimpleNamespace(decide=decide), gate=gate, max_steps=5,
+        control=control,
     )
     return clicked, asked, done
 
@@ -82,6 +83,30 @@ def test_the_loop_clicks_the_named_button_and_the_brain_was_shown_the_names(monk
     )
     assert clicked == [(250, 120)] and done["ok"]
     assert '"&Save" button' in asked[0][-1]["result"]["items"]
+
+
+def _live_run(monkeypatch, on_screen):
+    monkeypatch.setattr(controls, "on_screen", on_screen)
+    monkeypatch.setattr(rd, "APPEAR_SECONDS", 0.05)
+    monkeypatch.setattr(rd, "_screen_moved", lambda *_a: True)  # the menu is new, so the picture differs
+    control = SimpleNamespace(
+        stopped=False, home=None, stop=lambda: None, until_clear=lambda: False, whole_goal=lambda: "g",
+        interrupted=lambda: False,
+        did=lambda *_a, **_k: None, pause=lambda *_a: None,
+    )
+    monkeypatch.setattr(rd, "_types_into_own_window", lambda *_a: False)
+    plan = {"tool": "desktop_click", "args": {"name": "Save"},
+            "then": [{"tool": "desktop_click", "args": {"name": "Time/Date"}}]}
+    return _run(monkeypatch, [plan, {"done": True}], control=control)[0]
+
+
+def test_a_planned_click_finds_a_name_in_the_menu_that_just_opened(monkeypatch):
+    item = Control("Time/Date", "menu item", (10, 40, 110, 60))
+    assert _live_run(monkeypatch, lambda _front: [item, *SEEN]) == [(250, 120), (60, 50)]
+
+
+def test_a_planned_click_is_dropped_when_its_menu_never_came(monkeypatch):
+    assert _live_run(monkeypatch, lambda _front: SEEN) == [(250, 120)]
 
 
 def test_a_missing_name_is_told_to_the_brain_and_nothing_is_pressed(monkeypatch):
@@ -108,6 +133,54 @@ def test_a_name_alone_never_clicks_without_the_loop(monkeypatch):
     assert rd.desktop_click(name="Save")["ok"] is False
 
 
+def _stack(monkeypatch, *layers):
+    names = {1: [SAVE, DELETE], 2: [Control("Delete all", "menu item", (180, 90, 310, 120))]}
+    monkeypatch.setattr(controls, "read", lambda handle, **_: names.get(handle, []))
+    monkeypatch.setattr(window_only, "layers", lambda _front: list(layers))
+    monkeypatch.setattr(controls, "is_at", lambda _c: False)
+    return controls.on_screen(front_window.Window(1, 1, "Notes"))
+
+
+BASE = window_only.Layer((0, 0, 600, 400), True, 1)
+
+
+def test_an_open_menu_is_read_and_what_it_covers_is_not(monkeypatch):
+    seen = _stack(monkeypatch, BASE, window_only.Layer((170, 80, 315, 200), True, 2))
+    assert [c.name for c in seen] == ["Delete all", "Delete"]
+
+
+def test_a_click_in_a_menu_never_gets_the_name_of_what_is_behind_it(monkeypatch):
+    big = Control("Text editor", "text box", (0, 0, 600, 400))
+    monkeypatch.setattr(controls, "read", lambda at, menu_items=False: [big] if at == 1 and not menu_items else [])
+    menu = window_only.Layer((20, 20, 200, 180), True, 2)
+    monkeypatch.setattr(window_only, "layers", lambda _front: [BASE, menu])
+    seen = controls.on_screen(front_window.Window(1, 1, "Notes"))
+    assert controls.under((100, 100), seen) is None and controls.under((400, 300), seen).name == "Text editor"
+    assert rd._aim({"x": 100, "y": 100, "target_label": "Erase"}, {"controls": seen})[0]["target_label"] == "Erase"
+
+
+def test_menu_items_listed_under_the_window_are_kept_when_windows_finds_them_there(monkeypatch):
+    item = Control("Time/Date", "menu item", (180, 90, 310, 120))
+    behind = Control("View", "menu item", (180, 125, 310, 150))
+    monkeypatch.setattr(
+        controls, "read",
+        lambda handle, menu_items=False: ([item, behind] if menu_items else [SAVE]) if handle == 1 else [],
+    )
+    monkeypatch.setattr(controls, "is_at", lambda c: c.name == "Time/Date")
+    menu = window_only.Layer((170, 80, 315, 200), True, 2)
+    monkeypatch.setattr(window_only, "layers", lambda _front: [BASE, menu])
+    seen = controls.on_screen(front_window.Window(1, 1, "Notes"))
+    assert [c.name for c in seen] == ["Time/Date"] and controls.under((200, 100), seen).name == "Time/Date"
+    stranger = window_only.Layer((170, 80, 315, 200), False, 2)
+    monkeypatch.setattr(window_only, "layers", lambda _front: [BASE, stranger])
+    assert controls.on_screen(front_window.Window(1, 1, "Notes")) == []
+
+
+def test_another_window_on_top_hides_names_but_a_shadow_does_not(monkeypatch):
+    assert _stack(monkeypatch, BASE, window_only.Layer((0, 0, 600, 400), False, 9)) == []
+    assert len(_stack(monkeypatch, BASE, window_only.Layer((0, 0, 600, 400), True, 0))) == 2
+
+
 MANY = [*SEEN, *(Control(f"Page {i}", "tab", (i * 50, 0, i * 50 + 40, 20)) for i in range(4))]
 
 
@@ -127,6 +200,13 @@ def test_a_brain_that_wants_to_see_gets_the_picture(monkeypatch):
     _run(monkeypatch, [{"tool": "desktop_snapshot", "args": {}}, {"done": True}], seen=MANY, picture="aGk=",
          pictures=pictures)
     assert pictures == [False, True]
+
+
+def test_saying_the_same_step_again_makes_it_look(monkeypatch):
+    pictures = []
+    again = {"tool": "desktop_click", "args": {"name": "Save"}}
+    clicked, _, _ = _run(monkeypatch, [again, again, {"done": True}], seen=MANY, picture="aGk=", pictures=pictures)
+    assert clicked == [(250, 120)] and pictures == [False, False, True]
 
 
 def test_a_window_with_few_names_is_always_seen(monkeypatch):

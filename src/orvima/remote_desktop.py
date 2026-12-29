@@ -770,7 +770,7 @@ def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
     front = front_window.front_window() if peer_id in ("local", "local:desktop") else None
     home = TALKING_FROM.get()
     hidden = frame.get("empty") or front is None or (home and home.handle == front.handle)
-    listed = [] if hidden else controls.read(front.handle)
+    listed = [] if hidden else controls.on_screen(front)
     w = int(frame.get("width") or 1920)
     h = int(frame.get("height") or 1080)
     sw = int(frame.get("stream_width") or w)
@@ -1135,12 +1135,33 @@ def _told_no_picture(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return history
 
 
+#: How long a menu or box gets to appear before a name in it counts as missing.
+APPEAR_SECONDS = 0.6
+
+
+def _by_name(args: dict[str, Any]) -> str:
+    """The name a click gives instead of a place, if it does."""
+    placed = args.get("x") is not None and args.get("y") is not None
+    return str(args.get("name") or ("" if placed else args.get("target_label")) or "").strip()
+
+
+def _names_now(args: dict[str, Any], snap: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """The same look with the names that are on the screen at this moment, and whether the wanted one is there."""
+    until = time.monotonic() + APPEAR_SECONDS
+    while True:
+        listed = controls.on_screen(front_window.front_window())
+        there = controls.find(_by_name(args), listed)[0] is not None
+        if there or time.monotonic() > until:
+            return {**snap, "controls": listed}, there
+        time.sleep(0.05)
+
+
 def _aim(args: dict[str, Any], snap: dict[str, Any]) -> tuple[dict[str, Any], str]:
     """A click as a place in the picture, with the name Windows gives what is there. Else why it cannot be."""
     listed = snap.get("controls") or []
     sx, sy = float(snap.get("scale_x") or 1.0), float(snap.get("scale_y") or 1.0)
     placed = args.get("x") is not None and args.get("y") is not None
-    name = str(args.get("name") or ("" if placed else args.get("target_label")) or "").strip()
+    name = _by_name(args)
     args = {k: v for k, v in args.items() if k != "name"}
     if name:
         found, why = controls.find(name, listed)
@@ -1335,6 +1356,7 @@ def run_remote_brain_goal(
 
     queued: list[dict[str, Any]] = []  # steps the brain was already sure of
     show = False  # the next decision needs the picture, not only the names
+    last_said: Any = None
     for step in range(first_step, max_steps + 1):
         reason = interrupt.check_interrupted() if drives_this_pc else None
         if doing.halted():
@@ -1396,7 +1418,14 @@ def run_remote_brain_goal(
             snap, looked_at = _look(pid, history)
             continue
         if not from_queue:
-            show = decision.get("tool") == "desktop_snapshot"
+            # The same step again means the last one did not do what it thought, so it should look.
+            said = (decision.get("tool"), decision.get("args"))
+            show = decision.get("tool") == "desktop_snapshot" or (by_name and said == last_said)
+            last_said = said
+            if by_name and show and decision.get("tool") != "desktop_snapshot":
+                queued = []
+                snap, looked_at = _look(pid, history)
+                continue
             queued = list(decision.get("then") or []) if control is not None else []
 
         if decision.get("done"):
@@ -1410,7 +1439,11 @@ def run_remote_brain_goal(
 
         tool_name = str(decision.get("tool", ""))
         args = dict(decision.get("args") or {})
+        found_now = False
         if approved is None and tool_name == "desktop_click":
+            if from_queue and drives_this_pc and _by_name(args) and snap.get("controls"):
+                # The step before may have opened the menu this name is in.
+                snap, found_now = _names_now(args, snap)
             args, unknown = _aim(args, snap)
             decision = {**decision, "args": args}  # what is asked about is what will be clicked
             if unknown:
@@ -1433,7 +1466,7 @@ def run_remote_brain_goal(
             continue
         elif drives_this_pc and tool_name in front_window.AIMED_TOOLS and front_window.approval_page_in_front():
             return {"ok": False, "error": APPROVAL_PAGE_REFUSED, "steps": step, "history": steps_log}
-        elif from_queue and tool_name == "desktop_click" and _screen_moved(snap, _glance(pid), args):
+        elif from_queue and tool_name == "desktop_click" and not found_now and _screen_moved(snap, _glance(pid), args):
             # The step before changed what is there, so this click has lost its target.
             queued = []
             snap, looked_at = _look(pid, history)

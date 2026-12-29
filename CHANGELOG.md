@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The safety check reads what a button is really called, not what the AI says it is called
+- Items in an open menu are found by name, and a click in a menu is never judged by what lies behind it
 
 ## [0.4.0] - 2026-12-26
 
