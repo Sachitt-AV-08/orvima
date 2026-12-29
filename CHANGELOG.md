@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nila goes to online meetings by itself (Google Meet, Teams, Zoom) through your own Vexa server: from a link, at a time,
   or from your calendar. It tells the room first and leaves when anyone writes "stop"
+- On Windows, Orvima clicks buttons by the name Windows gives them. When a window has enough names, steps are decided
+  without a picture, which is faster, and the picture is always looked at before it says a job is done
+- Kilo's `particle-1` as a second free model that can see, for when Google is at its limit
+
+### Fixed
+- The safety check reads what a button is really called, not what the AI says it is called
 
 ## [0.4.0] - 2026-12-26
 

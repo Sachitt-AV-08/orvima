@@ -33,7 +33,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote_plus, unquote_plus
 
-from . import device_approvals, doing, front_window, guide, overlay, phone_door, screen_draw, window_only
+from . import controls, device_approvals, doing, front_window, guide, overlay, phone_door, screen_draw, window_only
 from .api_access import APPROVAL_PAGE_REFUSED
 from .instant_grammar import BROWSERS, SEARCH
 
@@ -122,7 +122,8 @@ _DESKTOP_BRAIN_PROMPT = (
     "at it, with a short label, and can say a line. Use it when they ask where something is, what it means or how it "
     "is done. It never clicks. screen_draw draws lines. "
     "Set submit to true on desktop_type only when the goal needs Enter pressed. "
-    "Every desktop_click must include target_label: the exact visible text of the control at x,y "
+    "Elements lists what can be pressed. Click those by name, desktop_click(name='Save'), without x and y: that "
+    "never misses. For anything else give x and y and target_label: the exact visible text of the control there "
     "(or a short description of an icon). Never guess it; clicks without it wait for a human. "
     "Read the notes, file or page a value comes from before you fill it in; never make a value up. "
     "After typing, sending, saving or submitting, look at the next screenshot. Say it worked only if the screen "
@@ -762,21 +763,14 @@ def peer_input(peer_id: str, action: str, params: dict[str, Any] | None = None) 
 
 
 def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
-    """Capture the window in front and read its text. The rest of the screen is black."""
+    """Capture the window in front and list what can be pressed in it. The rest of the screen is black."""
     frame = peer_frame(peer_id, max_width=1280, only_window=True)
     if not frame.get("ok"):
         return frame
-    ocr_text = ""
-    try:
-        from PIL import Image
-
-        from . import vision
-
-        img = Image.open(io.BytesIO(frame["bytes"]))
-        if hasattr(vision, "_ocr_image"):
-            ocr_text = str(vision._ocr_image(img))[:1200]
-    except Exception:
-        pass
+    front = front_window.front_window() if peer_id in ("local", "local:desktop") else None
+    home = TALKING_FROM.get()
+    hidden = frame.get("empty") or front is None or (home and home.handle == front.handle)
+    listed = [] if hidden else controls.read(front.handle)
     w = int(frame.get("width") or 1920)
     h = int(frame.get("height") or 1080)
     sw = int(frame.get("stream_width") or w)
@@ -792,23 +786,28 @@ def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
         "scale_x": (w / sw) if sw > 0 else 1.0,
         "scale_y": (h / sh) if sh > 0 else 1.0,
         "items": [f"screen {w}x{h}"],
-        "screen_text": frame.get("empty") or ocr_text or "Desktop frame ready.",
+        "controls": listed,
+        "screen_text": frame.get("empty") or "Desktop frame ready.",
         "screenshot_b64": frame.get("b64", ""),
     }
 
 
 def desktop_click(
-    x: int,
-    y: int,
+    x: int | None = None,
+    y: int | None = None,
     button: str = "left",
     double: bool = False,
     peer_id: str = "local:desktop",
     target_label: str = "",
+    name: str = "",
 ) -> dict:
-    """Click the point (x, y) on the connected desktop peer.
+    """Click a control by its `name`, or the point (x, y), on the connected desktop peer.
 
-    `target_label` says what is being clicked; without it a human is asked first.
+    `target_label` says what is at x, y; without it a human is asked first.
     """
+    if x is None or y is None:
+        # Only the loop turns a name into a place, because the check has to see which control it is.
+        return {"ok": False, "error": "Give x and y." if not name else f"{name[:60]!r} was not looked up."}
     action = "dblclick" if double else ("rightclick" if button == "right" else "click")
     return peer_input(peer_id, action, {"x": x, "y": y, "button": button, "double": double})
 
@@ -1106,7 +1105,7 @@ def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
         "ok": True,
         "device": snap.get("device", ""),
         "window": f"window in front: {snap['front_title']}" if snap.get("front_title") else "",
-        "items": [],
+        "items": [c.said() for c in snap.get("controls") or []],
         "screen_text": snap.get("screen_text", ""),
     }
 
@@ -1120,6 +1119,43 @@ def _title(front: front_window.Window | None) -> str:
 def _glance(pid: str) -> dict[str, Any]:
     """The screen as it is now, without the slow reading of its text."""
     return {"screenshot_b64": peer_frame(pid, max_width=1280, only_window=True).get("b64", "")}
+
+
+#: With this many named controls, a window can be worked by name. Fewer is a game, a drawing or a video.
+ENOUGH_NAMES = 6
+_NO_PICTURE = "No picture this time, only the names. If you need to see or read the screen, use desktop_snapshot."
+
+
+def _told_no_picture(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The same history, with its newest look saying that no picture comes with it."""
+    for i in range(len(history) - 1, -1, -1):
+        row = history[i]
+        if row.get("tool") == "desktop_snapshot" and (row.get("result") or {}).get("ok"):
+            return [*history[:i], {**row, "result": {**row["result"], "screen_text": _NO_PICTURE}}, *history[i + 1:]]
+    return history
+
+
+def _aim(args: dict[str, Any], snap: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """A click as a place in the picture, with the name Windows gives what is there. Else why it cannot be."""
+    listed = snap.get("controls") or []
+    sx, sy = float(snap.get("scale_x") or 1.0), float(snap.get("scale_y") or 1.0)
+    placed = args.get("x") is not None and args.get("y") is not None
+    name = str(args.get("name") or ("" if placed else args.get("target_label")) or "").strip()
+    args = {k: v for k, v in args.items() if k != "name"}
+    if name:
+        found, why = controls.find(name, listed)
+        if found is not None:
+            x, y = found.middle
+            return {**args, "x": round(x / sx), "y": round(y / sy), "target_label": found.name}, ""
+        if not placed:
+            return {**args, "target_label": name}, why
+        args.setdefault("target_label", name)
+    try:
+        there = controls.under((float(args["x"]) * sx, float(args["y"]) * sy), listed)
+    except (KeyError, TypeError, ValueError):
+        return args, "Give the name of what to click, or x and y."
+    # The app says what its button is called, not the model: "OK" on a Delete button is a Delete.
+    return ({**args, "target_label": there.name} if there else args), ""
 
 
 def _types_into_own_window(control: Any, looked_at: front_window.Window | None, tool: str) -> bool:
@@ -1298,6 +1334,7 @@ def run_remote_brain_goal(
         history.append({"kind": "tool", **look})
 
     queued: list[dict[str, Any]] = []  # steps the brain was already sure of
+    show = False  # the next decision needs the picture, not only the names
     for step in range(first_step, max_steps + 1):
         reason = interrupt.check_interrupted() if drives_this_pc else None
         if doing.halted():
@@ -1330,11 +1367,14 @@ def run_remote_brain_goal(
             goal = control.whole_goal()
         img_b64 = snap.get("screenshot_b64") or None
         from_queue = bool(queued)
+        by_name = bool(img_b64) and not show and len(snap.get("controls") or []) >= ENOUGH_NAMES
+        if by_name:
+            img_b64 = None  # names alone are answered several times faster, and by models that cannot see
         try:
             try:
                 decision = (
                     approved or (queued.pop(0) if queued else None)
-                    or active_planner.decide(goal, history, image_b64=img_b64)
+                    or active_planner.decide(goal, _told_no_picture(history) if by_name else history, image_b64=img_b64)
                 )
             except TypeError:
                 decision = active_planner.decide(goal, history)
@@ -1351,7 +1391,12 @@ def run_remote_brain_goal(
 
         if control is not None and control.interrupted():
             continue  # decided before it heard you
+        if by_name and decision.get("done"):
+            show = True  # never finished, or given up, on names alone
+            snap, looked_at = _look(pid, history)
+            continue
         if not from_queue:
+            show = decision.get("tool") == "desktop_snapshot"
             queued = list(decision.get("then") or []) if control is not None else []
 
         if decision.get("done"):
@@ -1365,6 +1410,16 @@ def run_remote_brain_goal(
 
         tool_name = str(decision.get("tool", ""))
         args = dict(decision.get("args") or {})
+        if approved is None and tool_name == "desktop_click":
+            args, unknown = _aim(args, snap)
+            decision = {**decision, "args": args}  # what is asked about is what will be clicked
+            if unknown:
+                entry = {"step": step, "tool": tool_name, "args": args, "result": {"ok": False, "error": unknown}}
+                steps_log.append(entry)
+                history.append({"kind": "tool", **entry})
+                queued, show = [], True
+                snap, looked_at = _look(pid, history)
+                continue
         if approved is not None:
             approved = None
         elif drives_this_pc and tool_name in front_window.AIMED_TOOLS and _front_changed(looked_at):

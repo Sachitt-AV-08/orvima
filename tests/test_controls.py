@@ -1,0 +1,146 @@
+"""Clicking by the name Windows gives a button, instead of guessing where it is in a picture."""
+from __future__ import annotations
+
+import os
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+from orvima import controls, front_window
+from orvima import remote_desktop as rd
+from orvima.controls import Control
+
+SAVE = Control("&Save", "button", (200, 100, 300, 140))
+DELETE = Control("Delete", "button", (320, 100, 420, 140))
+ROW = Control("Asha, two new messages", "list item", (0, 200, 600, 260))
+LINK = Control("Asha", "link", (20, 210, 80, 250))
+SEEN = [SAVE, DELETE, ROW, LINK]
+
+
+def test_a_name_finds_its_button_however_it_is_written():
+    assert controls.find("save", SEEN)[0] is SAVE
+    assert controls.find("Asha, two", SEEN)[0] is ROW
+    assert controls.find("Save button", SEEN)[0] is SAVE
+    assert controls.find('"Asha" link', SEEN)[0] is LINK
+
+
+def test_two_with_one_name_are_never_guessed_between():
+    twin = Control("Delete", "button", (320, 300, 420, 340))
+    found, why = controls.find("Delete", [*SEEN, twin])
+    assert found is None and "2 things" in why
+    inside = Control("Delete", "link", (330, 105, 410, 135))
+    assert controls.find("Delete", [*SEEN, inside])[0] is DELETE  # the link that fills the button
+
+
+@pytest.mark.parametrize("name", ["", "Buy", "Sa"])
+def test_a_name_that_is_not_there_is_not_clicked(name):
+    assert controls.find(name, SEEN)[0] is None
+
+
+def test_the_place_is_given_in_the_picture_and_the_name_comes_from_the_app():
+    snap = {"controls": SEEN, "scale_x": 2.0, "scale_y": 2.0}
+    args, why = rd._aim({"name": "Save", "target_label": "Cancel"}, snap)
+    assert (args, why) == ({"x": 125, "y": 60, "target_label": "&Save"}, "")
+
+
+def test_a_label_without_a_place_is_a_name():
+    assert rd._aim({"target_label": "Save"}, {"controls": SEEN})[0] == {"x": 250, "y": 120, "target_label": "&Save"}
+
+
+def test_a_wrong_label_cannot_hide_a_delete_button():
+    args, _ = rd._aim({"x": 370, "y": 120, "target_label": "OK"}, {"controls": SEEN})
+    assert args["target_label"] == "Delete"
+    args, _ = rd._aim({"x": 900, "y": 900, "target_label": "the gear icon"}, {"controls": SEEN})
+    assert args["target_label"] == "the gear icon"
+
+
+def _run(monkeypatch, steps, gate=None, seen=SEEN, picture="", pictures=None):
+    clicked, asked = [], []
+    snap = {"ok": True, "controls": seen, "screen_text": "", "screenshot_b64": picture, "scale_x": 1.0, "scale_y": 1.0}
+    monkeypatch.setattr(rd, "desktop_snapshot", lambda *_a, **_k: dict(snap))
+    monkeypatch.setattr(front_window, "front_window", lambda: front_window.Window(1, 1, "Notes"))
+    monkeypatch.setattr(rd, "peer_input", lambda _p, _a, at: clicked.append((at["x"], at["y"])) or {"ok": True})
+    monkeypatch.setattr(rd._UserInterruptMonitor, "check_interrupted", lambda *_a, **_k: None)
+    left = iter(steps)
+
+    def decide(_goal, history, image_b64=None):
+        asked.append([dict(h) for h in history])
+        if pictures is not None:
+            pictures.append(bool(image_b64))
+        return next(left)
+
+    done = rd.run_remote_brain_goal(
+        "local:desktop", "tidy my notes", planner=SimpleNamespace(decide=decide), gate=gate, max_steps=5,
+    )
+    return clicked, asked, done
+
+
+def test_the_loop_clicks_the_named_button_and_the_brain_was_shown_the_names(monkeypatch):
+    clicked, asked, done = _run(
+        monkeypatch, [{"tool": "desktop_click", "args": {"name": "Save"}}, {"done": True, "summary": "Saved."}],
+    )
+    assert clicked == [(250, 120)] and done["ok"]
+    assert '"&Save" button' in asked[0][-1]["result"]["items"]
+
+
+def test_a_missing_name_is_told_to_the_brain_and_nothing_is_pressed(monkeypatch):
+    clicked, asked, _ = _run(monkeypatch, [{"tool": "desktop_click", "args": {"name": "Buy"}}, {"done": True}])
+    assert clicked == [] and any("Buy" in str(h["result"].get("error")) for h in asked[1])
+
+
+def test_the_check_is_asked_about_the_real_name(monkeypatch):
+    judged = []
+
+    def check(tool, args, **_):
+        judged.append(args["target_label"])
+        return SimpleNamespace(allowed=True)
+
+    _run(
+        monkeypatch, [{"tool": "desktop_click", "args": {"x": 370, "y": 120, "target_label": "OK"}}, {"done": True}],
+        gate=SimpleNamespace(check=check),
+    )
+    assert judged == ["Delete"]
+
+
+def test_a_name_alone_never_clicks_without_the_loop(monkeypatch):
+    monkeypatch.setattr(rd, "peer_input", lambda *_a: pytest.fail("clicked"))
+    assert rd.desktop_click(name="Save")["ok"] is False
+
+
+MANY = [*SEEN, *(Control(f"Page {i}", "tab", (i * 50, 0, i * 50 + 40, 20)) for i in range(4))]
+
+
+def test_names_are_enough_to_click_but_not_to_say_it_is_done(monkeypatch):
+    pictures = []
+    clicked, asked, done = _run(
+        monkeypatch,
+        [{"tool": "desktop_click", "args": {"name": "Save"}}, {"done": True}, {"done": True, "summary": "Saved."}],
+        seen=MANY, picture="aGk=", pictures=pictures,
+    )
+    assert clicked == [(250, 120)] and pictures == [False, False, True] and done["summary"] == "Saved."
+    assert "No picture" in asked[0][-1]["result"]["screen_text"]
+
+
+def test_a_brain_that_wants_to_see_gets_the_picture(monkeypatch):
+    pictures = []
+    _run(monkeypatch, [{"tool": "desktop_snapshot", "args": {}}, {"done": True}], seen=MANY, picture="aGk=",
+         pictures=pictures)
+    assert pictures == [False, True]
+
+
+def test_a_window_with_few_names_is_always_seen(monkeypatch):
+    pictures = []
+    _run(monkeypatch, [{"done": True}], picture="aGk=", pictures=pictures)
+    assert pictures == [True]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the list is kept by Windows")
+def test_reading_works_from_any_thread_and_a_closed_window_gives_nothing():
+    out = []
+    threads = [threading.Thread(target=lambda: out.append(controls.read(0x7FFFFFF0))) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert out == [[], [], []]

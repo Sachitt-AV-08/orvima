@@ -88,6 +88,8 @@ SERVICES: tuple[Service, ...] = (
         (
             ("nvidia/nemotron-3-ultra-550b-a55b:free", False, 3.0),
             ("nvidia/nemotron-3.5-super-vl:free", True, 3.0),
+            # Slow, but it aimed right on 29 December 2026 while the one above was down.
+            ("particle-ai/particle-1:free", True, 10.0),
             ("kilo-auto/free", False, 3.0),
         ),
         "https://app.kilo.ai",
