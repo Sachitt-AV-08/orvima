@@ -19,13 +19,13 @@ from __future__ import annotations
 import os
 import sqlite3
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from statistics import median
 from typing import Any, NamedTuple
 
-from . import work_record
+from . import lessons, work_record
 
 #: An AI is judged from this many steps on. Before that everything stays as it was.
 ENOUGH = 5
@@ -70,6 +70,8 @@ class _Notes:
         self.picture = False
         self.seconds: float | None = None
         self.app = ""
+        self.signs = lessons.Signs()
+        self.given: set[str] = set()
 
     def add(self, step: str, name: str, fits: bool) -> None:
         if self.brain:
@@ -103,9 +105,10 @@ def learn(on: bool) -> None:
 def forget() -> int:
     """Delete every note and keep the jobs."""
     with work_record._open() as db:
-        gone = db.execute("DELETE FROM notes").rowcount
+        gone = sum(db.execute(f"DELETE FROM {table}").rowcount for table in work_record.LEARNED)  # noqa: S608
         db.execute("VACUUM")  # deleted means gone from the file too
     _known.clear()
+    lessons._known.clear()
     return gone
 
 
@@ -135,9 +138,13 @@ def taking(job: str) -> Iterator[None]:
     finally:
         _TAKING.reset(before)
         if notes and notes.rows:
-            work_record._quietly("write what was learned", lambda db: db.executemany(
-                "INSERT INTO notes (job, at, app, step, name, picture, brain, seconds, fits) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", notes.rows))
+            def write(db: sqlite3.Connection) -> None:
+                db.executemany(
+                    "INSERT INTO notes (job, at, app, step, name, picture, brain, seconds, fits) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", notes.rows)
+                lessons.save(db, job, notes.signs.all(), notes.given)
+
+            work_record._quietly("write what was learned", write)
             _known.clear()
 
 
@@ -155,17 +162,36 @@ def no_answer(brain: str, app: str, seconds: float) -> None:
         notes.brain = ""
 
 
-def did(tool: str, args: Mapping[str, Any], fits: bool, kind: str = "") -> None:
+def did(tool: str, args: Mapping[str, Any], fits: bool, kind: str = "", seen: Iterable[str] = ()) -> None:
     if notes := _TAKING.get():
         own = tool == "desktop_click" and kind in _OWN and not notes.app.startswith(_PAGES)
         name = work_record._clean(args.get("target_label") or "", 40) if own else ""
         notes.add(_STEPS.get(tool, "other"), name, fits)
+        if not fits:
+            return
+        if tool == "desktop_click":
+            notes.signs.clicked(notes.app, name, seen)
+        elif tool == "desktop_type":
+            notes.signs.typed(str(args.get("text") or ""))
+        elif tool != "desktop_snapshot":
+            notes.signs.other()
+
+
+def hints(app: str, seen: Iterable[str]) -> str:
+    """What earlier jobs in this app have to say about this screen."""
+    notes = _TAKING.get()
+    if notes is None or app.startswith(_PAGES):
+        return ""
+    found = lessons.for_screen(app, seen)
+    notes.given.update(x.key for x in found)
+    return lessons.told(found)
 
 
 def wrong_again() -> None:
     """It gave the step it had just given, so the first one did not do what it thought."""
     if notes := _TAKING.get():
         notes.add("again", "", False)
+        notes.signs.again()
 
 
 def nobody() -> None:

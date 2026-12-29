@@ -488,7 +488,7 @@ def cmd_keys(action: str, service: str) -> int:
 
 def cmd_learned(action: str) -> int:
     """Read, delete or turn off what Orvima learned from its own jobs."""
-    from . import step_notes  # noqa: PLC0415
+    from . import lessons, step_notes  # noqa: PLC0415
 
     if action in ("on", "off"):
         step_notes.learn(action == "on")
@@ -506,6 +506,9 @@ def cmd_learned(action: str) -> int:
         early = "" if r["counts"] else f", not used before {step_notes.ENOUGH}"
         score = f"right {r['right']} of {r['steps']}, {r['seconds']:.1f}s{early}"
         print(f"  {r['app']:16} {kind:15} {r['brain']:52} {score}")
+    for x in lessons.everything():
+        used = "used" if x["used"] else "not used"
+        print(f"  {x['app']:16} {x['lesson']}  ({x['jobs']} jobs, {used})")
     return 0
 
 

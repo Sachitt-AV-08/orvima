@@ -311,14 +311,19 @@ class LocalBrain:
             "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}],
         }
 
-    def decide(self, goal: str, history: list[dict], seen: list[Control]) -> dict[str, Any] | None:
-        """The next steps, or None when the services should be asked."""
+    def decide(
+        self, goal: str, history: list[dict], seen: list[Control], hints: str = ""
+    ) -> dict[str, Any] | None:
+        """The next steps, or None when the services should be asked.
+
+        `hints` are only told. What may be done is checked against the goal alone."""
         if not self.ready:
             return None
         _, screen = LLMPlanner._render(history)
         screen = re.sub(r"(?m)^  Elements: .*$", lambda _m: "  " + _seen(seen), screen, count=1)
         so_far = _so_far(history)
-        text = f"On the screen now:\n{screen}\n\nGoal: {goal}\n\nAlready done: {so_far}"
+        text = f"On the screen now:\n{screen}\n\n{hints}\n\nGoal: {goal}\n\nAlready done: {so_far}"
+        text = text if hints else text.replace("\n\n\n\n", "\n\n", 1)
         if so_far != "nothing yet":
             text += "\n\nCompare the goal with Already done. "
             text += "Nothing left: answer done. Else only the steps still missing."

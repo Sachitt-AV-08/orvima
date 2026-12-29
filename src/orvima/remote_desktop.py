@@ -1282,6 +1282,10 @@ def _front_changed(looked_at: front_window.Window | None) -> bool:
     return bool(looked_at and now and now.handle != looked_at.handle)
 
 
+def _names(snap: dict[str, Any]) -> list[str]:
+    return [str(getattr(c, "name", "")) for c in snap.get("controls") or []]
+
+
 def _own_answer(
     quick: Any, goal: str, history: list[dict[str, Any]], snap: dict[str, Any], app: str
 ) -> dict[str, Any] | None:
@@ -1290,16 +1294,20 @@ def _own_answer(
     if not getattr(quick, "ready", True) or not step_notes.worth_asking(brain, app):
         return None
     began = time.monotonic()
-    said = quick.decide(goal, _told_no_picture(history), snap["controls"])
+    hints = step_notes.hints(app, _names(snap))
+    more = {"hints": hints} if hints else {}
+    said = quick.decide(goal, _told_no_picture(history), snap["controls"], **more)
     (step_notes.decided(brain, app, False, time.monotonic() - began) if said
      else step_notes.no_answer(brain, app, time.monotonic() - began))
     return said
 
 
 def _their_answer(
-    planner: Any, goal: str, history: list[dict[str, Any]], picture: str | None, app: str
+    planner: Any, goal: str, history: list[dict[str, Any]], picture: str | None, app: str, snap: dict[str, Any]
 ) -> dict[str, Any]:
     """The next steps from one of the services."""
+    if hints := step_notes.hints(app, _names(snap)):
+        goal = f"{goal}\n\n{hints}"  # for this question only: the gate is shown the goal as it was given
     if hasattr(planner, "about"):
         planner.about = app
     began = time.monotonic()
@@ -1523,7 +1531,7 @@ def run_remote_brain_goal(
                     # The picture is being judged already, so nobody else needs to be asked from names alone.
                     or ({"done": True} if early and by_name else None)
                     or _their_answer(
-                        active_planner, goal, _told_no_picture(history) if by_name else history, img_b64, app)
+                        active_planner, goal, _told_no_picture(history) if by_name else history, img_b64, app, snap)
                 )
             except TypeError:
                 decision = active_planner.decide(goal, history)
@@ -1718,7 +1726,7 @@ def run_remote_brain_goal(
         steps_log.append(entry)
         label = clean_args.get("target_label") if tool_name == "desktop_click" else ""
         pressed = controls.find(str(label), snap.get("controls") or [])[0] if label else None
-        step_notes.did(tool_name, clean_args, bool(res.get("ok")), pressed.kind if pressed else "")
+        step_notes.did(tool_name, clean_args, bool(res.get("ok")), pressed.kind if pressed else "", _names(snap))
         shown = {k: v for k, v in res.items() if k not in ("x", "y")}
         history.append({"kind": "tool", "tool": tool_name, "args": as_said, "result": shown})
         if control is not None:

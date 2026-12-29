@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   worked by name too, and read back the same way
 - Orvima learns from its own jobs which AI does well in which app, and asks that one first. The notes stay on this
   computer, hold nothing you typed, and can be read, deleted or turned off with `orvima learned`
+- It also takes short lessons from them, such as which box to write in, and drops one that does not help
 - Groq, Cloudflare, Inferway and Cohere can be added to the free services Orvima shares its work between
 - When a planned set of steps has all worked, the picture is checked while the next step is still being worked out, so a
   finished job is confirmed sooner. An early yes counts only if the screen has not changed since

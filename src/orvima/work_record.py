@@ -38,6 +38,8 @@ KINDS = {
     "regular": "Regular job",
 }
 KEEP_JOBS = 5000
+#: What was learned from a job goes when the job does.
+LEARNED = ("notes", "signs", "given")
 #: Nobody spends longer than a working week on one of these by hand.
 LONGEST_MINUTES = 40 * 60
 
@@ -84,6 +86,11 @@ def _open() -> closing[sqlite3.Connection]:
             picture INTEGER NOT NULL, brain TEXT NOT NULL, seconds REAL, fits INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS notes_job ON notes (job);
+        CREATE TABLE IF NOT EXISTS signs (
+            job TEXT NOT NULL, at REAL NOT NULL, app TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
+            other TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS given (job TEXT NOT NULL, lesson TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS choices (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         """
     )
@@ -127,11 +134,13 @@ def forget(job_id: str | None = None) -> int:
     with _open() as db:
         if job_id is None:
             db.execute("DELETE FROM asks")
-            db.execute("DELETE FROM notes")
+            for table in LEARNED:
+                db.execute(f"DELETE FROM {table}")  # noqa: S608
             gone = db.execute("DELETE FROM work").rowcount
         else:
             db.execute("DELETE FROM asks WHERE job = ?", (job_id,))
-            db.execute("DELETE FROM notes WHERE job = ?", (job_id,))
+            for table in LEARNED:
+                db.execute(f"DELETE FROM {table} WHERE job = ?", (job_id,))  # noqa: S608
             gone = db.execute("DELETE FROM work WHERE id = ?", (job_id,)).rowcount
         db.execute("VACUUM")  # deleted means gone from the file too
         return gone
@@ -153,7 +162,8 @@ def begin(goal: str, kind: str) -> str:
                    (job_id, time.time(), kind, _clean(goal, 500)))
         old = "SELECT id FROM work ORDER BY at DESC LIMIT -1 OFFSET ?"
         db.execute(f"DELETE FROM asks WHERE job IN ({old})", (KEEP_JOBS,))  # noqa: S608
-        db.execute(f"DELETE FROM notes WHERE job IN ({old})", (KEEP_JOBS,))  # noqa: S608
+        for table in LEARNED:
+            db.execute(f"DELETE FROM {table} WHERE job IN ({old})", (KEEP_JOBS,))  # noqa: S608
         db.execute(f"DELETE FROM work WHERE id IN ({old})", (KEEP_JOBS,))  # noqa: S608
         return job_id
 
