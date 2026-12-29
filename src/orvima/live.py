@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from . import crew, device_approvals, local_brain, work_record
+from . import crew, device_approvals, local_brain, step_notes, work_record
 from . import remote_desktop as rd
 
 MAX_STEPS = 60
@@ -260,10 +260,11 @@ class LiveRun:
                     if self.status == "waiting":
                         self.status = "working"
                 threading.Thread(target=self._watch_escape, args=(over,), daemon=True).start()
-                outcome = rd.run_remote_brain_goal(
-                    self.peer_id, self.goal, planner=self._planner_for(self.interrupted), gate=self._gate,
-                    max_steps=MAX_STEPS, control=self, quick=self.quick,
-                )
+                with step_notes.taking(self._record):  # saved before anyone is told that the job is over
+                    outcome = rd.run_remote_brain_goal(
+                        self.peer_id, self.goal, planner=self._planner_for(self.interrupted), gate=self._gate,
+                        max_steps=MAX_STEPS, control=self, quick=self.quick,
+                    )
             finally:
                 screen.release()
         except Exception as exc:

@@ -45,6 +45,7 @@ from . import (
     proof,
     reach,
     screen_draw,
+    step_notes,
     window_only,
 )
 from .api_access import APPROVAL_PAGE_REFUSED
@@ -1281,6 +1282,33 @@ def _front_changed(looked_at: front_window.Window | None) -> bool:
     return bool(looked_at and now and now.handle != looked_at.handle)
 
 
+def _own_answer(
+    quick: Any, goal: str, history: list[dict[str, Any]], snap: dict[str, Any], app: str
+) -> dict[str, Any] | None:
+    """The next steps from the small model on this computer, unless it has been no help in this app."""
+    brain = f"This computer {getattr(quick, 'model', '')}".strip()
+    if not getattr(quick, "ready", True) or not step_notes.worth_asking(brain, app):
+        return None
+    began = time.monotonic()
+    said = quick.decide(goal, _told_no_picture(history), snap["controls"])
+    (step_notes.decided(brain, app, False, time.monotonic() - began) if said
+     else step_notes.no_answer(brain, app, time.monotonic() - began))
+    return said
+
+
+def _their_answer(
+    planner: Any, goal: str, history: list[dict[str, Any]], picture: str | None, app: str
+) -> dict[str, Any]:
+    """The next steps from one of the services."""
+    if hasattr(planner, "about"):
+        planner.about = app
+    began = time.monotonic()
+    said = planner.decide(goal, history, image_b64=picture)
+    used = getattr(planner, "used", None)
+    step_notes.decided(used[-1] if used else "", app, bool(picture), time.monotonic() - began)
+    return said
+
+
 def _look(pid: str, history: list[dict[str, Any]]) -> tuple[dict[str, Any], front_window.Window | None]:
     """A new screenshot for the brain, and the window that was in front in it."""
     front = front_window.front_window() if pid in ("local", "local:desktop") else None
@@ -1481,6 +1509,9 @@ def run_remote_brain_goal(
             goal = control.whole_goal()
         img_b64 = snap.get("screenshot_b64") or None
         from_queue = bool(queued)
+        app = front_window.app_of(looked_at) if control is not None and not from_queue else ""
+        if approved is not None:
+            step_notes.nobody()
         by_name = bool(img_b64) and not show and len(snap.get("controls") or []) >= ENOUGH_NAMES
         if by_name:
             img_b64 = None  # names alone are answered several times faster, and by models that cannot see
@@ -1488,10 +1519,11 @@ def run_remote_brain_goal(
             try:
                 decision = (
                     approved or (queued.pop(0) if queued else None)
-                    or (quick.decide(goal, _told_no_picture(history), snap["controls"]) if quick and by_name else None)
+                    or (_own_answer(quick, goal, history, snap, app) if quick and by_name else None)
                     # The picture is being judged already, so nobody else needs to be asked from names alone.
                     or ({"done": True} if early and by_name else None)
-                    or active_planner.decide(goal, _told_no_picture(history) if by_name else history, image_b64=img_b64)
+                    or _their_answer(
+                        active_planner, goal, _told_no_picture(history) if by_name else history, img_b64, app)
                 )
             except TypeError:
                 decision = active_planner.decide(goal, history)
@@ -1521,6 +1553,8 @@ def run_remote_brain_goal(
             # The same step again means the last one did not do what it thought, so it should look.
             said = (decision.get("tool"), decision.get("args"))
             show = decision.get("tool") == "desktop_snapshot" or (by_name and said == last_said)
+            if by_name and said == last_said and decision.get("tool") != "desktop_snapshot":
+                step_notes.wrong_again()
             last_said = said
             if by_name and show and decision.get("tool") != "desktop_snapshot":
                 queued = []
@@ -1548,6 +1582,7 @@ def run_remote_brain_goal(
             args, unknown = _aim(args, snap)
             decision = {**decision, "args": args}  # what is asked about is what will be clicked
             if unknown:
+                step_notes.did(tool_name, {}, False)
                 entry = {"step": step, "tool": tool_name, "args": args, "result": {"ok": False, "error": unknown}}
                 steps_log.append(entry)
                 history.append({"kind": "tool", **entry})
@@ -1681,6 +1716,9 @@ def run_remote_brain_goal(
             interrupt.record_ai_cursor()
         entry = {"step": step, "tool": tool_name, "args": clean_args, "result": res}
         steps_log.append(entry)
+        label = clean_args.get("target_label") if tool_name == "desktop_click" else ""
+        pressed = controls.find(str(label), snap.get("controls") or [])[0] if label else None
+        step_notes.did(tool_name, clean_args, bool(res.get("ok")), pressed.kind if pressed else "")
         shown = {k: v for k, v in res.items() if k not in ("x", "y")}
         history.append({"kind": "tool", "tool": tool_name, "args": as_said, "result": shown})
         if control is not None:

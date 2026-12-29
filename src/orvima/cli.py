@@ -486,6 +486,29 @@ def cmd_keys(action: str, service: str) -> int:
     return 0
 
 
+def cmd_learned(action: str) -> int:
+    """Read, delete or turn off what Orvima learned from its own jobs."""
+    from . import step_notes  # noqa: PLC0415
+
+    if action in ("on", "off"):
+        step_notes.learn(action == "on")
+        print("Orvima learns from its own jobs" if step_notes.learning() else "Orvima does not learn from its jobs")
+        return 0
+    if action == "forget":
+        print(f"deleted {step_notes.forget()} notes")
+        return 0
+    rows = step_notes.learned()
+    print("learning: " + ("on" if step_notes.learning() else "off"))
+    if not rows:
+        print("nothing learned yet")
+    for r in rows:
+        kind = "with a picture" if r["picture"] else "from names"
+        early = "" if r["counts"] else f", not used before {step_notes.ENOUGH}"
+        score = f"right {r['right']} of {r['steps']}, {r['seconds']:.1f}s{early}"
+        print(f"  {r['app']:16} {kind:15} {r['brain']:52} {score}")
+    return 0
+
+
 def _test_keys() -> int:
     """Ask every model one tiny question, all at once."""
     from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
@@ -1147,6 +1170,9 @@ def main(argv: list[str] | None = None) -> int:
     p_keys.add_argument("action", nargs="?", default="list", choices=["list", "add", "test"])
     p_keys.add_argument("service", nargs="?", default="", help="which service, such as gemini or groq")
 
+    p_learned = sub.add_parser("learned", help="what Orvima learned from its own jobs: which AI does well in which app")
+    p_learned.add_argument("action", nargs="?", default="show", choices=("show", "on", "off", "forget"))
+
     p_media = sub.add_parser("media", help="fetch the free picture and clip models (4.5 GB, once), or check them")
     p_media.add_argument("action", choices=("setup", "status"))
 
@@ -1250,6 +1276,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_memory(args.text)
         if args.command == "forget":
             return cmd_memory(forget=args.id)
+        if args.command == "learned":
+            return cmd_learned(args.action)
         if args.command == "keys":
             return cmd_keys(args.action, args.service)
         if args.command == "bench":

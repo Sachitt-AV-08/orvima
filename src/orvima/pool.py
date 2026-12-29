@@ -21,10 +21,12 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, TypeVar
 
 import httpx
 
+from . import step_notes
 from .errors import WRONG_KEY
 from .planner import LLMPlanner, Planner, PlannerReplyError
 
@@ -39,6 +41,8 @@ SECOND_OPINION_SECONDS_PICTURE = 5.0
 MOST_ASKED = 4
 #: How long to wait for a resting model when every one of them is resting.
 MAX_WAIT_SECONDS = 65.0
+#: How much being right counts: half as often right as usual weighs as much as two places in the list.
+LEARNED = 5
 
 
 @dataclass(frozen=True)
@@ -233,6 +237,10 @@ class Slot:
     failed: int = 0
     trouble: str = ""
 
+    @property
+    def name(self) -> str:
+        return f"{self.service.title} {self.model}"
+
     def planner(self, *, plain: bool = False, **options: Any) -> LLMPlanner:
         planner = LLMPlanner(
             base=_base(self.service, self.key), key=self.key, model=self.model, provider=self.service.provider,
@@ -301,7 +309,10 @@ class ModelPool:
     def __bool__(self) -> bool:
         return bool(self.slots)
 
-    def _claim(self, picture: bool, tried: set[int], prefer: Slot | None) -> Slot | None:
+    def _claim(
+        self, picture: bool, tried: set[int], prefer: Slot | None,
+        known: Mapping[str, step_notes.Standing] = MappingProxyType({}),
+    ) -> Slot | None:
         with self._lock:
             now = time.monotonic()
             fit = [
@@ -316,10 +327,15 @@ class ModelPool:
                 load[s.service.name] = load.get(s.service.name, 0) + s.busy
             # A misread screen costs a wrong click, so there the better model counts for more.
             weight = 3 if picture else 1
-            best = min(
-                fit,
-                key=lambda s: 2 * load[s.service.name] + weight * s.rank + s.seconds / 5 - (0.5 if s is prefer else 0),
-            )
+
+            def cost(s: Slot) -> float:
+                # What its own jobs taught Orvima about this model in this app, if there is enough of it.
+                past = known.get(s.name)
+                seconds = past.seconds if past and past.seconds and not s.timed else s.seconds
+                behind = LEARNED * weight * step_notes.worse_by(past)
+                return 2 * load[s.service.name] + weight * s.rank + seconds / 5 + behind - (0.5 if s is prefer else 0)
+
+            best = min(fit, key=cost)
             best.busy += 1
             return best
 
@@ -344,16 +360,19 @@ class ModelPool:
         prefer: Slot | None = None,
         stopped: Callable[[], bool] = lambda: False,
         timed: bool = True,
+        about: str | None = None,
     ) -> tuple[T, Slot]:
         """Run `fn` on the best model that is up; returns its answer and the model.
 
-        `timed=False` when `fn` gives only the start of an answer: that time says nothing about whole ones."""
+        `timed=False` when `fn` gives only the start of an answer: that time says nothing about whole ones.
+        `about` is the app a step is for: whoever has done well there is asked first."""
         if not self.slots:
             raise NoModelError("no AI keys saved. Add one with: orvima keys add gemini")
         # A step with a picture waits for a model that can see it. Handing it to
         # a blind one would change how the job is done half way through. With no
         # such model at all, a blind one still works by keyboard.
         picture = picture and any(s.sees for s in self.slots)
+        known = step_notes.standing(about, picture) if about is not None else {}
         started = time.monotonic()
         deadline = started + MAX_WAIT_SECONDS
         tried: set[int] = set()
@@ -365,7 +384,7 @@ class ModelPool:
                 raise PoolStopped("cancelled")
             now = time.monotonic()
             if asked == 0 or (asked < MOST_ASKED and now > patience):
-                slot = self._claim(picture, tried, prefer)
+                slot = self._claim(picture, tried, prefer, known)
                 if slot is not None:
                     tried.add(id(slot))
                     asked += 1
@@ -470,6 +489,8 @@ class PoolPlanner(Planner):
         self._last: Slot | None = None
         #: "service model" for each step, for the record of the run.
         self.used: list[str] = []
+        #: The app the next step is for. None when nobody said.
+        self.about: str | None = None
 
     def decide(self, goal: str, history: list[dict], *, image_b64: str | None = None) -> dict:
         decision, slot = self._pool.call(
@@ -477,9 +498,10 @@ class PoolPlanner(Planner):
             picture=bool(image_b64),
             prefer=self._last,
             stopped=self._stopped,
+            **({} if self.about is None else {"about": self.about}),
         )
         self._last = slot
-        self.used.append(f"{slot.service.title} {slot.model}")
+        self.used.append(slot.name)
         return decision
 
 

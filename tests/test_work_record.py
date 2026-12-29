@@ -170,7 +170,7 @@ def test_the_spreadsheet_opens_safely_and_reads_well(web):
     assert row[1].startswith("'=") and row[4] == "₹4,500 எழுதியது" and len(head) == len(row)
 
 
-@pytest.mark.parametrize("path", ["/api/work", "/api/work/sheet"])
+@pytest.mark.parametrize("path", ["/api/work", "/api/work/sheet", "/api/work/learned"])
 def test_nobody_else_reads_it(path, monkeypatch):
     monkeypatch.setenv("ORVIMA_API_TOKEN", "s3cret-s3cret-s3cret")
     web = TestClient(create_app(), base_url="http://127.0.0.1:8765")

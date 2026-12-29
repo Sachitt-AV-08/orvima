@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change in the window. Anything else is still judged from the picture
 - The writing area of a word processor, the choices of a drop-down, replacing what a box holds and adding to it are all
   worked by name too, and read back the same way
+- Orvima learns from its own jobs which AI does well in which app, and asks that one first. The notes stay on this
+  computer, hold nothing you typed, and can be read, deleted or turned off with `orvima learned`
 - Groq, Cloudflare, Inferway and Cohere can be added to the free services Orvima shares its work between
 - When a planned set of steps has all worked, the picture is checked while the next step is still being worked out, so a
   finished job is confirmed sooner. An early yes counts only if the screen has not changed since

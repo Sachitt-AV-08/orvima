@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import sqlite3
 import threading
 import time
 from types import SimpleNamespace
@@ -449,3 +450,21 @@ def test_a_blinking_cursor_is_not_a_change():
     now = {"screenshot_b64": _picture((10, 10, 12, 30))}
     assert remote_desktop._same_picture({"screenshot_b64": _picture()}, now)
     assert not remote_desktop._same_picture({"screenshot_b64": _picture()}, {"screenshot_b64": ""})
+
+
+def test_a_job_leaves_notes_of_who_got_which_step_right(pc, monkeypatch, tmp_path):
+    monkeypatch.setenv("ORVIMA_WORK_DB", str(tmp_path / "work.sqlite3"))
+    monkeypatch.delenv("ORVIMA_WORK_RECORD", raising=False)
+    monkeypatch.setattr(front_window, "app_of", lambda _w: "leaveform")
+    brain = Brain(
+        {**_click("Name"), "then": [_type("Asha")]},
+        {"tool": "desktop_click", "args": {"name": "No such thing"}},
+    )
+    brain.used = ["Google m"]
+    run = live.LiveRun("fill in the form", planner=lambda _stopped: brain, gate=make_gate()).start()
+    assert _over(run).status == "done"
+    with sqlite3.connect(tmp_path / "work.sqlite3") as db:
+        rows = db.execute("SELECT app, step, name, brain, fits FROM notes ORDER BY rowid").fetchall()
+    assert [r[1:] for r in rows] == [
+        ("click", "", "Google m", 1), ("type", "", "Google m", 1), ("click", "", "Google m", 0)]
+    assert {r[0] for r in rows} == {"leaveform"}
