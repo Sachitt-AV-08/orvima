@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a picture, which is faster, and the picture is always looked at before it says a job is done
 - Small steps can be decided on your own graphics card, when Ollama has a fitting model and the card has room.
   Set `ORVIMA_LOCAL_BRAIN=off` to turn it off, or to a model's name to choose it
+- A simple job is confirmed on your own computer, with nothing sent anywhere: Orvima reads back from Windows what each box
+  holds and whether each switch is on. It does so only when it can account for every word of what you asked and every
+  change in the window. Anything else is still judged from the picture
 - When a planned set of steps has all worked, the picture is checked while the next step is still being worked out, so a
   finished job is confirmed sooner. An early yes counts only if the screen has not changed since
 - The brain can search the web and read public pages and videos without a browser, through Agent Reach if you have it

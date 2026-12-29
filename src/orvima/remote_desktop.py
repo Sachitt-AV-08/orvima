@@ -39,8 +39,10 @@ from . import (
     doing,
     front_window,
     guide,
+    local_brain,
     overlay,
     phone_door,
+    proof,
     reach,
     screen_draw,
     window_only,
@@ -1178,6 +1180,31 @@ class _EarlyCheck:
         return self._answer if self._answer.get("done") and not self._answer.get("failed") else None
 
 
+class _Proof:
+    """The window as it was when the job began, to tell from Windows itself whether the job is done."""
+
+    def __init__(self, snap: dict[str, Any], window: front_window.Window | None) -> None:
+        self._before, self._window = list(snap.get("controls") or []), window
+        self._words = controls.words(window.handle) if window and self._before else None
+
+    def holds(
+        self, quick: Any, goal: str, steps: list[dict[str, Any]], history: list[dict[str, Any]], snap: dict[str, Any],
+        window: front_window.Window | None,
+    ) -> bool:
+        """Two keys: the rules in `proof` and the small model both have to say so."""
+        same = window and self._window and (window.handle, window.title) == (self._window.handle, self._window.title)
+        words = controls.words(window.handle) if same and self._words is not None else None
+        if words is None:
+            return False
+        after = list(snap.get("controls") or [])
+        fresh = [w for w in words if w not in self._words]
+        return (
+            proof.nothing_left_out(goal, steps, self._before, window.title)
+            and proof.left_its_marks(steps, self._before, after, fresh, local_brain.SETTLES)
+            and quick.finished(goal, history, proof.told(self._before, after, fresh))
+        )
+
+
 def _same_picture(before: dict[str, Any], after: dict[str, Any]) -> bool:
     """Whether nothing but a blinking cursor changed between two looks."""
     if before.get("front_title") != after.get("front_title"):
@@ -1421,6 +1448,7 @@ def run_remote_brain_goal(
     last_said: Any = None
     planned = 0  # steps in the newest plan
     early: _EarlyCheck | None = None
+    began = _Proof(snap, looked_at) if quick and control is not None and drives_this_pc and not _state else None
     for step in range(first_step, max_steps + 1):
         reason = interrupt.check_interrupted() if drives_this_pc else None
         if doing.halted():
@@ -1673,6 +1701,13 @@ def run_remote_brain_goal(
         # A plan of several steps that all worked is usually the whole job.
         worked = planned > 1 and res.get("ok") and snap.get("screenshot_b64")
         if worked and control is not None and quick and quick.ready:
+            if began and began.holds(quick, goal, steps_log, history, snap, looked_at):
+                if control.interrupted() or doing.halted():
+                    continue
+                return {
+                    "ok": True, "peer_id": pid, "steps": step, "history": steps_log,
+                    "summary": "Done. I read it back from the window, and it is all there.",
+                }
             early = _EarlyCheck(active_planner, goal, list(history), snap)
 
     return {

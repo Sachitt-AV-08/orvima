@@ -80,6 +80,8 @@ SERVICES: tuple[Service, ...] = (
         (
             ("nvidia/nemotron-3.5-super-vl:free", True, 1.7),
             ("google/gemma-4-31b-it:free", True, 5.0),
+            # Listed, but it answered "not found" on 29 December 2026. Last, so it is only tried as a reserve.
+            ("nvidia/nemotron-3-ultra-550b-a55b:free", False, 5.0),
         ),
         "https://openrouter.ai/settings/keys",
     ),

@@ -29,6 +29,12 @@ KINDS = {
 _DOCUMENT = 50030
 _MENU_ITEM, _MENU = 50011, 50009
 _NAME, _TYPE, _BOX, _ENABLED, _OFFSCREEN = 30005, 30003, 30001, 30010, 30022
+_TEXT = 50020
+#: What a box holds, whether it is a password, whether a switch is on, whether a row is chosen.
+_HOLDS, _SECRET, _ON, _CHOSEN = 30045, 30019, 30086, 30079
+_CAN_HOLD, _CAN_SWITCH, _CAN_CHOOSE = 30043, 30041, 30036
+_STATES = (_HOLDS, _SECRET, _ON, _CHOSEN, _CAN_HOLD, _CAN_SWITCH, _CAN_CHOOSE)
+MOST_HELD = 4000
 _SUBTREE = 7
 
 
@@ -37,6 +43,7 @@ class Control(NamedTuple):
     kind: str
     box: tuple[int, int, int, int]  # left, top, right, bottom, in pixels of the screen
     over: tuple[tuple[int, int, int, int], ...] = ()  # what lies on top of its window
+    state: str = ""  # what a box holds, or "on" and "off". It stays on this computer: `said` leaves it out
 
     @property
     def middle(self) -> tuple[int, int]:
@@ -75,7 +82,7 @@ def read(handle: int, *, menu_items: bool = False) -> list[Control]:
     try:
         auto = _automation()
         want = auto.CreateCacheRequest()
-        for prop in (_NAME, _TYPE, _BOX):
+        for prop in (_NAME, _TYPE, _BOX, *_STATES):
             want.AddProperty(prop)
         kinds = auto.CreateOrConditionFromArray(
             [auto.CreatePropertyCondition(_TYPE, kind) for kind in (*KINDS, _DOCUMENT)]
@@ -98,10 +105,43 @@ def read(handle: int, *, menu_items: bool = False) -> list[Control]:
                 continue
             name = " ".join((one.CachedName or "").split())[:80]
             if name and box[2] - box[0] > 2 and box[3] - box[1] > 2:
-                rows.append(Control(name, KINDS[one.CachedControlType], box))
+                rows.append(Control(name, KINDS[one.CachedControlType], box, state=_state(one)))
     except Exception:  # noqa: BLE001 - no list, no COM, or a window that closed: the picture is still there
         return []
     return sorted(rows, key=lambda c: not any(_inside(c.middle, page) for page in pages))
+
+
+def _state(one: Any) -> str:
+    try:
+        if one.GetCachedPropertyValue(_SECRET):
+            return "(hidden)"
+        if one.GetCachedPropertyValue(_CAN_SWITCH):
+            return {0: "off", 1: "on"}.get(one.GetCachedPropertyValue(_ON), "")
+        if one.GetCachedPropertyValue(_CAN_CHOOSE):
+            return "on" if one.GetCachedPropertyValue(_CHOSEN) else "off"
+        if one.GetCachedPropertyValue(_CAN_HOLD):
+            return str(one.GetCachedPropertyValue(_HOLDS) or "")[:MOST_HELD]
+    except Exception:  # noqa: BLE001 - an app that does not say: its picture is looked at
+        pass
+    return ""
+
+
+def words(handle: int) -> list[str] | None:
+    """The plain text on show in this window, such as a message under a box. None when it cannot be known."""
+    if os.name != "nt" or not handle:
+        return None
+    try:
+        auto = _automation()
+        want = auto.CreateCacheRequest()
+        want.AddProperty(_NAME)
+        kind = auto.CreatePropertyCondition(_TYPE, _TEXT)
+        shown = auto.CreateAndCondition(kind, auto.CreatePropertyCondition(_OFFSCREEN, False))
+        found = auto.ElementFromHandle(handle).FindAllBuildCache(_SUBTREE, shown, want)
+        if found.Length > MOST:
+            return None
+        return [t for i in range(found.Length) if (t := " ".join((found.GetElement(i).CachedName or "").split())[:200])]
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def on_screen(front: Any) -> list[Control]:

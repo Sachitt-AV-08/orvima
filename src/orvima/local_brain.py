@@ -40,7 +40,7 @@ TOOLS = frozenset(
 #: Words that ask for Enter.
 _ENTER = re.compile(r"\b(press|hit|and|then) enter\b|\bsubmit\b", re.IGNORECASE)
 #: Buttons that settle something. The small model may press one only when the goal has the word.
-_SETTLES = re.compile(
+SETTLES = re.compile(
     r"\b(save|send|submit|post|publish|share|delete|remove|erase|discard|clear|reset|close|exit|quit|sign out|log out|"
     r"pay|buy|order|checkout|install|uninstall|replace|overwrite|accept|agree|allow|confirm)\b", re.IGNORECASE)
 _SEARCH_BOX = re.compile(r"search|address", re.IGNORECASE)
@@ -118,6 +118,14 @@ def written_out(answer: dict[str, Any]) -> dict[str, Any]:
     return {**steps[0], "then": steps[1:]}
 
 
+_CONFIRM = """You check whether a job on a Windows computer is finished. Be strict.
+You get the goal, the steps that were done, and what Windows says changed. Every step listed was checked and did happen.
+So only ask: does the goal want anything that is not among these steps, or something other than what changed?
+A wrong word or number, the wrong box, a part left out, or a switch turned the wrong way means not finished.
+Reply with one JSON object only, on one line. Finished: {"missing": "nothing", "finished": true}
+Not finished: {"missing": "what, in a few words", "finished": false}"""
+
+
 def _get(path: str, body: dict[str, Any] | None = None, timeout: float = 2.0) -> dict[str, Any]:
     import httpx  # noqa: PLC0415
 
@@ -164,7 +172,7 @@ def checked(
             if there is None and not opened:
                 break
             name = there.name if there else str(args.get("name") or args.get("target_label"))
-            if any(word.lower() not in goal.lower() for word in _SETTLES.findall(name)):
+            if any(word.lower() not in goal.lower() for word in SETTLES.findall(name)):
                 break
             if there is not None and name in pressed and there.kind not in ("text box", "number box"):
                 break  # pressing a switch again would undo it
@@ -223,12 +231,25 @@ class LocalBrain:
     def ready(self) -> bool:
         return self._ready.is_set() and self._misses < 3
 
+    def finished(self, goal: str, history: list[dict], changed: str) -> bool:
+        """Whether these changes are all the goal asked for. No when in doubt."""
+        if not self.ready:
+            return False
+        text = f"Goal: {goal}\n\nSteps done: {_so_far(history)}\n\nChanged:\n{changed}"
+        try:
+            answer = _get("/api/chat", self._ask(self.model, text, _CONFIRM, 60), CALL_SECONDS).get("message") or {}
+            said = json.loads(answer.get("content", ""))
+        except Exception:  # noqa: BLE001 - late, or not an answer: the picture is looked at
+            return False
+        self._used = time.monotonic()
+        return said.get("finished") is True and str(said.get("missing")).strip(" .").lower() in ("nothing", "none", "")
+
     @staticmethod
-    def _ask(model: str, text: str) -> dict[str, Any]:
+    def _ask(model: str, text: str, prompt: str = _PROMPT, most: int = 260) -> dict[str, Any]:
         return {
             "model": model, "stream": False, "think": False, "format": "json", "keep_alive": KEEP,
-            "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 260},
-            "messages": [{"role": "system", "content": _PROMPT}, {"role": "user", "content": text}],
+            "options": {"temperature": 0, "num_ctx": 4096, "num_predict": most},
+            "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}],
         }
 
     def decide(self, goal: str, history: list[dict], seen: list[Control]) -> dict[str, Any] | None:
