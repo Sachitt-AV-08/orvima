@@ -1,5 +1,7 @@
 """Orvima's own hand: it presses a named button through Windows, so the person's mouse stays where it is.
 
+It goes to an empty text box in the same way.
+
 Windows has a way to press a control without a mouse, made for people who cannot use one. It is used for one plain
 left click on a control whose name is known. Everything else, and every app that does not offer it, still gets the
 real mouse. Whether a press is allowed is decided before anything here is called.
@@ -9,20 +11,24 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
-from . import controls
+from . import controls, fill
 
 #: A button that opens a dialog may not answer before the dialog is closed again. It has been pressed all the same.
 ANSWER_SECONDS = 0.7
-_INVOKE, _CHOOSE, _SWITCH, _FOCUS = 10000, 10010, 10015, 0
+#: How long a box gets to say it has the keyboard.
+FOCUS_SECONDS = 0.25
+_INVOKE, _CHOOSE, _SWITCH, _GO_IN = 10000, 10010, 10015, -1
 #: What each kind of control is pressed by. A list item is left to the mouse: there, choosing is not the same.
 _HOW = {
     50000: _INVOKE, 50005: _INVOKE, 50011: _INVOKE, 50031: _INVOKE,  # button, link, menu item, split button
     50002: _SWITCH, 50013: _CHOOSE, 50019: _CHOOSE,  # checkbox, option, tab
+    50004: _GO_IN, 50016: _GO_IN, 50030: _GO_IN,  # text box, number box, writing area
 }
 
 
@@ -75,6 +81,10 @@ def click(x: int, y: int) -> bool:
     return hand.pressed
 
 
+def _went_in() -> None:
+    """The box has the keyboard already."""
+
+
 def _way(x: int, y: int, label: str) -> Any:
     """How to press the control called this at this point, or None."""
     from ctypes.wintypes import POINT  # noqa: PLC0415
@@ -95,6 +105,16 @@ def _way(x: int, y: int, label: str) -> Any:
         return None
     if not one.CurrentIsEnabled:
         return None
+    if how == _GO_IN:  # only where the text can follow the same way. Elsewhere a real click says where it goes
+        if not fill.takes(auto, one):
+            return None
+        one.SetFocus()
+        until = time.monotonic() + FOCUS_SECONDS
+        while not one.CurrentHasKeyboardFocus:
+            if time.monotonic() > until:
+                return None
+            time.sleep(0.01)
+        return _went_in
     found = one.GetCurrentPattern(how)
     if not found:
         return None

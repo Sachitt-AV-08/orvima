@@ -92,7 +92,8 @@ class Brain:
 
 
 def _type(text, **more):
-    return {"tool": "desktop_type", "args": {"text": text}, **more}
+    submit = {"submit": True} if more.pop("submit", False) else {}
+    return {"tool": "desktop_type", "args": {"text": text, **submit}, **more}
 
 
 def _click(label, x=5, y=5):
@@ -544,6 +545,37 @@ def test_it_stops_when_the_user_goes_to_another_window(pc, own, monkeypatch):
     run, _ = _start(_click("Save"), they_leave)
     _wait(lambda: run.status == "paused")
     assert "another window" in run.note and ("type", "x") not in pc.did and pc.front == theirs
+    run.stop()
+
+
+@pytest.mark.parametrize(("then", "filled"), [
+    ([_click("Pin"), _type("12"), _click("Save"), _type("x")], [("Pin", "12")]),
+    ([_click("Save"), _type("x")], []),  # nothing is pressed in a window that is not looked at
+    ([_click("Pin"), _type("12", submit=True)], []),
+])
+def test_boxes_that_were_next_are_filled_behind_the_window_they_went_to(pc, own, monkeypatch, then, filled):
+    theirs, put = front_window.Window(3, 30, "Their notes"), []
+    monkeypatch.setattr(front_window, "_windows", lambda: {1: APP, 3: theirs})
+    names = [remote_desktop.controls.Control(name, kind, (i * 50, 0, i * 50 + 40, 20)) for i, (name, kind) in
+             enumerate([("City", "text box"), ("Pin", "text box"), ("Save", "button")])]
+    look = remote_desktop.desktop_snapshot
+    monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *_a, **_k: {**look(), "controls": names})
+    monkeypatch.setattr(remote_desktop.fill, "behind", lambda handle, box, text: put.append((box.name, text)) or True)
+
+    def desktop_type(text="", submit=False, peer_id=""):
+        pc.did.append(("type", text))
+        pc.front, pc.tick = theirs, pc.tick + 1
+        return {"ok": True}
+
+    others = [t for t in remote_desktop.REMOTE_TOOLS if t.__name__ != "desktop_type"]
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (*others, desktop_type))
+    for step in then:
+        if step["tool"] == "desktop_click":
+            step["args"] = {"target_label": step["args"]["target_label"]}
+    run, _ = _start({"tool": "desktop_click", "args": {"target_label": "City"}, "then": [_type("Pune"), *then]})
+    _wait(lambda: run.status == "paused")
+    assert put == filled and pc.did == [("quiet", "City"), ("type", "Pune")] and pc.front == theirs
+    assert ("filled in 1 more" in run.note) is bool(filled) and "another window" in run.note
     run.stop()
 
 

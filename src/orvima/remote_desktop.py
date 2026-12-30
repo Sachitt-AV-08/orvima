@@ -41,6 +41,7 @@ from . import (
     controls,
     device_approvals,
     doing,
+    fill,
     front_window,
     guide,
     hand,
@@ -502,11 +503,15 @@ def execute_local_input(action: str, params: dict[str, Any] | None = None) -> di
                 return {"ok": True, "action": "scroll", "delta": delta}
             if act == "type":
                 text = str(p.get("text", ""))
-                arrived = _type_and_check(text)
+                arrived = None if STEPPED_IN.get()() else fill.fill(text)
+                if arrived is None:
+                    arrived = _type_and_check(text)
                 if arrived is False:
                     kept = " Enter was not pressed." if p.get("submit") else ""
                     wrong = f"The text box does not show what was typed.{kept} Look at the screen."
                     return {"ok": False, "error": wrong}
+                if p.get("submit") and fill.moved_on():
+                    return {"ok": False, "error": "It is typed, but the box was left, so Enter was not pressed."}
                 if p.get("submit"):
                     _win32_hotkey(["enter"])
                 return {"ok": True, "action": "type", "typed_len": len(text), "verified": bool(arrived)}
@@ -1332,6 +1337,44 @@ def _they_left(place: _Place, interrupt: _UserInterruptMonitor) -> bool:
     return interrupt.they_did_something() and place.theirs(front_window.front_window())
 
 
+def _fill_behind(
+    queued: list[dict[str, Any]], done: list[dict[str, Any]], snap: dict[str, Any], home: front_window.Window | None,
+    gate: Any, goal: str, control: Any,
+) -> list[dict[str, Any]]:
+    """The user went to another window. The boxes that come next in the plan are still filled, in the job's own window.
+
+    Only empty boxes and only text without Enter: nothing is pressed in a window that is not looked at.
+    """
+    listed, entries, waiting = snap.get("controls") or [], [], []
+    last = done[-1] if done else {}
+    label = str((last.get("args") or {}).get("target_label") or "") if last.get("tool") == "desktop_click" else ""
+    box = controls.find(label, listed)[0] if label and (last.get("result") or {}).get("ok") else None
+    for step in queued:
+        tool, args = str(step.get("tool") or ""), dict(step.get("args") or {})
+        if home is None or control.interrupted() or doing.halted():
+            break
+        if tool == "desktop_click":
+            args, unknown = _aim(args, snap)
+            box = None if unknown else controls.find(str(args.get("target_label") or ""), listed)[0]
+            fits = _plain_click(args)
+        else:
+            fits = tool == "desktop_type" and box is not None and not args.get("submit")
+        if not fits or box is None or box.kind not in ("text box", "number box"):
+            break
+        if gate is not None and not getattr(gate.check(tool, args, plan=goal, user_requested=False), "allowed", True):
+            break
+        waiting.append({"tool": tool, "args": args, "result": {"ok": True}})
+        if tool == "desktop_type":
+            put = fill.behind(home.handle, box, str(args.get("text") or ""))
+            if put is None:
+                break
+            waiting[-1]["result"] = {"ok": put, **({} if put else {"error": "The box does not show what was typed."})}
+            entries, waiting, box = entries + waiting, [], None
+            if not put:
+                break
+    return entries
+
+
 def _in_front(window: front_window.Window) -> bool:
     now = front_window.front_window()
     return now is not None and now.handle == window.handle
@@ -1693,7 +1736,16 @@ def run_remote_brain_goal(
             if left or (drives_this_pc and not reason and _they_left(place, interrupt)):
                 # Before anything is looked at, so the AI is never shown the window they went to.
                 left, looked_at = False, place.home
-                control.pause("You went to another window, so I stopped. Say go on when I may carry on in mine.")
+                filled = _fill_behind(queued, steps_log, snap, place.home, gate, goal, control) if queued else []
+                for entry in filled:
+                    entry["step"] = step
+                    steps_log.append(entry)
+                    history.append({"kind": "tool", **entry})
+                    control.did(entry)
+                queued = []
+                typed = sum(entry["tool"] == "desktop_type" for entry in filled)
+                also = f"filled in {typed} more there and " if typed else ""
+                control.pause(f"You went to another window, so I {also}stopped. Say go on when I may carry on in mine.")
             elif reason:
                 control.pause(f"{reason} It is yours. Say go on when you want me to carry on.")
             look_again = control.until_clear()
@@ -1803,7 +1855,7 @@ def run_remote_brain_goal(
         args = dict(decision.get("args") or {})
         found_now = False
         if approved is None and control is not None and drives_this_pc and _they_left(place, interrupt):
-            left, queued = True, []
+            left, queued = True, [decision, *queued] if from_queue else []
             continue
         alone = LEFT_ALONE.get()
         if alone is not None and tool_name in front_window.AIMED_TOOLS and _in_front(alone):
@@ -1975,12 +2027,14 @@ def run_remote_brain_goal(
         if own:
             _show_step(tool_name, clean_args, aimed)
         try:
-            with hand.using(aimed.name if quietly else "") as own_hand:
+            with hand.using(aimed.name if quietly else "") as own_hand, fill.allowed(own and typing):
                 res = fn(**clean_args)
         except Exception as exc:
             res = {"ok": False, "error": f"{tool_name} failed: {exc}"}
         if control is not None:
-            left = own and typing and not res.get("ok") and place.theirs(front_window.front_window())
+            # Enter may bring up a window by itself. Text alone does not, so then it was the user.
+            theirs = own and typing and not (res.get("ok") and clean_args.get("submit"))
+            left = theirs and place.theirs(front_window.front_window())
             if typing and not left and (interrupt.clicked() if own else interrupt.mouse_moved_since(cursor)):
                 control.pause("Paused: user moved the mouse. It is yours. Say go on when you want me to carry on.")
             if own and tool_name == "desktop_click":
@@ -2006,7 +2060,7 @@ def run_remote_brain_goal(
         if control is not None:
             control.did(entry)
         if left:
-            queued = []
+            queued = queued if res.get("ok") else []
             continue
         if tool_name == "desktop_open" and res.get("window_in_front") and LEFT_ALONE.get() is not None:
             if _in_front(LEFT_ALONE.get()):
