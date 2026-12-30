@@ -354,3 +354,12 @@ def test_sqlite_and_os_errors_never_raise(monkeypatch, tmp_path, target):
     assert everything() == []
     assert forget() == 0
     routes.failed("press Save", PLACE)
+
+
+def test_words_that_say_what_to_do_are_not_typed_and_card_forms_are_not_kept():
+    write = (Step("browse_fill", {}), Meaning("write", "City", "Pune", "text box"))
+    assert Routes().keep("write Pune in City", "web:a.com", [write])
+    for words in ("nothing", "Nothing at all", "something nice", "the same"):
+        assert Routes().find(f"write {words} in City", "web:a.com") is None
+    card = (Step("browse_fill", {}), Meaning("write", "Card", "4111 1111 1111 1111", "text box"))
+    assert not Routes().keep("write 4111 1111 1111 1111 in Card", "web:a.com", [card])

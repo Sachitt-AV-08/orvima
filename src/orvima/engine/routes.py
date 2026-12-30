@@ -23,7 +23,9 @@ _KINDS = frozenset({"open", "press", "write", "choose", "keys", "read"})
 _ACTION = _KINDS - {"read"}
 _TYPED = frozenset({"write", "choose"})
 _NAMED = frozenset({"press", "write", "choose"})
-_CONNECTORS = ("and", "then", "but", "not", "dont", "don't", "without", "before", "after", "instead")
+_CONNECTORS = ("and", "then", "but", "not", "dont", "don't", "without", "before", "after", "instead",
+               # These say what to do with the box. They are not what goes in it.
+               "nothing", "none", "empty", "blank", "anything", "something", "whatever", "same")
 _BAD = re.compile(r"(?i)(?<!\w)(?:" + "|".join(re.escape(w) for w in _CONNECTORS) + r")(?!\w)")
 _SECRET = re.compile(r"(?i)\bpassword\b|\(hidden\)")
 _SLOT = re.compile(r"\{\d+\}")
@@ -65,6 +67,8 @@ def _password(step: Step, meaning: Meaning) -> bool:
 
 
 def _plan(goal: str, done: list[tuple[Step, Meaning]]) -> tuple[str, list[dict[str, str]]] | None:
+    if work_record._clean(goal, 4000) != " ".join(goal.split()):
+        return None  # a password or a card number is in it
     if not 1 <= len(done) <= MAX_STEPS or _SLOT.search(goal):
         return None
     if (any(m.kind not in _KINDS for _, m in done) or not any(m.kind in _ACTION for _, m in done)
