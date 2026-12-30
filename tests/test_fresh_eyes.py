@@ -4,11 +4,11 @@ from __future__ import annotations
 import threading
 
 import pytest
+from test_live import Brain, _click, _over, _type, pc  # noqa: F401
 
 from orvima import fresh_eyes, live, remote_desktop
 from orvima.planner import PlannerReplyError
 from orvima.sentinel_gate import make_gate
-from tests.test_live import Brain, _click, _over, _type, pc  # noqa: F401
 
 STEPS = [{"tool": "desktop_type", "args": {"text": t}, "result": {"ok": True}} for t in ("Ann", "Bo", "Cy")]
 

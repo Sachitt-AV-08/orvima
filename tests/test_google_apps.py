@@ -5,10 +5,10 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from test_live import Brain, _over, _wait, pc  # noqa: F401
 
 from orvima import context, google_apps, live, planner, remote_desktop
 from orvima.sentinel_gate import make_gate
-from tests.test_live import Brain, _over, _wait, pc  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
