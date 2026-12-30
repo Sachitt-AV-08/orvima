@@ -6,6 +6,10 @@ on:
     paths:
       - "android-daemon/**"
       - ".github/workflows/android-apk.yml"
+  pull_request:
+    paths:
+      - "android-daemon/**"
+      - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
 jobs:
@@ -22,6 +26,9 @@ jobs:
           # The open-source cache. From v6 the default one is under Gradle's own terms of use.
           cache-provider: basic
           gradle-version: "9.6.0"
+      - name: Test the phone app's own logic
+        working-directory: android-daemon
+        run: gradle testDebugUnitTest --no-daemon
       - name: Assemble debug APK
         working-directory: android-daemon
         run: gradle assembleDebug --no-daemon
