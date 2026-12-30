@@ -142,6 +142,14 @@ class Engine:
             except Exception:
                 pass
 
+    def _next_steps(self, steps: list[Step] | tuple[Step, ...]) -> None:
+        tell = getattr(self._owner, "next_steps", None)
+        if tell is not None:
+            try:
+                tell(list(steps))
+            except Exception:
+                pass
+
     def _route_call(self, name: str, *args: Any) -> Any:
         if self._routes is None:
             return None
@@ -174,6 +182,7 @@ class Engine:
 
     def _run_brain(self, state: _Run, goal: str) -> dict[str, Any]:
         while True:
+            self._next_steps(())
             self._check_stopped()
             if state.asked_ai >= self._max_steps:
                 raise _Stop(f"did not finish in {self._max_steps} steps")
@@ -193,6 +202,7 @@ class Engine:
                     return outcome
                 continue
             self._run_plan(state, goal, *_unpack(decision), plan_view)
+            self._check_stopped()
             if self._settled(state):
                 # An AI that is asked again does some of it again, and a second press on a switch undoes it.
                 return self._ended(state, goal, "Everything that was asked for is in place.", proved=True)
@@ -202,26 +212,38 @@ class Engine:
                     and self._hands.proved(state.done, state.first_view, state.last_view))
 
     def _run_plan(self, state: _Run, goal: str, primary: Step, queued: list[Step], plan_view: View) -> None:
-        if self._execute(state, goal, primary, plan_view) != "ok":
+        # Clear before primary so a user leave there does not fill queued steps against the wrong prior step.
+        self._next_steps(())
+        if self._execute(state, goal, primary, plan_view, after=queued) != "ok":
+            self._next_steps(())
             return
-        for q_step in queued:
+        for idx, q_step in enumerate(queued):
+            rest = queued[idx + 1 :]
+            self._next_steps(queued[idx:])
             self._check_stopped()
             if self._settled(state):
+                self._next_steps(())
                 return
             # Meaning comes from plan_view so a page change cannot silently retarget a queued step.
             q_meaning = self._hands.meaning(q_step, plan_view)
             if q_meaning.kind in _PART_KINDS:
                 still = getattr(self._hands, "still", None)
                 if not q_meaning.name and still is not None and still(q_step, plan_view):
-                    if self._execute(state, goal, q_step, state.last_view) != "ok":
+                    if self._execute(state, goal, q_step, state.last_view, after=rest) != "ok":
+                        self._next_steps(())
                         return
                     continue
                 aimed = self._find(state, q_meaning)
                 if aimed is None or self._hands.meaning(aimed, state.last_view).name != q_meaning.name:
+                    self._next_steps(())
                     return
                 q_step = aimed
-            if self._execute(state, goal, q_step, state.last_view) != "ok":
+                self._next_steps([q_step, *rest])
+            if self._execute(state, goal, q_step, state.last_view, after=rest) != "ok":
+                self._next_steps(())
                 return
+        # Not in a finally: raising _Stop on hands.away or owner.stopped must keep remaining steps for on_pc.
+        self._next_steps(())
 
     def _handle_done(self, state: _Run, goal: str, summary: str) -> dict[str, Any] | None:
         if state.steps == 0:
@@ -262,7 +284,9 @@ class Engine:
             return False
         return True
 
-    def _execute(self, state: _Run, goal: str, step: Step, view: View) -> str:
+    def _execute(
+        self, state: _Run, goal: str, step: Step, view: View, *, after: list[Step] | tuple[Step, ...] = ()
+    ) -> str:
         if state.steps >= self._max_attempts:
             raise _Stop(f"did not get further in {self._max_attempts} tries")
         if "user_requested" in step.args:
@@ -291,6 +315,8 @@ class Engine:
         entry = _row(step.tool, step.args, result, {})
         state.history.append(entry)  # before the look: what was done is told even when that one fails
         self._notify(entry)
+        # Before _look: if hands.away raises during look, the owner keeps the exact remaining steps.
+        self._next_steps(after if allowed and result.get("ok") else ())
         entry["page"] = dict(self._look(state).shown)
         if result.get("ok"):
             state.done.append((step, meaning))
