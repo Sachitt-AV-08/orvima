@@ -101,8 +101,9 @@ def test_a_click_aimed_in_the_screenshot_lands_on_the_screen(monkeypatch):
     out = remote_desktop.run_remote_brain_goal("local:desktop", "press the middle", planner=Planner())
     assert out["ok"] is True
     assert (events[0][1]["x"], events[0][1]["y"]) == (960, 540)
-    assert "1280x720" in seen[0][1]
-    assert "1920" not in "".join(seen[0])  # the size it must not aim by
+    # Sizes are the planner's to give, in the unit its model answers in.
+    assert "1920" not in "".join(seen[0]) and "1280" not in "".join(seen[0])
+    assert "960" not in "".join(seen[1])  # its own click, as it said it
     assert base64.b64encode(raw).decode()[:40] not in seen[0][0]
 
 
@@ -141,15 +142,19 @@ def test_a_local_model_is_told_it_cannot_see(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("goal", "stops"),
+    ("goal", "opened", "stops"),
     [
-        ("Open Notepad", True),
-        ("please launch the calculator", True),
-        ("Make Northlight's invoice from my notes", False),
-        ("open notepad and type hello", False),
-        ("start notepad then save", False),
-        ("", False),
+        ("Open Notepad", "notepad notepad.exe", True),
+        ("please launch the calculator", "calculator calc.exe", True),
+        ("open youtube for me please", "youtube https://www.youtube.com", True),
+        ("Make Northlight's invoice from my notes", "notepad notepad.exe", False),
+        ("open notepad and type hello", "notepad notepad.exe", False),
+        ("start notepad then save", "notepad notepad.exe", False),
+        # Both of these used to end at the first thing that opened.
+        ("open rick rolling on youtube please", "youtube https://www.youtube.com", False),
+        ("open youtube on brave", "brave brave.exe", False),
+        ("", "", False),
     ],
 )
-def test_a_short_goal_is_not_finished_just_because_an_app_opened(goal, stops):
-    assert remote_desktop._only_opens(goal) is stops
+def test_a_short_goal_is_not_finished_just_because_an_app_opened(goal, opened, stops):
+    assert remote_desktop._only_opens(goal, opened) is stops

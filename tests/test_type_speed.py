@@ -7,6 +7,8 @@ belongs in the product layer (parley), not in the browser driver.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from orvima.browser import BrowserController
@@ -25,6 +27,10 @@ class _StubPage:
         self.keyboard = _StubKeyboard()
         self._value = value
         self.url = "about:blank"
+
+    def locator(self, _selector):
+        """Asked whether the target is a button, which must not be typed on. It is not."""
+        return SimpleNamespace(first=SimpleNamespace(evaluate=lambda _script, timeout=None: None))
 
     def click(self, selector, timeout=None):
         self.clicked = selector

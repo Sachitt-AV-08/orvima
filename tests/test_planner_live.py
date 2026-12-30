@@ -117,7 +117,7 @@ def test_a_busy_provider_is_retried_and_a_bad_key_is_not(model):
     assert _planner(model).decide("x", [])["done"]
     assert len(model.requests) == 3
     model.replies = [(401, "bad key")]
-    with pytest.raises(Exception, match="401"):
+    with pytest.raises(Exception, match="refused the key"):
         _planner(model).decide("x", [])
     assert len(model.requests) == 4
 
@@ -139,7 +139,7 @@ def test_claude_request_is_one_current_models_accept(model):
 def test_a_gemini_failure_does_not_leak_the_key(model):
     model.replies = [(403, "denied")]
     out = AgentLoop(_session(), planner=_planner(model, "gemini")).run("x")
-    assert not out["ok"] and "403" in out["error"]
+    assert not out["ok"] and "refused the key" in out["error"]
     assert "secret-key-123" not in json.dumps(out)
     assert model.requests[0]["headers"]["x-goog-api-key"] == "secret-key-123"
 

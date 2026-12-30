@@ -633,3 +633,21 @@ class TestNoNetworkBeyondThisMachine:
         _render(phone)
         phone.wait_for_timeout(600)
         assert phone.offsite == [], f"the phone page contacted: {phone.offsite}"
+
+
+class TestItAsksInPlainWords:
+    @pytest.mark.parametrize(
+        ("tool", "args", "says"),
+        [
+            ("voice_listen", {}, "Turn on the microphone?"),
+            ("mail_send", {"to": "a@b.test"}, "Send this email?"),
+            ("desktop_click", {"target_label": "Pay now"}, "Press \u201cPay now\u201d?"),
+            ("desktop_hotkey", {"keys": "alt+f4"}, "alt+f4"),
+            ("some_new_tool", {}, "Allow this step: some new tool?"),
+            ("constructor", {}, "Allow this step: constructor?"),
+        ],
+    )
+    def test_the_question(self, phone, tool, args, says):
+        _render(phone, payload={**HOSTILE, "tool": tool, "args": args, "detail": {}})
+        assert says in phone.inner_text("#queue h2")
+        assert phone.title().startswith("orvima \u00b7 approvals (1)"), "Orvima knows the page by its title"

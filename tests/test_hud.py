@@ -48,7 +48,7 @@ def test_compute_hud_state_transitions(monkeypatch) -> None:
 
     _mock_responses([], [{"id": "a1", "tool": "browse_click", "risk": "destructive"}])
     hold = hud.compute_hud_state()
-    assert hold["state"] == "hold" and "browse_click" in hold["label"]
+    assert hold["state"] == "hold" and "browse click" in hold["label"]
 
     def _fail(*_a, **_kw):
         raise OSError("down")
@@ -171,7 +171,14 @@ def test_hud_desktop_widget_with_fake_tk(monkeypatch) -> None:
     fake_tk.TclError = RuntimeError
     fake_tk.Frame = _FakeWidget
     fake_tk.Label = _FakeWidget
-    fake_tk.Button = _FakeWidget
+    buttons = {}
+
+    class _FakeButton(_FakeWidget):
+        def __init__(self, *_a, **kw):
+            super().__init__()
+            buttons[kw["text"]] = kw["command"]
+
+    fake_tk.Button = _FakeButton
     fake_tk.Canvas = _FakeWidget
     fake_tk.Entry = _FakeWidget
     fake_tk.StringVar = lambda value="": types.SimpleNamespace(set=lambda v: None, get=lambda: value)
@@ -181,7 +188,16 @@ def test_hud_desktop_widget_with_fake_tk(monkeypatch) -> None:
         "compute_hud_state",
         lambda _u: {"state": "hold", "label": "hold: click", "approval": {"id": "a1"}},
     )
-    assert hud.launch_desktop_hud() == 0
+    opened, sent = [], []
+    monkeypatch.setattr(hud.webbrowser, "open", opened.append)
+    monkeypatch.setattr(hud, "_post_json", lambda url, body, token="": sent.append((url, body)))
+    assert hud.launch_desktop_hud(token="tok") == 0
+    # Only a name fits in the pill, so a yes is given on the page that shows the whole step.
+    assert "Approve" not in buttons
+    buttons["See the question"]()
+    assert opened == ["http://127.0.0.1:8301/phone#token=tok"] and sent == []
+    buttons["Deny"]()
+    assert sent == [("http://127.0.0.1:8301/api/approvals/a1", {"approved": False})]
 
 
 def test_ide_endpoints_and_app_cli(tmp_path: Path, monkeypatch) -> None:

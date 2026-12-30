@@ -707,7 +707,7 @@ class Policy:
         # looked, because the resolved text may be describing a different button.
         stale = False
 
-        if "ref" in effect_args and not effect_args.get("selector"):
+        if effect_args.get("ref") is not None and not effect_args.get("selector"):
             resolved = self._resolve_ref(effect_args["ref"], resolver)
             if resolved is None:
                 floor_guess = self._floor_for(tool, args, page_url, plan)
