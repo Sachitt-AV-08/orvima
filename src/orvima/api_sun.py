@@ -24,6 +24,7 @@ class Choices(BaseModel):
     motion: bool | None = None
     key: bool | None = None
     in_shares: bool | None = None
+    cursor: bool | None = None
 
 
 class Drawing(BaseModel):

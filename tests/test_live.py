@@ -13,8 +13,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from orvima import crew, device_approvals, front_window, live, remote_desktop
+from orvima import crew, device_approvals, front_window, hand, live, own_cursor, remote_desktop
 from orvima.api import create_app
+from orvima.controls import Control
 from orvima.planner import LLMPlanner
 from orvima.sentinel_gate import make_gate
 
@@ -469,3 +470,83 @@ def test_a_job_leaves_notes_of_who_got_which_step_right(pc, monkeypatch, tmp_pat
     assert [r[1:] for r in rows] == [
         ("click", "", "Google m", 1), ("type", "", "Google m", 1), ("click", "", "Google m", 0)]
     assert {r[0] for r in rows} == {"leaveform"}
+
+
+@pytest.fixture
+def own(pc, monkeypatch):
+    """Orvima's own cursor and hand, as notes of what they were asked."""
+    own = SimpleNamespace(shown=[], quiet=True)
+    names = [Control(n, "button", (i * 100, 0, i * 100 + 80, 40)) for i, n in enumerate(["Save", *"abcdefghijkl"])]
+    look = remote_desktop.desktop_snapshot
+    monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *a, **k: {**look(), "controls": names})
+    monkeypatch.setattr(own_cursor, "wanted", lambda: True)
+    monkeypatch.setattr(own_cursor, "go", lambda _x, _y, words: own.shown.append(words))
+    monkeypatch.setattr(own_cursor, "says", own.shown.append)
+    for name in ("pressed", "leave"):
+        monkeypatch.setattr(own_cursor, name, lambda *_: None)
+
+    def desktop_click(x=0, y=0, target_label="", peer_id=""):
+        now = hand._NOW.get()
+        now.pressed = own.quiet and bool(now.label)
+        pc.did.append(("quiet" if now.pressed else "mouse", target_label))
+        pc.cursor = pc.cursor if now.pressed else (x, y)
+        pc.tick += 1
+        return {"ok": True}
+
+    others = [t for t in remote_desktop.REMOTE_TOOLS if t.__name__ != "desktop_click"]
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (*others, desktop_click))
+    return own
+
+
+def test_its_own_cursor_says_the_step_and_never_what_is_typed(pc, own):
+    run, _ = _start(_click("Save"), _type("my secret"))
+    assert _over(run).status == "done"
+    assert own.shown == ["Pressing Save", "Typing"]
+    assert pc.did == [("quiet", "Save"), ("type", "my secret")]
+
+
+def test_the_mouse_is_the_users_while_buttons_are_pressed_without_it(pc, own):
+    def they_move(_goal):
+        pc.cursor, pc.tick = (900, 600), pc.tick + 1
+        return _type("x")
+
+    run, _ = _start(_click("Save"), they_move)
+    assert _over(run).status == "done"
+
+
+def test_a_press_that_did_nothing_is_done_with_the_mouse(pc, own):
+    run, _ = _start(_click("Save"), _type("x"), _click("Save"))
+    _over(run)
+    assert [d for d in pc.did if d[1] == "Save"] == [("quiet", "Save"), ("mouse", "Save")]
+
+
+def test_it_stops_when_the_user_goes_to_another_window(pc, own, monkeypatch):
+    theirs = front_window.Window(3, 30, "Their notes")
+    monkeypatch.setattr(front_window, "_windows", lambda: {1: APP, 3: theirs})
+
+    def they_leave(_goal):
+        pc.front, pc.tick = theirs, pc.tick + 1
+        return _type("x")
+
+    run, _ = _start(_click("Save"), they_leave)
+    _wait(lambda: run.status == "paused")
+    assert "another window" in run.note and ("type", "x") not in pc.did and pc.front == theirs
+    run.stop()
+
+
+def test_a_click_while_it_types_stops_it_and_moving_the_mouse_does_not(pc, own, monkeypatch):
+    clicks = [False]
+    monkeypatch.setattr(remote_desktop._UserInterruptMonitor, "_buttons_down", staticmethod(lambda: clicks[0]))
+
+    def desktop_type(text="", peer_id=""):
+        pc.cursor, clicks[0] = (700, 500), text == "two"
+        stopped, clicks[0] = remote_desktop.STEPPED_IN.get()(), False
+        pc.did.append(("type", "" if stopped else text))
+        return {"ok": not stopped}
+
+    others = [t for t in remote_desktop.REMOTE_TOOLS if t.__name__ != "desktop_type"]
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (*others, desktop_type))
+    run, _ = _start(_type("one"), _type("two"))
+    _wait(lambda: run.status == "paused")
+    assert pc.did == [("type", "one"), ("type", "")]
+    run.stop()

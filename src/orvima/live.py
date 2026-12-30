@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from . import crew, device_approvals, local_brain, step_notes, work_record
+from . import crew, device_approvals, local_brain, own_cursor, step_notes, work_record
 from . import remote_desktop as rd
 
 MAX_STEPS = 60
@@ -271,6 +271,7 @@ class LiveRun:
             outcome = {"ok": False, "error": str(exc) or type(exc).__name__}
         finally:
             over.set()
+            own_cursor.leave()
         self._finish(outcome)
 
     def _finish(self, outcome: dict[str, Any]) -> None:

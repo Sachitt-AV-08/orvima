@@ -99,3 +99,12 @@ def test_a_window_its_own_step_brought_up_is_part_of_the_job(place):
 def test_the_users_own_window_is_only_shut_when_asked(place, goal, y, shuts):
     snap = {"controls": [Control("Minimize", "button", (0, 0, 20, 10))], "scale_y": 1}
     assert place.at.shuts(goal, "Close", y, place.home, snap) is shuts
+
+
+def test_a_window_the_user_opened_meanwhile_is_theirs_and_one_it_opened_is_not(place):
+    fresh = front_window.Window(9, 9, "Just opened")
+    place.at.did("desktop_click", {"target_label": "Save"})
+    assert place.at.theirs(fresh) and place.at.theirs(place.other)
+    assert not place.at.theirs(front_window.Window(8, 1, "Its own dialog"))
+    place.at.did("desktop_open", {"target": "calc"})
+    assert not place.at.theirs(fresh)

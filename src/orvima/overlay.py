@@ -514,6 +514,7 @@ class Stage:
         self.marks: list[Mark] = []
         self.sun: Sun | None = None
         self.pens: Pens | None = None
+        self.pointer: Any = None  # Orvima's own cursor, see own_cursor
         self.in_shares, self.motion = False, True
         self.called: Callable[[], None] | None = None
         self.screens: list[Monitor] = []
@@ -575,6 +576,8 @@ class Stage:
                 self.in_shares = bool(chosen.get("in_shares"))
                 for layer in self.layers.values():
                     layer.left_out = layer.leave_out(not self.in_shares)
+            if self.pointer is not None and not chosen.get("cursor", True):
+                self.pointer.hide()
             if not chosen.get("drawing", True):
                 self._drop_marks()
             if self.sun is not None:
@@ -812,6 +815,8 @@ class Stage:
             return
         self.screens = now
         self._drop_marks()  # what they pointed at has moved
+        if self.pointer is not None:
+            self.pointer.hide()
         if self.pens is not None:
             self.pens.leave()
         if self.sun is not None:
@@ -829,6 +834,8 @@ class Stage:
             wanted.append(100)
         if (self.sun and self.sun.menu) or self.drawing:
             wanted.append(50)
+        if self.pointer is not None and self.pointer.shown:
+            wanted.append(15 if self.pointer.moving else int(GUARD_SECONDS * 1000))
         if self.marks or self.pens is not None:
             wanted.append(int(GUARD_SECONDS * 1000))
         pace = min((p for p in wanted if p), default=0)
@@ -841,7 +848,8 @@ class Stage:
 
     def _tick(self) -> None:
         now = self.clock()
-        if (self.marks or self.pens is not None) and now - self._guarded >= GUARD_SECONDS:
+        pointing = self.pointer is not None and self.pointer.shown
+        if (self.marks or self.pens is not None or pointing) and now - self._guarded >= GUARD_SECONDS:
             self._guarded = now
             spots = approval_spots(stack())
             for mark in [m for m in self.marks if any(meet(b, s) for b in m.boxes for s in spots)]:
@@ -849,6 +857,10 @@ class Stage:
                 mark.close()
             if self.pens is not None and self.pens.kept:
                 self.pens.keep_off(spots)
+            if pointing:
+                self.pointer.keep_off(spots)
+        if pointing:
+            self.pointer.tick(now)
         for mark in list(self.marks):
             if not mark.tick(now):
                 self.marks.remove(mark)

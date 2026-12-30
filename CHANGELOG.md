@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   worked by name too, and read back the same way
 - "Send "On my way" on WhatsApp to +91 …" is sent without any AI reading your chats: you are asked once, with the
   number and the words, and it is sent only when the box holds exactly those words for that number
+- Orvima has a cursor of its own: a ring with an orange dot that flies to each button and says the step. Most named
+  buttons are pressed without your mouse. It can be turned off with the other choices for the sun
 - A job is no longer called done while a box it typed in is empty or holds something else
 - Word processors and sheets: the page and the cells can be named, and your other windows are left alone
 - Orvima learns from its own jobs which AI does well in which app, and asks that one first. The notes stay on this

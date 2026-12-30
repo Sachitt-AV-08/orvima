@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import contextvars
 import ctypes
 import io
@@ -29,6 +30,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote_plus, unquote_plus
@@ -39,8 +41,10 @@ from . import (
     doing,
     front_window,
     guide,
+    hand,
     local_brain,
     overlay,
+    own_cursor,
     phone_door,
     proof,
     reach,
@@ -477,6 +481,8 @@ def execute_local_input(action: str, params: dict[str, Any] | None = None) -> di
                 x, y = int(p["x"]), int(p["y"])
                 btn = "right" if act == "rightclick" else str(p.get("button", "left"))
                 dbl = (act == "dblclick") or bool(p.get("double", False))
+                if act == "click" and btn == "left" and not dbl and hand.click(x, y):
+                    return {"ok": True, "action": act, "x": x, "y": y, "button": btn, "double": dbl}
                 with overlay.step_aside(x, y):
                     _win32_click(x, y, button=btn, double=dbl)
                 return {"ok": True, "action": act, "x": x, "y": y, "button": btn, "double": dbl}
@@ -969,6 +975,7 @@ class _UserInterruptMonitor:
         self.last_ai_input: int | None = None
         self.last_ai_pos: tuple[int, int] | None = None
         self._esc_down_prev = False
+        self._was_clicked = False
         self._esc_press_times: list[float] = []
 
     @staticmethod
@@ -1018,6 +1025,25 @@ class _UserInterruptMonitor:
         """After our own step: whatever input comes later is the user's."""
         self.record_ai_cursor()
         self.last_ai_input = self._last_input()
+
+    def clicked(self, fresh: bool = False) -> bool:
+        """Whether a mouse button was pressed since the last time this was asked with `fresh`."""
+        now = self._buttons_down()
+        self._was_clicked = not fresh and (self._was_clicked or now)
+        return self._was_clicked
+
+    @staticmethod
+    def _buttons_down() -> bool:
+        if os.name != "nt":
+            return False
+        with contextlib.suppress(Exception):  # the last bit: pressed since the last time it was asked
+            return any([ctypes.windll.user32.GetAsyncKeyState(key) & 0x8001 for key in (1, 2)])
+        return False
+
+    def they_did_something(self) -> bool:
+        """Whether a key or the mouse was used since our last step, when only that step's place was let go of."""
+        latest = self._last_input()
+        return self.last_ai_pos is None and None not in (latest, self.last_ai_input) and latest != self.last_ai_input
 
     def forget(self) -> None:
         """The user has had the mouse; do not hold where they left it against them."""
@@ -1277,6 +1303,11 @@ def _types_into_own_window(control: Any, looked_at: front_window.Window | None, 
     )
 
 
+def _they_left(place: _Place, interrupt: _UserInterruptMonitor) -> bool:
+    """Whether the user has gone to a window of their own while Orvima worked without the mouse."""
+    return interrupt.they_did_something() and place.theirs(front_window.front_window())
+
+
 def _front_changed(looked_at: front_window.Window | None) -> bool:
     """Whether another window is in front than the one in the last screenshot."""
     now = front_window.front_window()
@@ -1318,6 +1349,30 @@ def _their_answer(
     return said
 
 
+def _plain_click(args: dict[str, Any]) -> bool:
+    return not args.get("double") and args.get("button", "left") == "left"
+
+
+def _under(args: dict[str, Any], snap: dict[str, Any]) -> controls.Control | None:
+    """The named control a click goes to. `args` are in pixels of the screen."""
+    if args.get("x") is None or args.get("y") is None:
+        return None
+    return controls.under((float(args["x"]), float(args["y"])), snap.get("controls") or [])
+
+
+def _show_step(tool: str, args: dict[str, Any], aimed: controls.Control | None) -> None:
+    """Orvima's own cursor goes ahead of the step, and says it. Never what is typed."""
+    if tool == "desktop_click" and args.get("x") is not None:
+        name = doing.plain(aimed.name if aimed else args.get("target_label") or "", 28)
+        own_cursor.go(float(args["x"]), float(args["y"]), f"Pressing {name}" if name else "Pressing here")
+    elif tool == "desktop_type":
+        own_cursor.says("Typing")
+    elif tool == "desktop_hotkey":
+        own_cursor.says("Pressing keys")
+    elif tool == "desktop_scroll":
+        own_cursor.says("Scrolling")
+
+
 #: What closes or hides a window, and the words of a goal that ask for it.
 _SHUTS = re.compile(r"^(close|minimi[sz]e|exit|quit)\b", re.IGNORECASE)
 _WANTS_SHUT = re.compile(r"\b(clos|minimi[sz]|exit|quit|shut|hide|end )", re.IGNORECASE)
@@ -1334,12 +1389,19 @@ class _Place:
         self.home = home
         self._here = {home.handle} if home else set()
         self._others = set(front_window._windows()) - self._here
-        self._meant = False
+        self._meant = self._opened = False
 
     def did(self, tool: str, args: dict[str, Any]) -> None:
         label = str(args.get("target_label") or "")
         opens = tool == "desktop_click" and not _SHUTS.match(label)
+        self._opened = tool == "desktop_open"
         self._meant = opens or tool in ("desktop_open", "desktop_hotkey")
+
+    def theirs(self, front: front_window.Window | None) -> bool:
+        """Whether this is a window the job has had nothing to do with."""
+        if self.home is None or front is None or front.handle in self._here:
+            return False
+        return front.handle in self._others or (front.owner != self.home.owner and not self._opened)
 
     def strayed(self, front: front_window.Window | None) -> bool:
         if self.home is None or front is None or front.handle in self._here:
@@ -1422,7 +1484,16 @@ def run_remote_brain_goal(
     if drives_this_pc and not _state and not dry_run and gate is not None and control is not None and os.name == "nt":
         if message := wa_text.wanted(goal):
             desktop_screen_size()  # from here on Windows gives places in real pixels, which is what a click needs
-            return wa_text.run(message, gate=gate, control=control, click=desktop_click)
+            def press(*, x: int, y: int, target_label: str) -> dict[str, Any]:
+                if own := own_cursor.wanted():
+                    _show_step("desktop_click", {"x": x, "y": y, "target_label": target_label}, None)
+                with hand.using(target_label if own else ""):
+                    pressed = desktop_click(x, y, target_label=target_label)
+                if own:
+                    own_cursor.pressed((x - 20, y - 20, x + 20, y + 20))
+                return pressed
+
+            return wa_text.run(message, gate=gate, control=control, click=press)
 
     if drives_this_pc and not _state and guide.wanted(goal):
         if dry_run:
@@ -1535,6 +1606,9 @@ def run_remote_brain_goal(
     show = False  # the next decision needs the picture, not only the names
     last_said: Any = None
     planned = 0  # steps in the newest plan
+    left = False  # the user went to a window of theirs
+    by_hand: set[str] = set()  # pressed without the mouse in this run
+    own_hand = hand.Hand("")
     doubts = 0  # how often it was called done while a box said otherwise
     early: _EarlyCheck | None = None
     place = _Place(looked_at if drives_this_pc else None)
@@ -1553,7 +1627,11 @@ def run_remote_brain_goal(
                 "history": steps_log,
             }
         if control is not None:
-            if reason:
+            if left or (drives_this_pc and not reason and _they_left(place, interrupt)):
+                # Before anything is looked at, so the AI is never shown the window they went to.
+                left, looked_at = False, place.home
+                control.pause("You went to another window, so I stopped. Say go on when I may carry on in mine.")
+            elif reason:
                 control.pause(f"{reason} It is yours. Say go on when you want me to carry on.")
             look_again = control.until_clear()
             if control.stopped:
@@ -1649,6 +1727,9 @@ def run_remote_brain_goal(
         tool_name = str(decision.get("tool", ""))
         args = dict(decision.get("args") or {})
         found_now = False
+        if approved is None and control is not None and drives_this_pc and _they_left(place, interrupt):
+            left, queued = True, []
+            continue
         if approved is None and place.strayed(looked_at):
             queued = []
             if front_window.go_back_to(place.home):
@@ -1792,16 +1873,33 @@ def run_remote_brain_goal(
         typing = control is not None and drives_this_pc and tool_name == "desktop_type"
         if typing:
             cursor = interrupt._read_cursor_pos()
-            STEPPED_IN.set(lambda cursor=cursor: control.interrupted() or interrupt.mouse_moved_since(cursor))
+            # With a cursor of its own, Orvima only needs the keyboard here: the mouse is the person's.
+            # A click is another matter: it takes the place where the letters go.
+            hands_off = interrupt.clicked if own_cursor.wanted() else partial(interrupt.mouse_moved_since, cursor)
+            interrupt.clicked(fresh=True)  # what was clicked before does not count
+            STEPPED_IN.set(lambda hands_off=hands_off: control.interrupted() or hands_off())
+        own = control is not None and drives_this_pc and own_cursor.wanted()
+        aimed = _under(clean_args, snap) if tool_name == "desktop_click" else None
+        quietly = aimed is not None and own and _plain_click(clean_args) and aimed.name not in by_hand
+        if own:
+            _show_step(tool_name, clean_args, aimed)
         try:
-            res = fn(**clean_args)
+            with hand.using(aimed.name if quietly else "") as own_hand:
+                res = fn(**clean_args)
         except Exception as exc:
             res = {"ok": False, "error": f"{tool_name} failed: {exc}"}
         if control is not None:
-            if typing and interrupt.mouse_moved_since(cursor):
+            left = own and typing and not res.get("ok") and place.theirs(front_window.front_window())
+            if typing and not left and (interrupt.clicked() if own else interrupt.mouse_moved_since(cursor)):
                 control.pause("Paused: user moved the mouse. It is yours. Say go on when you want me to carry on.")
+            if own and tool_name == "desktop_click":
+                own_cursor.pressed(aimed.box if aimed else None)
             time.sleep(BETWEEN_STEPS_SECONDS)
             interrupt.record_ai_input()
+            if own_hand.pressed:
+                by_hand.add(aimed.name)  # asked for again, it did nothing: then the mouse does it
+            if own_hand.pressed or (own and tool_name in ("desktop_type", "desktop_hotkey")):
+                interrupt.last_ai_pos = None  # the mouse was not used, so the person may go on using it
         elif tool_name in ("desktop_click", "desktop_scroll") and res.get("ok"):
             # Where the cursor really is: a click near an edge or on a scaled
             # display does not land on exactly the coordinates asked for.
@@ -1816,6 +1914,9 @@ def run_remote_brain_goal(
         history.append({"kind": "tool", "tool": tool_name, "args": as_said, "result": shown})
         if control is not None:
             control.did(entry)
+        if left:
+            queued = []
+            continue
         came_up = f"{args.get('target')} {res.get('opened')} {args.get('browser', '')}"
         if tool_name == "desktop_open" and res.get("ok") and _only_opens(goal, came_up):
             return {

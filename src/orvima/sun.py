@@ -19,6 +19,7 @@ log = logging.getLogger("orvima.sun")
 #: Everything can be turned off by itself.
 DEFAULTS: dict[str, bool] = {
     "sun": True,  # the sun at the edge of the screen while Orvima's window is away
+    "cursor": True,  # Orvima's own cursor flies to what it presses, and leaves your mouse alone where it can
     "drawing": True,  # Orvima may point and draw on the screen
     "voice": True,  # and may say a line out loud with it
     "hole": True,  # when a job opens an app, the window falls into a small black hole and becomes the sun

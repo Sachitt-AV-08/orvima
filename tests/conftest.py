@@ -136,3 +136,11 @@ def _nothing_kept_from_the_last_test():
     cache.clear()
     planner.forget_local()
     api_voice_chat._no_worker_until.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_cursor_on_the_real_screen(monkeypatch):
+    """Orvima's own cursor would fly over the screen of whoever runs the tests. A test of it turns it on."""
+    from orvima import own_cursor
+
+    monkeypatch.setattr(own_cursor, "wanted", lambda: False)

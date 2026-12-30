@@ -632,3 +632,34 @@ def test_wiping_the_screen_does_not_load_the_voice(monkeypatch):
     """It took seconds before the first drawing, to stop a voice that had never spoken."""
     monkeypatch.setitem(sys.modules, "orvima.voice", None)  # an import of it would now fail
     screen_draw._hush()
+
+
+def test_its_own_cursor_flies_shows_the_press_and_goes_when_idle(stage):
+    from orvima import own_cursor
+
+    def make():
+        stage.pointer = own_cursor.Pointer(stage)
+        return stage.pointer.go((400, 300), "Pressing Save", 0.2)
+
+    assert stage.do(make)
+    it = stage.pointer
+    assert it.shown and _style(it.body) & THROUGH and _style(it.card) & THROUGH, "clicks go through it"
+    assert it.at != (400, 300)
+    stage.clock.now += 0.3
+    stage.do(lambda: it.tick(stage.clock()))
+    assert it.at == (400, 300) and it.card.shown
+    stage.clock.now += own_cursor.IDLE_SECONDS + 1
+    stage.do(lambda: it.tick(stage.clock()))
+    assert not it.shown and not it.card.shown
+
+
+def test_its_own_cursor_keeps_off_a_window_where_you_say_yes(stage, monkeypatch):
+    from orvima import own_cursor
+
+    monkeypatch.setattr(overlay, "approval_spots", lambda _s: [(0, 0, 500, 500)])
+
+    def make():
+        stage.pointer = own_cursor.Pointer(stage)
+        return stage.pointer.go((400, 300), "Pressing Allow", 0.2)
+
+    assert not stage.do(make) and not stage.pointer.shown

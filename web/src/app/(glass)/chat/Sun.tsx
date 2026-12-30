@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 const CHOICES = [
   ["sun", "Sun on the screen", "When Orvima’s window is away, a small sun shows what it’s doing. Click it to come back."],
+  ["cursor", "Orvima’s own cursor", "A ring with an orange dot flies to what Orvima presses. Your mouse stays yours where the app allows it."],
   ["drawing", "Pointing and drawing", "Orvima can circle, underline and label things on your screen. It never clicks when it does."],
   ["voice", "Say it too", "Orvima can say a line about what it points at."],
   ["hole", "Make room for a job", "When a job opens an app, Orvima’s window falls into a small black hole and becomes the sun."],
