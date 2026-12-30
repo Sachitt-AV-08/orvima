@@ -405,7 +405,8 @@ def _picture(mark=None):
 
 def _early(pc, monkeypatch, *answers, after=None, says=None):
     """A run whose steps come from the small model, and whose pictures are judged by the other."""
-    names = [SimpleNamespace(said=lambda i=i: f"box {i}") for i in range(remote_desktop.ENOUGH_NAMES)]
+    kind = {"kind": "button", "name": "", "state": ""}
+    names = [SimpleNamespace(**kind, said=lambda i=i: f"box {i}") for i in range(remote_desktop.ENOUGH_NAMES)]
     look = remote_desktop.desktop_snapshot
     monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *a, **k: {**look(), "controls": names})
     pc.picture = _picture()

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change in the window. Anything else is still judged from the picture
 - The writing area of a word processor, the choices of a drop-down, replacing what a box holds and adding to it are all
   worked by name too, and read back the same way
+- "Send "On my way" on WhatsApp to +91 …" is sent without any AI reading your chats: you are asked once, with the
+  number and the words, and it is sent only when the box holds exactly those words for that number
+- A job is no longer called done while a box it typed in is empty or holds something else
+- Word processors and sheets: the page and the cells can be named, and your other windows are left alone
 - Orvima learns from its own jobs which AI does well in which app, and asks that one first. The notes stay on this
   computer, hold nothing you typed, and can be read, deleted or turned off with `orvima learned`
 - It also takes short lessons from them, such as which box to write in, and drops one that does not help

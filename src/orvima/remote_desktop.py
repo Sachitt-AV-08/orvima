@@ -46,6 +46,7 @@ from . import (
     reach,
     screen_draw,
     step_notes,
+    wa_text,
     window_only,
 )
 from .api_access import APPROVAL_PAGE_REFUSED
@@ -1122,7 +1123,7 @@ def _brain_view(snap: dict[str, Any]) -> dict[str, Any]:
         "ok": True,
         "device": snap.get("device", ""),
         "window": f"window in front: {snap['front_title']}" if snap.get("front_title") else "",
-        "items": [c.said() for c in snap.get("controls") or []],
+        "items": controls.told(snap.get("controls") or []),
         "screen_text": snap.get("screen_text", ""),
     }
 
@@ -1317,6 +1318,52 @@ def _their_answer(
     return said
 
 
+#: What closes or hides a window, and the words of a goal that ask for it.
+_SHUTS = re.compile(r"^(close|minimi[sz]e|exit|quit)\b", re.IGNORECASE)
+_WANTS_SHUT = re.compile(r"\b(clos|minimi[sz]|exit|quit|shut|hide|end )", re.IGNORECASE)
+
+
+class _Place:
+    """The windows a job may work in: the one it began in, and what its own steps brought up.
+
+    The user's other windows are not part of the job. When one of them comes to the front by itself, because the
+    job's window closed for one, nothing may be done in it.
+    """
+
+    def __init__(self, home: front_window.Window | None) -> None:
+        self.home = home
+        self._here = {home.handle} if home else set()
+        self._others = set(front_window._windows()) - self._here
+        self._meant = False
+
+    def did(self, tool: str, args: dict[str, Any]) -> None:
+        label = str(args.get("target_label") or "")
+        opens = tool == "desktop_click" and not _SHUTS.match(label)
+        self._meant = opens or tool in ("desktop_open", "desktop_hotkey")
+
+    def strayed(self, front: front_window.Window | None) -> bool:
+        if self.home is None or front is None or front.handle in self._here:
+            return False
+        if front.handle in self._others and not self._meant:
+            return True
+        self.take(front)
+        return False
+
+    def take(self, front: front_window.Window | None) -> None:
+        if front is not None:
+            self.home = front
+            self._here.add(front.handle)
+
+    def shuts(self, goal: str, label: str, y: Any, front: front_window.Window | None, snap: dict[str, Any]) -> bool:
+        """Whether this click closes or hides a window that was open before the job, without being asked to."""
+        was_open = front is not None and (front.handle in self._others or front == self.home)
+        if not was_open or not _SHUTS.match(label) or _WANTS_SHUT.search(goal):
+            return False
+        at = float(y or 0) * float(snap.get("scale_y") or 1.0)
+        frame = [c for c in snap.get("controls") or [] if re.match(r"minimi[sz]e\b", c.name, re.IGNORECASE)]
+        return any(c.box[1] <= at <= c.box[3] for c in frame)  # in the row of the window's own buttons
+
+
 def _look(pid: str, history: list[dict[str, Any]]) -> tuple[dict[str, Any], front_window.Window | None]:
     """A new screenshot for the brain, and the window that was in front in it."""
     front = front_window.front_window() if pid in ("local", "local:desktop") else None
@@ -1371,6 +1418,11 @@ def run_remote_brain_goal(
     fn_map = {fn.__name__: fn for fn in (*REMOTE_TOOLS, *screen_draw.SCREEN_TOOLS)}
     interrupt = _UserInterruptMonitor(watch_keys=control is not None)
     drives_this_pc = pid in ("local", "local:desktop")
+
+    if drives_this_pc and not _state and not dry_run and gate is not None and control is not None and os.name == "nt":
+        if message := wa_text.wanted(goal):
+            desktop_screen_size()  # from here on Windows gives places in real pixels, which is what a click needs
+            return wa_text.run(message, gate=gate, control=control, click=desktop_click)
 
     if drives_this_pc and not _state and guide.wanted(goal):
         if dry_run:
@@ -1483,7 +1535,9 @@ def run_remote_brain_goal(
     show = False  # the next decision needs the picture, not only the names
     last_said: Any = None
     planned = 0  # steps in the newest plan
+    doubts = 0  # how often it was called done while a box said otherwise
     early: _EarlyCheck | None = None
+    place = _Place(looked_at if drives_this_pc else None)
     began = _Proof(snap, looked_at) if quick and control is not None and drives_this_pc and not _state else None
     for step in range(first_step, max_steps + 1):
         reason = interrupt.check_interrupted() if drives_this_pc else None
@@ -1571,6 +1625,18 @@ def run_remote_brain_goal(
             queued = list(decision.get("then") or []) if control is not None else []
             planned = 1 + len(queued)
 
+        if decision.get("done") and not decision.get("failed") and drives_this_pc and control is not None:
+            if empty := proof.missing(steps_log, snap.get("controls") or []):
+                doubts += 1
+                why = f"{empty[:60]!r} does not hold what was typed for it, so this is not done."
+                if doubts > 2:
+                    return {"ok": False, "peer_id": pid, "error": why, "steps": step - 1, "history": steps_log}
+                history.append({"kind": "tool", "tool": "desktop_type", "args": {"target_label": empty},
+                                "result": {"ok": False, "error": why}})
+                queued, show = [], True
+                snap, looked_at = _look(pid, history)
+                continue
+
         if decision.get("done"):
             return {
                 "ok": not decision.get("failed"),
@@ -1583,6 +1649,17 @@ def run_remote_brain_goal(
         tool_name = str(decision.get("tool", ""))
         args = dict(decision.get("args") or {})
         found_now = False
+        if approved is None and place.strayed(looked_at):
+            queued = []
+            if front_window.go_back_to(place.home):
+                snap, looked_at = _look(pid, history)
+                continue
+            why = "The window I was working in is gone. Another of yours is in front, and I did nothing in it."
+            if control is None:
+                return {"ok": False, "peer_id": pid, "error": why, "steps": step - 1, "history": steps_log}
+            place.take(looked_at)  # the user is asked, and goes on from there or not
+            control.pause(f"{why} Say go on if I should carry on there.")
+            continue
         if approved is None and tool_name == "desktop_click":
             if from_queue and drives_this_pc and _by_name(args) and snap.get("controls"):
                 # The step before may have opened the menu this name is in.
@@ -1596,6 +1673,13 @@ def run_remote_brain_goal(
                 history.append({"kind": "tool", **entry})
                 queued, show = [], True
                 snap, looked_at = _look(pid, history)
+                continue
+            if place.shuts(goal, str(args.get("target_label") or ""), args.get("y"), looked_at, snap):
+                why = "That shuts the user's own window, and the goal does not ask for it. Do something else."
+                entry = {"step": step, "tool": tool_name, "args": args, "result": {"ok": False, "error": why}}
+                steps_log.append(entry)
+                history.append({"kind": "tool", **entry})
+                queued = []
                 continue
         if approved is not None:
             approved = None
@@ -1727,6 +1811,7 @@ def run_remote_brain_goal(
         label = clean_args.get("target_label") if tool_name == "desktop_click" else ""
         pressed = controls.find(str(label), snap.get("controls") or [])[0] if label else None
         step_notes.did(tool_name, clean_args, bool(res.get("ok")), pressed.kind if pressed else "", _names(snap))
+        place.did(tool_name, clean_args)
         shown = {k: v for k, v in res.items() if k not in ("x", "y")}
         history.append({"kind": "tool", "tool": tool_name, "args": as_said, "result": shown})
         if control is not None:

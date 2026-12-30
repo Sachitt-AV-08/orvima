@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import threading
+import time
 from typing import Any, NamedTuple
 
 from . import window_only
@@ -27,7 +29,7 @@ KINDS = {
     50031: "button",
 }
 _DOCUMENT = 50030
-_HOLDERS = (50003, 50004, 50016)  # a link holds its address, which nobody needs here
+_HOLDERS = (50003, 50004, 50016, 50029)  # a link holds its address, which nobody needs here
 _MENU_ITEM, _MENU, _LIST_ITEM, _LIST_BOX = 50011, 50009, 50007, 50003
 _OPEN = 30070  # whether a list box is unfolded: 1
 _NAME, _TYPE, _BOX, _ENABLED, _OFFSCREEN = 30005, 30003, 30001, 30010, 30022
@@ -41,6 +43,14 @@ _STATES = (
 )
 _TEXT_PATTERN, _READ_ONLY = 10014, 40015
 MOST_HELD = 20000
+#: The cells of a sheet come on top of that: a screen shows about a thousand.
+MOST_CELLS = 2500
+_CELL = 50029
+_CELL_NAME = re.compile(r'^"?([A-Z]{1,3})"?\s?(\d{1,7})$')
+#: A browser starts to list its page only once somebody asks, and has it a moment later.
+_FRAME = re.compile(r"(minimi[sz]e|maximi[sz]e|restore|close|system)\b", re.IGNORECASE)
+WAKE_SECONDS = 0.8
+_woken: set[int] = set()
 _SUBTREE = 7
 
 
@@ -79,6 +89,19 @@ def _automation() -> Any:
 
 
 def read(handle: int, *, menu_items: bool = False) -> list[Control]:
+    """`listed`, asked again for a moment when a window names nothing but its own frame."""
+    rows = listed(handle, menu_items=menu_items)
+    if menu_items or not rows or handle in _woken or not all(_FRAME.match(c.name) for c in rows):
+        return rows
+    _woken.add(handle)
+    until = time.monotonic() + WAKE_SECONDS
+    while all(_FRAME.match(c.name) for c in rows) and time.monotonic() < until:
+        time.sleep(0.08)
+        rows = listed(handle)
+    return rows
+
+
+def listed(handle: int, *, menu_items: bool = False) -> list[Control]:
     """The named controls on show in this window, a web page's own before the browser's. Empty when unknown.
 
     `menu_items` asks for only those, and also the ones called off screen: older apps say so of an open menu.
@@ -92,7 +115,7 @@ def read(handle: int, *, menu_items: bool = False) -> list[Control]:
         for prop in (_NAME, _TYPE, _BOX, *_STATES):
             want.AddProperty(prop)
         kinds = auto.CreateOrConditionFromArray(
-            [auto.CreatePropertyCondition(_TYPE, kind) for kind in (*KINDS, _DOCUMENT)]
+            [auto.CreatePropertyCondition(_TYPE, kind) for kind in (*KINDS, _DOCUMENT, _CELL)]
         )
         on_show = auto.CreateAndCondition(
             auto.CreatePropertyCondition(_OFFSCREEN, False), auto.CreatePropertyCondition(_ENABLED, True)
@@ -104,11 +127,22 @@ def read(handle: int, *, menu_items: bool = False) -> list[Control]:
         window = auto.ElementFromHandle(handle)
         found = window.FindAllBuildCache(_SUBTREE, wanted, want)
         rows, pages, unfolded = [], [], False
-        for i in range(min(found.Length, MOST)):
+        cells: list[Control] = []
+        named = 0
+        for i in range(found.Length):
             one = found.GetElement(i)
+            is_cell = one.CachedControlType == _CELL
+            named += not is_cell
+            if (len(cells) >= MOST_CELLS) if is_cell else (named > MOST):
+                continue
             r = one.CachedBoundingRectangle
             box = (r.left, r.top, r.right, r.bottom)
             name = " ".join((one.CachedName or "").split())[:80]
+            if is_cell:
+                at = _CELL_NAME.match(name)
+                if at:  # a sheet's own cells, and not the rows other apps call by this kind
+                    cells.append(Control(at[1] + at[2], "cell", box, state=_state(one)))
+                continue
             if one.CachedControlType == _LIST_BOX and menu_items:
                 unfolded = unfolded or one.GetCachedPropertyValue(_OPEN) == 1
                 continue
@@ -125,7 +159,24 @@ def read(handle: int, *, menu_items: bool = False) -> list[Control]:
         return []
     if menu_items and not unfolded:
         rows = [c for c in rows if c.kind != KINDS[_LIST_ITEM]]
+    # An editor may list its file and the page in it as two boxes with the same text: the page is the one to click.
+    boxes = [c for c in rows if c.kind == "text box"]
+    twice = {c for c in boxes for o in boxes if c != o and c.state == o.state and _around(c.box, o.box)}
+    rows = [c for c in rows if c not in twice] + cells
     return sorted(rows, key=lambda c: not any(_inside(c.middle, page) for page in pages))
+
+
+def _around(outer: tuple[int, int, int, int], inner: tuple[int, int, int, int]) -> bool:
+    return outer != inner and _inside(inner[:2], outer) and _inside((inner[2] - 1, inner[3] - 1), outer)
+
+
+def told(seen: list[Control]) -> list[str]:
+    """The names for an AI to read. A sheet's empty cells are summed up: there are a thousand of them."""
+    cells = [c for c in seen if c.kind == "cell"]
+    rows = [c.said() for c in seen if c.kind != "cell"]
+    if cells:
+        rows.append(f'the cells {cells[0].name} to {cells[-1].name}, each called by its name, like "{cells[0].name}"')
+    return rows
 
 
 def _tidy(text: str) -> str:
@@ -210,7 +261,8 @@ def on_screen(front: Any) -> list[Control]:
             rows = [c._replace(over=tuple(b for b in over if b != box)) for c, box in drawn] + rows + own
             nameless = [] if drawn else nameless + ([layer.box] if not own else [])
         above.append(layer)
-    return rows
+    # A browser inside an app is several windows, and each of them lists the same page.
+    return list({(c.name, c.kind, c.box): c for c in reversed(rows)}.values())[::-1]
 
 
 def is_at(control: Control) -> bool:
