@@ -222,6 +222,9 @@ class _Brain:
                    "Look yourself. Finish it if it is missing, or say done if it is there.")
             row = {"kind": "tool", "tool": "second_look", "args": {}, "result": {"ok": False, "error": why}}
             decision = self._ask_with_picture(asked, [*rows, row], picture, app, snap)
+            if decision.get("done") and not decision.get("failed"):
+                again = pc._fresh_look(ask, asked, steps, rows)
+                gone = fresh_eyes.missing(again.rows(lambda: self._control.interrupted() or doing.halted()))
         if gone and decision.get("done"):
             told = str(decision.get("summary") or "Done").rstrip(". ")
             decision = {**decision, "summary": f"{told}. Please check this yourself: {gone[:300]}."}
