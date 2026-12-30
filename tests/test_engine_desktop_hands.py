@@ -234,3 +234,30 @@ def test_what_one_job_leaves_alone_does_not_count_for_the_next(made_up):
         hands.look()
         assert pc.LEFT_ALONE.get() == MAIL
     assert pc.LEFT_ALONE.get() is None
+
+
+def test_nothing_is_pressed_on_orvimas_own_approval_page(made_up, monkeypatch):
+    with DesktopHands(GOAL) as hands:
+        hands.look()
+        monkeypatch.setattr(front_window, "approval_page_in_front", lambda: True)
+        assert hands.do(Step("desktop_click", {"name": "Name"}))["ok"] is False
+    assert made_up.did == []
+
+
+def test_a_look_during_which_the_window_changed_does_not_count(made_up, monkeypatch):
+    def changes_meanwhile():
+        seen = made_up.snapshot()
+        made_up.front = MAIL
+        return seen
+
+    with DesktopHands(GOAL) as hands:
+        monkeypatch.setattr(pc, "desktop_snapshot", changes_meanwhile)
+        with pytest.raises(RuntimeError):
+            hands.look()
+
+
+def test_another_page_in_the_same_window_is_not_proved(made_up):
+    with DesktopHands(GOAL, sure=lambda *_: True) as hands:
+        first, done, _ = _fill(hands)
+        made_up.front = FORM._replace(title="Address form, page 2")
+        assert not hands.proved(done, first, hands.look())
