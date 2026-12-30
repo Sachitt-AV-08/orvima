@@ -88,8 +88,9 @@ class Engine:
         except Exception as exc:
             return {"ok": False, "steps": 0, "error": f"look error: {exc}", "history": [], "proved": False,
                     "from_memory": False, "asked_ai": 0}
-        first_row = {"kind": "tool", "tool": "look", "args": {}, "result": dict(first_view.shown),
-                     "page": dict(first_view.shown)}
+        seen = dict(first_view.shown)
+        first_row = {"kind": "tool", "tool": "look", "args": {}, "result": {"ok": bool(seen.get("ok", True))},
+                     "page": seen}
         state = _Run(first_view=first_view, last_view=first_view, history=[first_row])
         try:
             found = self._route_call("find", goal, first_view.place)
@@ -169,7 +170,7 @@ class Engine:
         while True:
             self._check_stopped()
             if state.asked_ai >= self._max_steps:
-                raise _Stop(f"exceeded max_steps ({self._max_steps})")
+                raise _Stop(f"did not finish in {self._max_steps} steps")
             plan_view = state.last_view
             try:
                 decision = self._brain.decide(goal, state.history)
@@ -230,15 +231,16 @@ class Engine:
         if not approved:
             state.denied = True
             raise _Stop(reason, denied=True, route_failed=True)
-        if self._judge(step) != snapshot:
+        place = state.last_view.place
+        if self._judge(step) != snapshot or self._look(state).place != place:
             err = {"ok": False, "error": "target changed after approval"}
-            state.history.append(_row(step.tool, step.args, err, self._look(state).shown))
+            state.history.append(_row(step.tool, step.args, err, state.last_view.shown))
             return False
         return True
 
     def _execute(self, state: _Run, goal: str, step: Step, view: View) -> str:
         if state.steps >= self._max_attempts:
-            raise _Stop(f"exceeded max_attempts ({self._max_attempts})")
+            raise _Stop(f"did not get further in {self._max_attempts} tries")
         if "user_requested" in step.args:
             step = _clean_step(step.tool, step.args)
         judged = self._judge(step)
@@ -263,7 +265,12 @@ class Engine:
             return "ok"
         state.failed = True
         error = str(result.get("error") or "")
-        failure = classify(error, tool=step.tool, args=dict(step.args))
+        if result.get("nothing_done"):
+            return "retryable"
+        if not allowed:  # a yes is for one time, and this may have gone through all the same
+            raise _Stop(f"{error} [not tried again: it was approved for one time]", route_failed=True)
+        # With what the target is really called: the ref of a button says nothing about it being Pay.
+        failure = classify(error, tool=step.tool, args={**step.args, **snapshot})
         if failure.retryable:
             return "retryable"
-        raise _Stop(error or failure.reason, route_failed=True)
+        raise _Stop(f"{error} [not tried again, {failure.cls.value}: {failure.reason}]", route_failed=True)

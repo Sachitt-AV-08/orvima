@@ -91,7 +91,7 @@ _IRREVERSIBLE_WORDS = (
 
 #: Tools that can commit something even without a suggestive selector, because
 #: pressing a key or submitting a form is often the irreversible half of a step.
-_IRREVERSIBLE_TOOLS = frozenset({"browse_press"})
+_IRREVERSIBLE_TOOLS = frozenset({"browse_press", "desktop_hotkey"})
 
 # Enter inside a form is a submit, which is why browse_press is treated as
 # irreversible above rather than being retried like a click.
@@ -152,6 +152,8 @@ def looks_irreversible(tool: str, args: dict | None) -> tuple[bool, str]:
     args = args or {}
     if tool in _IRREVERSIBLE_TOOLS:
         return True, f"{tool} can commit a form submission"
+    if tool == "desktop_type" and (args.get("submit") or re.search(r"[\r\n]", str(args.get("text") or ""))):
+        return True, "typing with Enter can commit a form submission"
 
     # Only the arguments that *identify the action* are inspected. ``text`` and
     # ``value`` are deliberately excluded for browse_type and browse_fill: they
@@ -163,7 +165,9 @@ def looks_irreversible(tool: str, args: dict | None) -> tuple[bool, str]:
     # has-text() filter, so it does describe the target and is included.
     identifying = ("selector", "ref", "key", "url")
     if tool in ("browse_click", "browse_hover"):
-        identifying += ("text", "value")
+        identifying += ("text", "value", "target_label")
+    if tool == "desktop_click":
+        identifying += ("name", "target_label")
     # For browse_eval the expression *is* the action - there is no other argument
     # that identifies what will happen. Without this the whole escape hatch runs
     # unclassified, which is the opposite of what the guard is for.

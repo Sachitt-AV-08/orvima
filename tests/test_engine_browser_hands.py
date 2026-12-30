@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from typing import Any
 
 from orvima.bench_site import BenchSite
@@ -404,6 +405,9 @@ def test_proved_accepts_only_verified_safe_jobs() -> None:
     assert BrowserHands(_form_browser(), goal + " and press Send").proved(good, before, after) is False
     assert BrowserHands(_form_browser()).proved(good, before, after) is False
     assert hands.proved(good[:-1], before, after) is False
+    assert BrowserHands(_form_browser(), goal + ", not the phone, and press Send").proved(good, before, after) is False
+    longer = replace(after, parts=(replace(after.parts[0], state="ada@example.com.au"), *after.parts[1:]))
+    assert hands.proved(good, before, longer) is False
 
     # Only read -> False.
     assert hands.proved([(Step("browse_snapshot"), Meaning("read"))], before, after) is False

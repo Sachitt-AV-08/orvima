@@ -100,9 +100,8 @@ def _norm(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
-def _holds(wanted: str, actual: str, *, exact_empty: bool = False) -> bool:
-    n = _norm(wanted)
-    return (not _norm(actual) if exact_empty else True) if not n else n in _norm(actual)
+def _holds(wanted: str, actual: str) -> bool:
+    return _norm(wanted) in _norm(actual)
 
 
 def _wrong_words(view: View) -> set[str]:
@@ -181,8 +180,8 @@ class BrowserHands:
             return {"ok": False, "error": "tool returned no result"}
         # A click has a "verified" too, which only says whether the page visibly changed.
         if step.tool in _FILL_TOOLS and res.get("ok") and res.get("verified") is False:
-            return {**res, "ok": False, "error": res.get("error") or "the text did not arrive"}
-        return res
+            res = {**res, "ok": False, "error": res.get("error") or "the text did not arrive"}
+        return {k: v for k, v in res.items() if k not in ("typed", "value")}  # it is in the step already
 
     def judged(self, step: Step) -> dict[str, Any]:
         out = with_label(self._browser, step.tool, step.args)
@@ -243,7 +242,8 @@ class BrowserHands:
         return ""
 
     def proved(self, done: list[tuple[Step, Meaning]], before: View, after: View) -> bool:
-        if not self._goal or not _asked_for(self._goal, done, before):
+        # "Not the phone, and press Send": where the part to leave out ends is anybody's guess.
+        if not self._goal or proof._LEAVE.search(self._goal) or not _asked_for(self._goal, done, before):
             return False
         writes, choices = {}, {}
         presses: Counter[tuple[str, str]] = Counter()
@@ -270,7 +270,7 @@ class BrowserHands:
             for name, wanted in entries.items():
                 p = _unique(after.parts, name, kinds)
                 bad = p is None or p.state == "(hidden)" or p.ref in un_a
-                if bad or not _holds(wanted, p.state, exact_empty=True):
+                if bad or _norm(wanted) != _norm(p.state):
                     return False
         for (name, kind), count in presses.items():
             b, a = _unique(before.parts, name, frozenset({kind})), _unique(after.parts, name, frozenset({kind}))

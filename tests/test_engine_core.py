@@ -251,7 +251,7 @@ def test_basic_run_history_and_keep() -> None:
     assert res["asked_ai"] == 2
     assert res["proved"] is True
     assert res["from_memory"] is False
-    assert res["history"][0] == {"kind": "tool", "tool": "look", "args": {}, "result": {"ok": True, "v": 0},
+    assert res["history"][0] == {"kind": "tool", "tool": "look", "args": {}, "result": {"ok": True},
                                  "page": {"ok": True, "v": 0}}
     assert res["history"][1]["page"] == {"ok": True, "v": 1}
     assert gate.calls[0]["session_id"] == "s1"
@@ -934,3 +934,55 @@ def test_a_step_that_shows_up_late_gets_one_more_look() -> None:
     res = Engine(hands, FakeBrain([]), FakeGate(), routes=routes).run("press later")
     assert res["from_memory"] is True
     assert hands.do_calls == [Step(tool="click", args={"ref": "e2"})]
+
+
+def test_a_press_that_may_have_gone_through_is_never_tried_again() -> None:
+    slow = {"ok": False, "error": "Timeout 10000ms exceeded"}
+    click = {"tool": "browse_click", "args": {"ref": "e1"}}
+    for label, runs in (("Pay now", 1), ("Next page", 2)):  # a ref alone does not say which it is
+        hands = FakeHands(results=[slow, {"ok": True}], judged_fn=lambda s, n=label: {**s.args, "target_label": n})
+        res = Engine(hands, FakeBrain([click, click, {"done": True, "summary": "x"}]), FakeGate()).run("go on")
+        assert len(hands.do_calls) == runs
+        assert res["ok"] is (runs == 2)
+
+
+def test_an_approved_step_that_failed_is_never_tried_again() -> None:
+    hands = FakeHands(results=[{"ok": False, "error": "Timeout 10000ms exceeded"}, {"ok": True}])
+    click = {"tool": "browse_click", "args": {"ref": "e1"}}
+
+    class Yes(FakeOwner):
+        def allow(self, *_: Any) -> bool:
+            return True
+
+    class Holds(FakeGate):
+        def check(self, *_: Any, **__: Any) -> FakeVerdict:
+            return FakeVerdict(allowed=False)
+
+    res = Engine(hands, FakeBrain([click, click]), Holds(), owner=Yes()).run("go on")
+    assert res["ok"] is False
+    assert len(hands.do_calls) == 1
+
+
+def test_what_was_certainly_not_tried_may_be_tried_again() -> None:
+    hands = FakeHands(results=[{"ok": False, "nothing_done": True, "error": "odd"}, {"ok": True}])
+    click = {"tool": "browse_click", "args": {"ref": "e1"}}
+    res = Engine(hands, FakeBrain([click, click, {"done": True, "summary": "x"}]), FakeGate()).run("go on")
+    assert res["ok"] is True
+    assert len(hands.do_calls) == 2
+
+
+def test_a_yes_for_one_page_does_not_count_on_another() -> None:
+    here, there = View(place="web:shop.com", shown={"ok": True}), View(place="web:other.com", shown={"ok": True})
+    hands = FakeHands(views=[here, there])
+
+    class Holds(FakeGate):
+        def check(self, *_: Any, **__: Any) -> FakeVerdict:
+            return FakeVerdict(allowed=False)
+
+    class Yes(FakeOwner):
+        def allow(self, *_: Any) -> bool:
+            return True
+
+    brain = FakeBrain([{"tool": "fill", "args": {"text": "a"}}, {"done": True, "failed": True, "summary": "moved"}])
+    Engine(hands, brain, Holds(), owner=Yes()).run("fill it")
+    assert hands.do_calls == []

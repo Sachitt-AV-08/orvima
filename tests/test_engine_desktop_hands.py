@@ -124,12 +124,14 @@ def test_nothing_is_done_when_another_window_came_to_the_front(made_up):
 def test_after_a_yes_its_window_comes_back_or_the_job_ends(made_up):
     with DesktopHands(GOAL) as hands:
         hands.look()
-        made_up.front = MAIL
-        assert hands.judged(Step("desktop_click", {"name": "Name"}))["target_label"] == "Name"
+        step = Step("desktop_click", {"name": "Name"})
+        first = hands.judged(step)
+        made_up.front = MAIL  # the page the yes was said on
+        assert hands.judged(step) == first
         assert made_up.front == FORM
         made_up.front, made_up.back = MAIL, False
         with pytest.raises(RuntimeError):
-            hands.judged(Step("desktop_click", {"name": "Name"}))
+            hands.judged(step)
         with pytest.raises(RuntimeError):
             hands.look()
 
@@ -261,3 +263,61 @@ def test_another_page_in_the_same_window_is_not_proved(made_up):
         first, done, _ = _fill(hands)
         made_up.front = FORM._replace(title="Address form, page 2")
         assert not hands.proved(done, first, hands.look())
+
+
+def test_a_window_the_user_went_to_is_not_pulled_away_from_them(made_up):
+    with DesktopHands(GOAL) as hands:
+        hands.look()
+        assert hands.do(Step("desktop_click", {"name": "Name"}))["ok"]
+        hands.look()
+        made_up.front = MAIL
+        hands.judged(Step("desktop_type", {"text": "Asha"}))
+        assert made_up.front == MAIL
+        with pytest.raises(RuntimeError):
+            hands.look()
+        assert made_up.front == MAIL
+
+
+def test_a_window_of_another_program_is_not_the_jobs_even_right_after_a_click(made_up):
+    with DesktopHands(GOAL) as hands:
+        hands.look()
+        assert hands.do(Step("desktop_click", {"name": "Name"}))["ok"]
+        made_up.front = Window(3, 30, "Chat with a friend")
+        with pytest.raises(RuntimeError):
+            hands.look()
+
+
+def test_another_tab_of_the_same_window_gets_no_keys(made_up):
+    with DesktopHands(GOAL) as hands:
+        hands.look()
+        made_up.front = FORM._replace(title="My bank")
+        result = hands.do(Step("desktop_type", {"text": "Asha"}))
+    assert result["ok"] is False and result["nothing_done"] is True
+    assert made_up.did == []
+
+
+def test_only_what_was_judged_is_pressed(made_up, monkeypatch):
+    with DesktopHands(GOAL) as hands:
+        hands.look()
+        step = Step("desktop_click", {"x": 75, "y": 60})
+        assert hands.judged(step)["target_label"] == "Name"
+        monkeypatch.setattr(controls, "on_screen", lambda _: [Control("Delete all", "button", (100, 100, 200, 140))])
+        assert hands.do(step)["nothing_done"] is True
+    assert made_up.did == []
+
+
+def test_the_ais_own_word_for_a_nameless_place_is_not_passed_on(made_up):
+    with DesktopHands(GOAL) as hands:
+        hands.look()
+        assert "target_label" not in hands.judged(Step("desktop_click", {"x": 600, "y": 600, "target_label": "OK"}))
+
+
+def test_after_tab_nobody_knows_which_box_has_the_keyboard(made_up, monkeypatch):
+    monkeypatch.setattr(pc, "desktop_hotkey", lambda **_: {"ok": True})
+    write = Meaning("write", "Name", "Asha", "text box")
+    for keys, known in (("ctrl+a", True), (["Ctrl", "A"], True), ("tab", False), ("enter", False)):
+        with DesktopHands(GOAL) as hands:
+            hands.look()
+            hands.do(Step("desktop_click", {"name": "Name"}))
+            hands.do(Step("desktop_hotkey", {"keys": keys}))
+            assert (hands.aim(write, hands.look()) is not None) is known

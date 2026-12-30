@@ -6,7 +6,8 @@ uses. It is called here, not written again.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from .. import controls, front_window, hand, local_brain, own_cursor, proof
@@ -16,8 +17,11 @@ from .contract import Meaning, Part, Step, View
 _BOXES = ("text box", "number box", "cell")
 _TOOLS = ("desktop_open", "desktop_click", "desktop_type", "desktop_hotkey", "desktop_scroll", "desktop_snapshot")
 _THEIRS = "Nothing was done: that window is the user's own and this job is not about it. Open what the job needs first."
+_ELSE = "What is there changed while this was being checked, so nothing was pressed. Look again."
+_AWAY = "Another window came to the front, so I stopped. Nothing was done in it."
+_KEEPS_BOX = re.compile(
+    r"(ctrl|shift|ctrl\+shift)\+(a|c|v|x|z|y|home|end|left|right)|home|end|left|right|backspace|delete")
 _MOVED = "Another window came to the front, so nothing was done. Look again."
-_GONE = "The window this job was working in is gone, and another one of the user's is in front. Nothing was done in it."
 
 #: Says whether the job is finished, from the goal and what changed: the second key, next to the rules in `proof`.
 Sure = Callable[[str, str], bool]
@@ -35,6 +39,7 @@ class DesktopHands:
         self._pressed: set[str] = set()  # without the mouse
         self._first: dict[int, tuple[str, tuple[Part, ...], list[str] | None]] = {}  # each window as it was found
         self._alone: Any = None
+        self._asked: tuple[Step, dict[str, Any]] | None = None  # the last step the gate was asked about, and as what
 
     def __enter__(self) -> DesktopHands:
         self._alone = pc.LEFT_ALONE.set(None)
@@ -51,10 +56,11 @@ class DesktopHands:
             self._place = pc._Place(front)
             if front is not None and not pc._is_about(self._goal, front):
                 pc.LEFT_ALONE.set(front)
-        elif self._place.strayed(front):
-            if not front_window.go_back_to(self._place.home):
-                raise RuntimeError(_GONE)
-            front = front_window.front_window()
+        elif self._not_ours(front):
+            raise RuntimeError(_AWAY)  # the user may be working there: it is not pulled away from them
+        else:
+            self._place.take(front)
+        self._place._opened = self._place._meant = False  # what came up because of the last step is known now
         snap = pc.desktop_snapshot()
         if not snap.get("ok"):
             raise RuntimeError(str(snap.get("error") or "The screen could not be read."))
@@ -72,11 +78,15 @@ class DesktopHands:
 
     def judged(self, step: Step) -> dict[str, Any]:
         args = {k: v for k, v in step.args.items() if k not in ("user_requested", "peer_id")}
-        if step.tool in front_window.AIMED_TOOLS and pc._front_changed(self._front):
-            # Saying yes on this PC puts the page or window it was said in in front.
+        again = self._asked is not None and self._asked[0] is step
+        if again and step.tool in front_window.AIMED_TOOLS and pc._front_changed(self._front):
+            # Asked a second time: there was a yes, and saying it on this PC puts the page it was said on in front.
             if not front_window.go_back_to(self._front):
                 raise RuntimeError(front_window.LOST)
-        return self._aimed(args)[0] if step.tool == "desktop_click" else args
+        if step.tool == "desktop_click":
+            args = self._aimed(args)[0]
+        self._asked = (step, args)
+        return dict(args)
 
     def do(self, step: Step) -> dict[str, Any]:
         try:
@@ -87,17 +97,19 @@ class DesktopHands:
     def _do(self, step: Step) -> dict[str, Any]:
         tool, args = step.tool, {k: v for k, v in step.args.items() if k not in ("user_requested", "peer_id")}
         if tool not in _TOOLS:
-            return {"ok": False, "error": f"unknown desktop tool {tool!r}"}
+            return _not_done(f"unknown desktop tool {tool!r}")
         if tool in front_window.AIMED_TOOLS and (why := self._not_here()):
-            return {"ok": False, "error": why}
+            return _not_done(why)
         label = ""
         if tool == "desktop_click":
             args, why = self._aimed(args)
             label = str(args.get("target_label") or "")
             if not why and self._place.shuts(self._goal, label, args.get("y"), self._front, self._snap):
                 why = "That shuts the user's own window, and the goal does not ask for it."
+            if not why and self._asked is not None and self._asked[0] is step and args != self._asked[1]:
+                why = _ELSE  # only what was judged may be pressed
             if why:
-                return {"ok": False, "error": why}
+                return _not_done(why)
         elif tool == "desktop_open":
             args["target"] = args.get("target") or args.get("app") or args.get("url") or args.get("name") or ""
         for key, scale in (("x", "scale_x"), ("y", "scale_y")):
@@ -108,7 +120,8 @@ class DesktopHands:
             result = getattr(pc, tool)(**args)
         if own.pressed:
             self._pressed.add(label)  # when it is asked for again it changed nothing, so then the mouse does it
-        self._place.did(tool, args)
+        if result.get("ok"):
+            self._place.did(tool, args)
         self._remember_box(tool, args, label)
         alone = pc.LEFT_ALONE.get()
         if tool == "desktop_open" and result.get("window_in_front") and alone is not None and pc._in_front(alone):
@@ -126,12 +139,23 @@ class DesktopHands:
             return pc.APPROVAL_PAGE_REFUSED
         now = front_window.front_window()
         # Not known is not the same as unchanged.
-        return _MOVED if now is None or self._front is None or now.handle != self._front.handle else ""
+        # The title too: another tab of one browser is the same window.
+        return "" if self._front is not None and front_window._same(now, self._front) else _MOVED
+
+    def _not_ours(self, front: front_window.Window | None) -> bool:
+        """Whether a window the last step did not bring up is in front."""
+        place = self._place
+        if place.home is None or front is None or front.handle in place._here or place._opened:
+            return False
+        return place.theirs(front) or not place._meant
 
     def _aimed(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
         """The click as a place, with the name Windows gives what is there at this moment."""
-        now = {**self._snap, "controls": controls.on_screen(self._front) if self._front else []}
-        return pc._aim(args, now)
+        listed = controls.on_screen(self._front) if self._front else []
+        aimed, why = pc._aim(args, {**self._snap, "controls": listed})
+        if not any(c.name == aimed.get("target_label") for c in listed):
+            aimed.pop("target_label", None)  # the AI's own word for it. Without a name the gate asks a person
+        return aimed, why
 
     def _remember_box(self, tool: str, args: dict[str, Any], label: str) -> None:
         if tool == "desktop_click":
@@ -139,6 +163,8 @@ class DesktopHands:
             self._box = label if len(kinds) == 1 and kinds[0] in _BOXES else ""
         elif tool == "desktop_open" or args.get("submit"):
             self._box = ""
+        elif tool == "desktop_hotkey" and not _KEEPS_BOX.fullmatch(_keys(args)):
+            self._box = ""  # Tab goes to another box
 
     # ------------------------------------------------------ in plain words --
 
@@ -151,8 +177,7 @@ class DesktopHands:
             name = str(args.get("target") or args.get("app") or args.get("url") or args.get("name") or "")
             return Meaning("other" if extra else "open", name)
         if step.tool == "desktop_hotkey":
-            keys = args.get("keys") or ""
-            return Meaning("keys", (keys if isinstance(keys, str) else "+".join(map(str, keys))).lower())
+            return Meaning("keys", _keys(args))
         if step.tool == "desktop_type":
             kind = next((p.kind for p in view.parts if p.name == self._box), "")
             return Meaning("other" if args.get("submit") else "write", self._box, str(args.get("text") or ""), kind)
@@ -199,6 +224,15 @@ class DesktopHands:
             and proof.left_its_marks(steps, was, held, fresh, local_brain.SETTLES)
             and self._sure(self._goal, proof.told(was, held, fresh))
         )
+
+
+def _not_done(why: str) -> dict[str, Any]:
+    return {"ok": False, "nothing_done": True, "error": why}
+
+
+def _keys(args: Mapping[str, Any]) -> str:
+    keys = args.get("keys") or ""
+    return (keys if isinstance(keys, str) else "+".join(map(str, keys))).lower().replace(" ", "")
 
 
 def _controls(parts: tuple[Part, ...]) -> list[controls.Control]:

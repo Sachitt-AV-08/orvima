@@ -53,7 +53,10 @@ class Hands(Protocol):
     def look(self) -> View: ...
 
     def do(self, step: Step) -> dict[str, Any]:
-        """Run it once. Always a dict with "ok", and "error" when it is false. Never raises."""
+        """Run it once. Always a dict with "ok", and "error" when it is false. Never raises.
+
+        "nothing_done": True says for certain that it was not even tried, so another try is safe.
+        """
 
     def judged(self, step: Step) -> dict[str, Any]:
         """The arguments as the safety gate must see them, with what the target is really called right now."""
