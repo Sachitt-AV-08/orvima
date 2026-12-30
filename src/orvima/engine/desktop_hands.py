@@ -237,15 +237,15 @@ class DesktopHands:
         if self._sure is None or self._front is None or self._front.handle not in self._first:
             return False
         title, parts, words = self._first[self._front.handle]
+        if title != self._front.title or proof._LEAVE.search(self.goal) or not said(self.goal, done, parts, title):
+            return False  # asked first, for it costs nothing: this is looked at after each step
         now = controls.words(self._front.handle)
-        if title != self._front.title or words is None or now is None:
+        if words is None or now is None:
             return False
         steps, was, held = _told(done), _controls(parts), _controls(after.parts)
         fresh = [w for w in now if w not in words]
         return bool(
-            not proof._LEAVE.search(self.goal)
-            and said(self.goal, done, parts, title)
-            and proof.nothing_left_out(self.goal, steps, was, title)
+            proof.nothing_left_out(self.goal, steps, was, title)
             and proof.left_its_marks(steps, was, held, fresh, local_brain.SETTLES)
             and self._sure(self.goal, proof.told(was, held, fresh))
         )
