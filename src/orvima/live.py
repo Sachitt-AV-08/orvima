@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from . import crew, device_approvals, local_brain, own_cursor, step_notes, work_record
+from . import crew, device_approvals, google_apps, local_brain, own_cursor, step_notes, work_record
 from . import remote_desktop as rd
 
 MAX_STEPS = 60
@@ -81,6 +81,8 @@ def _told(entry: dict[str, Any]) -> str:
         "desktop_search_web": f"Search the web for {str(args.get('query', ''))[:60]}",
         "desktop_read_link": f"Read {str(args.get('url', ''))[:80]}",
     }.get(tool, "")
+    if tool in google_apps.TOOL_NAMES:
+        what = google_apps.told(args, tool)
     if tool == "desktop_hotkey":
         keys = args.get("keys") or ""
         what = f"Press {keys if isinstance(keys, str) else '+'.join(map(str, keys))}"
@@ -328,8 +330,11 @@ def start(
             raise ValueError("no AI keys saved. Add one with: orvima keys add gemini")
 
         def planner(stopped: Callable[[], bool]) -> Any:
+            google = google_apps.ready()
             return PoolPlanner(
-                pool, stopped=stopped, allowed_tools=rd.REMOTE_TOOL_NAMES, system_prompt=rd._LIVE_PROMPT
+                pool, stopped=stopped,
+                allowed_tools=rd.REMOTE_TOOL_NAMES | (google_apps.TOOL_NAMES if google else frozenset()),
+                system_prompt=rd._LIVE_PROMPT,
             )
 
     run = LiveRun(goal, planner=planner, gate=gate, home=home, opened=opened)

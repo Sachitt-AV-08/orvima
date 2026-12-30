@@ -492,6 +492,10 @@ class PoolPlanner(Planner):
         #: The app the next step is for. None when nobody said.
         self.about: str | None = None
 
+    def ask_plain(self, system: str, user: str, *, parse: Any = str) -> Any:
+        """A question of its own, with nothing of the job but what is in it."""
+        return self._pool.ask(system, user, stopped=self._stopped, parse=parse)
+
     def decide(self, goal: str, history: list[dict], *, image_b64: str | None = None) -> dict:
         decision, slot = self._pool.call(
             lambda s: s.planner(**self._options).decide(goal, history, image_b64=image_b64),

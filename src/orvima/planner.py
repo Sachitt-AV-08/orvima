@@ -81,7 +81,7 @@ def _tool_usage(name: str) -> str:
     elif fn is None and name.startswith("desktop_"):
         from . import remote_desktop
 
-        fn = getattr(remote_desktop, name, None)
+        fn = next((t for t in remote_desktop.REMOTE_TOOLS if t.__name__ == name), None)
     elif fn is None and name.startswith("screen_"):
         from . import screen_draw
 

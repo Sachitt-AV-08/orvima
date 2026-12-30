@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   worked by name too, and read back the same way
 - "Send "On my way" on WhatsApp to +91 …" is sent without any AI reading your chats: you are asked once, with the
   number and the words, and it is sent only when the box holds exactly those words for that number
+- Google Calendar, Gmail, Drive and Tasks can be read without opening a browser, through Google's own `gwscli`, once you
+  have signed in to it. They are read only when the job is about them, and what was read goes to the AI that does the
+  job. Adding an event, a task or a mail draft asks you each time. Nothing can be sent, shared, changed or deleted
+- Longer jobs get a second look before they are called done: an AI that is told only what you asked, what ran and what
+  is on the screen. It can send the job back once. The idea is Google's Elephant-Goldfish Model
 - Empty boxes are filled at once and without the keyboard, in the exact box the job is about. If you go to another
   window while a web form is being filled, the boxes that were next are still filled there, and nothing is pressed
 - The window you have in front is left alone, and no AI is shown it, unless the job is about it. Orvima asks if it

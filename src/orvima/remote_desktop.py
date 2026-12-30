@@ -42,7 +42,9 @@ from . import (
     device_approvals,
     doing,
     fill,
+    fresh_eyes,
     front_window,
+    google_apps,
     guide,
     hand,
     local_brain,
@@ -977,9 +979,12 @@ REMOTE_TOOLS = (
     desktop_hotkey,
     desktop_scroll,
     *reach.REACH_TOOLS,
+    *google_apps.GOOGLE_TOOLS,
 )
 #: What the brain may use on this PC: these, and showing things on the screen.
-REMOTE_TOOL_NAMES = frozenset(fn.__name__ for fn in REMOTE_TOOLS) | screen_draw.SCREEN_TOOL_NAMES
+REMOTE_TOOL_NAMES = (
+    frozenset(fn.__name__ for fn in REMOTE_TOOLS) - google_apps.TOOL_NAMES | screen_draw.SCREEN_TOOL_NAMES
+)
 
 
 class _UserInterruptMonitor:
@@ -1262,6 +1267,14 @@ class _Proof:
         )
 
 
+def _fresh_look(
+    ask: Callable[..., Any], goal: str, steps: list[dict[str, Any]], history: list[dict[str, Any]]
+) -> fresh_eyes.FreshEyes:
+    from .planner import LLMPlanner  # noqa: PLC0415
+
+    return fresh_eyes.FreshEyes(ask, goal, steps, LLMPlanner._render(history)[1])
+
+
 def _same_picture(before: dict[str, Any], after: dict[str, Any]) -> bool:
     """Whether nothing but a blinking cursor changed between two looks."""
     if any((before.get(k) or "") != (after.get(k) or "") for k in ("front_title", "display")):
@@ -1412,6 +1425,8 @@ def _their_answer(
     """The next steps from one of the services."""
     if hints := step_notes.hints(app, _names(snap)):
         goal = f"{goal}\n\n{hints}"  # for this question only: the gate is shown the goal as it was given
+    if google_apps.wanted(goal):
+        goal = f"{goal}\n\n{google_apps.how()}"
     if hasattr(planner, "about"):
         planner.about = app
     began = time.monotonic()
@@ -1717,6 +1732,10 @@ def run_remote_brain_goal(
     own_hand = hand.Hand("")
     doubts = 0  # how often it was called done while a box said otherwise
     early: _EarlyCheck | None = None
+    eyes: fresh_eyes.FreshEyes | None = None
+    sent_back = False  # by the second look, which it may do once
+    idle = 0  # how often it was called done before anything ran
+    ask_fresh = getattr(active_planner, "ask_plain", None) if control is not None and drives_this_pc else None
     place = _Place(looked_at if drives_this_pc else None)
     began = _Proof(snap, looked_at) if quick and control is not None and drives_this_pc and not _state else None
     for step in range(first_step, max_steps + 1):
@@ -1776,6 +1795,7 @@ def run_remote_brain_goal(
         app = front_window.app_of(looked_at) if control is not None and not from_queue else ""
         not_shown = drives_this_pc and str(snap.get("screen_text") or "").startswith(_NOT_SHOWN)
         app = "" if not_shown else app
+        theirs_too = control is not None and google_apps.wanted(goal)  # the small model does not know these tools
         if approved is not None:
             step_notes.nobody()
         by_name = bool(img_b64) and not show and (
@@ -1786,7 +1806,7 @@ def run_remote_brain_goal(
             try:
                 decision = (
                     approved or (queued.pop(0) if queued else None)
-                    or (_own_answer(quick, goal, history, snap, app) if quick and by_name else None)
+                    or (_own_answer(quick, goal, history, snap, app) if quick and by_name and not theirs_too else None)
                     # The picture is being judged already, so nobody else needs to be asked from names alone.
                     or ({"done": True} if early and by_name else None)
                     or _their_answer(
@@ -1810,6 +1830,8 @@ def run_remote_brain_goal(
         if by_name and decision.get("done"):
             show = True  # never finished, or given up, on names alone
             snap, looked_at = _look(pid, history)
+            if ask_fresh and (eyes is None or eyes.steps != len(steps_log)) and fresh_eyes.worth_it(steps_log):
+                eyes = _fresh_look(ask_fresh, goal, steps_log, history)
             sure = early.done(goal, snap, lambda: doing.halted() or control.interrupted()) if early else None
             early = None
             if sure is None or control.interrupted() or doing.halted():
@@ -1842,13 +1864,44 @@ def run_remote_brain_goal(
                 snap, looked_at = _look(pid, history)
                 continue
 
+        if decision.get("done") and theirs_too and not steps_log:
+            # Seen with a real one: "the reminder has been set", and nothing had run.
+            idle += 1
+            if idle > 2:
+                return {"ok": False, "peer_id": pid, "steps": step - 1, "history": steps_log,
+                        "error": "Nothing was done: the AI only said it was. Please ask me again."}
+            history.append({"kind": "tool", "tool": "desktop_google_read", "args": {}, "result": {
+                "ok": False, "error": "This was not called. No step has run yet, so nothing is done. Call the tool."}})
+            queued = []
+            continue
+
+        checked: list[dict[str, str]] = []
+        if decision.get("done") and not decision.get("failed") and ask_fresh and fresh_eyes.worth_it(steps_log):
+            if eyes is None or eyes.steps != len(steps_log):
+                eyes = _fresh_look(ask_fresh, goal, steps_log, history)
+            checked = eyes.rows(lambda: control.interrupted() or doing.halted())
+            if control.interrupted() or doing.halted():
+                continue
+            if (gone := fresh_eyes.missing(checked)) and not sent_back:
+                sent_back, eyes = True, None
+                history.append({"kind": "tool", "tool": "second_look", "args": {}, "result": {
+                    "ok": False, "error": f"Somebody who only sees the screen did not find this: {gone[:500]}. "
+                    "Look yourself. Finish it if it is missing, or say done if it is there."}})
+                queued, show = [], True
+                snap, looked_at = _look(pid, history)
+                continue
+
         if decision.get("done"):
+            summary = str(decision.get("summary") or "done")
+            if gone := fresh_eyes.missing(checked):
+                summary = f"{summary.rstrip('. ')}. Please check this yourself: {gone[:300]}."
             return {
                 "ok": not decision.get("failed"),
                 "peer_id": pid,
                 "steps": step - 1,
-                "summary": decision.get("summary", "done"),
+                "summary": summary,
                 "history": steps_log,
+                **({"checked": checked} if checked else {}),
             }
 
         tool_name = str(decision.get("tool", ""))
@@ -1930,6 +1983,8 @@ def run_remote_brain_goal(
             continue
         elif gate is not None:
             verdict = gate.check(tool_name, args, plan=goal, user_requested=False)
+            if getattr(verdict, "allowed", True) and (why := google_apps.leaves(goal, steps_log, tool_name, args)):
+                verdict = SimpleNamespace(allowed=False, risk="outward", reason=why)
             if not getattr(verdict, "allowed", True) and control is not None:
                 queued = []
                 held = _hold(tool_name, args, verdict, lambda: {"ok": True}, this_pc=drives_this_pc)
@@ -2089,6 +2144,8 @@ def run_remote_brain_goal(
                     "summary": "Done. I read it back from the window, and it is all there.",
                 }
             early = _EarlyCheck(active_planner, goal, list(history), snap)
+            if ask_fresh and fresh_eyes.worth_it(steps_log):
+                eyes = _fresh_look(ask_fresh, goal, steps_log, history)
 
     return {
         "ok": False,
