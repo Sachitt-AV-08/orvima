@@ -88,7 +88,8 @@ def _told(entry: dict[str, Any]) -> str:
 
 
 class LiveRun:
-    def __init__(self, goal: str, *, planner: Any, gate: Any, peer_id: str = "local:desktop", home: Any = None) -> None:
+    def __init__(self, goal: str, *, planner: Any, gate: Any, peer_id: str = "local:desktop", home: Any = None,
+                 opened: str = "") -> None:
         if gate is None:
             raise ValueError("a live run needs the approval gate on")
         self.id = uuid.uuid4().hex[:12]
@@ -107,6 +108,8 @@ class LiveRun:
         self._changed = threading.Condition()
         self._new: list[str] = []  # said, not yet acted on
         self._said: list[str] = []  # said and part of the job now
+        #: Opened for this job already, while it was still being said.
+        self._opened = opened
         self._before: list[str] = []  # finished jobs in this conversation
         self._stop = False
         self._busy = False
@@ -150,7 +153,7 @@ class LiveRun:
                     self.status = "working"
             else:
                 # The job is over, so this is the next one in the same conversation.
-                self.goal, self._said, self._new = words, [], []
+                self.goal, self._said, self._new, self._opened = words, [], [], ""
                 self._begin()
             self._changed.notify_all()
 
@@ -213,6 +216,8 @@ class LiveRun:
                 "Since then the user has said this, newest last. Where it disagrees with the request, the newest "
                 "wins:\n" + "\n".join(f"- {s}" for s in self._said)
             )
+        if self._opened:
+            parts.append(f"{self._opened.capitalize()} is open already and in front, so do not open it again.")
         if self._before:
             parts.append(
                 "Already finished earlier in this conversation. Use it to understand the request; do not do it "
@@ -306,7 +311,8 @@ _RUNS: dict[str, LiveRun] = {}
 
 
 def start(
-    goal: str, *, planner: Callable[[Callable[[], bool]], Any] | None = None, gate: Any, home: Any = None
+    goal: str, *, planner: Callable[[Callable[[], bool]], Any] | None = None, gate: Any, home: Any = None,
+    opened: str = "",
 ) -> LiveRun:
     own_brain = planner is None
     if planner is None:
@@ -321,7 +327,7 @@ def start(
                 pool, stopped=stopped, allowed_tools=rd.REMOTE_TOOL_NAMES, system_prompt=rd._LIVE_PROMPT
             )
 
-    run = LiveRun(goal, planner=planner, gate=gate, home=home)
+    run = LiveRun(goal, planner=planner, gate=gate, home=home, opened=opened)
     if own_brain:
         run.quick = local_brain.shared()
     _RUNS[run.id] = run

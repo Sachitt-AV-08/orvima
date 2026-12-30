@@ -634,9 +634,29 @@ def cmd_live(goal: str, voice: bool = False) -> int:
     import threading  # noqa: PLC0415
 
     from . import api, front_window, live  # noqa: PLC0415
+    from . import remote_desktop as rd  # noqa: PLC0415
 
+    home, opened = front_window.front_window(), ""
+    if not goal:
+        from . import ahead  # noqa: PLC0415
+
+        try:
+            print("Getting ready to listen.")
+            ahead.warm()
+            print("Say what to do.")
+            goal, opened = ahead.hear_job(ahead.open_for(api.get_gate()))
+        except Exception as exc:  # noqa: BLE001 - no microphone, or no voice installed
+            print(f"I could not listen, so type the job instead. {exc}")
+            return 2
+        if not goal:
+            print("I did not hear anything.")
+            return 2
+        print(f"You said: {goal}")
+        if opened and rd._only_opens(goal, opened):
+            print(f"  Opened {opened.capitalize()}.")
+            return 0
     try:
-        run = live.start(goal, gate=api.get_gate(), home=front_window.front_window())
+        run = live.start(goal, gate=api.get_gate(), home=home, opened=opened)
     except ValueError as exc:
         print(exc)
         return 2
@@ -1148,8 +1168,8 @@ def main(argv: list[str] | None = None) -> int:
     p_crew.add_argument("--call", action="store_true", help=call_help)
 
     p_live = sub.add_parser("live", help="work on this PC while you watch, talk to it and take over")
-    p_live.add_argument("goal")
-    p_live.add_argument("--voice", action="store_true", help="also listen to the microphone")
+    p_live.add_argument("goal", nargs="?", default="", help="leave it out with --voice to say it")
+    p_live.add_argument("--voice", action="store_true", help="listen to the microphone")
 
     p_every = sub.add_parser("every", help='a standing job: orvima every "weekdays 08:00" "..."')
     p_every.add_argument("when", help='"every 2 hours", "daily 18:30", "weekdays 8am", "monday 09:00"')
@@ -1267,6 +1287,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "colab":
             return cmd_colab(args.action, args.project)
         if args.command == "live":
+            if not args.goal and not args.voice:
+                parser.error("say what to do, or add --voice to speak it")
             return cmd_live(args.goal, voice=args.voice)
         if args.command == "every":
             uses = [name for name, on in (("mail", args.mail), ("browser", args.own_browser)) if on]
