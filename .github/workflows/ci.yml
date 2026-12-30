@@ -54,6 +54,22 @@ jobs:
       - name: Test fail-closed gate behavior
         run: uv run --no-sync pytest --no-cov tests/test_gate_failclosed.py tests/test_gate_api.py tests/test_gate.py tests/test_gate_tools.py tests/test_sentinel_gate.py
 
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        run: npm ci
+        working-directory: web
+      - name: Build the website, without publishing it
+        run: npm run build
+        working-directory: web
+
   build-smoke:
     runs-on: ubuntu-latest
     steps:
