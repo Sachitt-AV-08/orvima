@@ -34,6 +34,7 @@ _MENU_ITEM, _MENU, _LIST_ITEM, _LIST_BOX = 50011, 50009, 50007, 50003
 _OPEN = 30070  # whether a list box is unfolded: 1
 _NAME, _TYPE, _BOX, _ENABLED, _OFFSCREEN = 30005, 30003, 30001, 30010, 30022
 _TEXT = 50020
+_ID = 30011  # the name a program gives a part of its own window
 #: What a box holds, whether it is a password, whether a switch is on, whether a row is chosen.
 _HOLDS, _SECRET, _ON, _CHOSEN = 30045, 30019, 30086, 30079
 _CAN_HOLD, _CAN_SWITCH, _CAN_CHOOSE = 30043, 30041, 30036
@@ -233,6 +234,55 @@ def words(handle: int) -> list[str] | None:
         return [t for i in range(found.Length) if (t := " ".join((found.GetElement(i).CachedName or "").split())[:200])]
     except Exception:  # noqa: BLE001
         return None
+
+
+def labelled(handle: int) -> dict[str, str]:
+    """The plain text in this window, by the name the program itself gives each piece of it."""
+    if os.name != "nt" or not handle:
+        return {}
+    try:
+        auto = _automation()
+        want = auto.CreateCacheRequest()
+        want.AddProperty(_NAME)
+        want.AddProperty(_ID)
+        shown = auto.CreateAndCondition(
+            auto.CreatePropertyCondition(_TYPE, _TEXT), auto.CreatePropertyCondition(_OFFSCREEN, False))
+        found = auto.ElementFromHandle(handle).FindAllBuildCache(_SUBTREE, shown, want)
+        if found.Length > MOST:
+            return {}
+        rows = [(str(one.GetCachedPropertyValue(_ID) or ""), " ".join((one.CachedName or "").split()))
+                for one in (found.GetElement(i) for i in range(found.Length))]
+    except Exception:  # noqa: BLE001 - then nothing is said about it
+        return {}
+    ids = [name for name, _ in rows]
+    return {name: text for name, text in rows if name and ids.count(name) == 1}
+
+
+class Displays:
+    """What an app shows of the work so far, such as the number in a calculator.
+
+    Only a piece of text that has changed since the job first saw the window counts, and only a short one. So what a
+    page or a chat says is never in it, not even when something new arrives: that is new text, not a changed one.
+    """
+
+    MOST_LETTERS, MOST_ROWS, SLOW_SECONDS = 80, 4, 0.25
+
+    def __init__(self) -> None:
+        self._first: dict[int, dict[str, str]] = {}
+        self._live: dict[int, set[str]] = {}
+        self._slow: set[int] = set()
+
+    def now(self, handle: int) -> str:
+        if not handle or handle in self._slow:
+            return ""
+        began = time.monotonic()
+        texts = labelled(handle)
+        if time.monotonic() - began > self.SLOW_SECONDS:
+            self._slow.add(handle)  # a large page: not worth the wait at every look
+        first, live = self._first.setdefault(handle, texts), self._live.setdefault(handle, set())
+        live |= {name for name, text in texts.items() if name in first and first[name] != text}
+        rows = [texts[name] for name in texts if name in live and 0 < len(texts[name]) <= self.MOST_LETTERS]
+        return "; ".join(rows) if len(rows) <= self.MOST_ROWS else ""
 
 
 def on_screen(front: Any) -> list[Control]:

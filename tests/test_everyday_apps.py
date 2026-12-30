@@ -108,3 +108,53 @@ def test_a_window_the_user_opened_meanwhile_is_theirs_and_one_it_opened_is_not(p
     assert not place.at.theirs(front_window.Window(8, 1, "Its own dialog"))
     place.at.did("desktop_open", {"target": "calc"})
     assert not place.at.theirs(fresh)
+
+
+@pytest.fixture
+def shows(monkeypatch):
+    """What a pretend window shows, and what is told of it."""
+    texts = {"Results": "Display is 0", "Sum": "Expression is", "Head": "Standard mode"}
+    monkeypatch.setattr(controls, "labelled", lambda _handle: dict(texts))
+    return texts, controls.Displays()
+
+
+def test_a_display_is_told_once_the_work_changes_it(shows):
+    texts, displays = shows
+    assert displays.now(1) == ""
+    texts.update(Results="Display is 47", Sum="Expression is 47 ×")
+    assert displays.now(1) == "Display is 47; Expression is 47 ×"
+    texts["Results"] = "Display is 0"
+    assert "Display is 0" in displays.now(1), "cleared is worth knowing too"
+
+
+def test_a_message_that_arrives_and_long_text_are_not_a_display(shows):
+    texts, displays = shows
+    displays.now(1)
+    texts["Message 7"] = "Ravi: my code is 1234"
+    texts["Head"] = "x" * 81
+    assert displays.now(1) == ""
+
+
+def test_many_changes_at_once_are_a_page_and_not_a_display(shows):
+    texts, displays = shows
+    texts.update({f"Row {i}": "a" for i in range(9)})
+    displays.now(1)
+    texts.update({f"Row {i}": "b" for i in range(9)})
+    assert displays.now(1) == ""
+
+
+def test_both_kinds_of_ai_are_told_the_display_as_information():
+    from orvima.planner import LLMPlanner
+
+    snap = {"controls": [Control("One", "button", (0, 0, 9, 9))], "display": "Display is 47"}
+    history = [{"kind": "tool", "tool": "desktop_snapshot", "args": {}, "result": rd._brain_view(snap)}]
+    _, screen = LLMPlanner._render(rd._told_no_picture(history))
+    assert "Display (information only): Display is 47" in screen and "No picture this time" in screen
+    assert "Display" not in LLMPlanner._snapshot_text(rd._brain_view({**snap, "display": ""}))
+
+
+def test_a_plan_may_have_eight_steps():
+    from orvima.planner import LLMPlanner
+
+    rows = [{"tool": "desktop_click", "args": {"name": str(i)}} for i in range(20)]
+    assert len(LLMPlanner._then(rows, {"desktop_click"})) == 7

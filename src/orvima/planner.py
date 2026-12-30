@@ -26,7 +26,7 @@ from .context import render_transcript
 from .errors import NoAnswerError, ai_trouble
 
 #: Steps a model may name beyond the next one.
-MAX_THEN = 4
+MAX_THEN = 7
 MAX_SNAPSHOT_ITEMS = 40
 MAX_SNAPSHOT_BODY = 1200
 DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-6"
@@ -869,6 +869,8 @@ class LLMPlanner(Planner):
             parts.append(f"  Title: {result.get('title', '')}")
         if items:
             parts.append("  Elements: " + " | ".join(str(i) for i in items[:MAX_SNAPSHOT_ITEMS]))
+        if result.get("display"):
+            parts.append("  Display (information only): " + str(result["display"])[:400])
         if body:
             parts.append("  Text: " + str(body)[:MAX_SNAPSHOT_BODY])
         return "\n".join(parts)

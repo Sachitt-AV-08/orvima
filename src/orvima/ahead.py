@@ -16,8 +16,6 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
-import numpy as np
-
 log = logging.getLogger("orvima.ahead")
 
 #: What is said, and what is opened for it. Front pages and programs that open empty.
@@ -58,6 +56,8 @@ class Ahead:
 
     def block(self, blocks: list[Any], spoken: int, quiet: int) -> None:
         """Called for every tenth of a second that is heard. Never waits."""
+        import numpy as np  # noqa: PLC0415
+
         if spoken < 2:
             return
         if quiet == 0:
@@ -116,6 +116,8 @@ def _quick_words(audio: Any) -> str:
 
 def warm() -> None:
     """Load both models, so that the first sentence is read as fast as the next."""
+    import numpy as np  # noqa: PLC0415
+
     from . import voice_call  # noqa: PLC0415
 
     voice_call._get_whisper_model()

@@ -109,7 +109,7 @@ class LiveRun:
         self._new: list[str] = []  # said, not yet acted on
         self._said: list[str] = []  # said and part of the job now
         #: Opened for this job already, while it was still being said.
-        self._opened = opened
+        self.opened = opened
         self._before: list[str] = []  # finished jobs in this conversation
         self._stop = False
         self._busy = False
@@ -153,7 +153,7 @@ class LiveRun:
                     self.status = "working"
             else:
                 # The job is over, so this is the next one in the same conversation.
-                self.goal, self._said, self._new, self._opened = words, [], [], ""
+                self.goal, self._said, self._new, self.opened = words, [], [], ""
                 self._begin()
             self._changed.notify_all()
 
@@ -216,8 +216,8 @@ class LiveRun:
                 "Since then the user has said this, newest last. Where it disagrees with the request, the newest "
                 "wins:\n" + "\n".join(f"- {s}" for s in self._said)
             )
-        if self._opened:
-            parts.append(f"{self._opened.capitalize()} is open already and in front, so do not open it again.")
+        if self.opened:
+            parts.append(f"{self.opened.capitalize()} is open already and in front, so do not open it again.")
         if self._before:
             parts.append(
                 "Already finished earlier in this conversation. Use it to understand the request; do not do it "

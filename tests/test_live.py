@@ -514,7 +514,20 @@ def test_the_mouse_is_the_users_while_buttons_are_pressed_without_it(pc, own):
     assert _over(run).status == "done"
 
 
+def test_the_same_button_twice_leaves_the_mouse_alone(pc, own, monkeypatch):
+    """The two 4s of 44, in one plan and in the next one, while the display goes on."""
+    def goes_on(*_):
+        pc.picture = _picture((50, 200, 100 + 40 * len(pc.did), 260))
+
+    goes_on()
+    monkeypatch.setattr(own_cursor, "pressed", goes_on)
+    run, _ = _start({**_click("a", 105), "then": [_click("a", 105), _click("b", 205)]}, _click("b", 205))
+    assert _over(run).status == "done"
+    assert pc.did == [("quiet", "a"), ("quiet", "a"), ("quiet", "b"), ("quiet", "b")]
+
+
 def test_a_press_that_did_nothing_is_done_with_the_mouse(pc, own):
+    pc.picture = _picture()  # it never changes
     run, _ = _start(_click("Save"), _type("x"), _click("Save"))
     _over(run)
     assert [d for d in pc.did if d[1] == "Save"] == [("quiet", "Save"), ("mouse", "Save")]
@@ -550,3 +563,22 @@ def test_a_click_while_it_types_stops_it_and_moving_the_mouse_does_not(pc, own, 
     _wait(lambda: run.status == "paused")
     assert pc.did == [("type", "one"), ("type", "")]
     run.stop()
+
+
+@pytest.mark.parametrize(("goal", "title", "opens"), [
+    ("Open Calculator and work out 2 and 3", "Their mail", True),
+    ("Open Calculator and work out 2 and 3", "Calculator", False),  # it is in front already
+    ("fill in the form", "Their mail", False),
+])
+def test_an_app_the_goal_opens_is_opened_before_any_ai_sees_the_users_window(pc, monkeypatch, goal, title, opens):
+    pc.front = front_window.Window(1, 1, title)
+    brain = Brain(_type("2"))
+    run = live.LiveRun(goal, planner=lambda _stopped: brain, gate=make_gate()).start()
+    assert _over(run).status == "done"
+    assert pc.did == [*([("open", "calculator")] if opens else []), ("type", "2")]
+
+
+def test_an_app_opened_while_they_spoke_is_not_opened_again(pc):
+    run = live.LiveRun("Open Calculator and add", planner=lambda _s: Brain(_type("2")), gate=make_gate(),
+                       opened="calculator").start()
+    assert _over(run).status == "done" and pc.did == [("type", "2")]
