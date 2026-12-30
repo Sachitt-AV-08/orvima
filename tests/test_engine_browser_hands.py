@@ -449,3 +449,19 @@ def test_proved_accepts_only_verified_safe_jobs() -> None:
             assert hands.proved(good, clean_before, bad_after) is False
         else:
             assert hands.proved(good, before, bad_after) is False
+
+
+def test_a_click_the_browser_refused_was_not_done_and_a_slow_one_may_have_been():
+    class Refuses:
+        def __init__(self, error):
+            self.error = error
+
+        def click(self, selector):
+            raise RuntimeError(self.error)
+
+    for error, nothing in (("click '#e9' refused: nothing on the page matched it. Look again.", True),
+                           ("click '#e9' refused: the button now says 'Pay'. Look again.", True),
+                           ("Timeout 10000ms exceeded", False), ("net::ERR_CONNECTION_REFUSED", False)):
+        res = BrowserHands(Refuses(error)).do(Step("browse_click", {"selector": "#e9"}))
+        assert res["ok"] is False
+        assert res.get("nothing_done", False) is nothing, error

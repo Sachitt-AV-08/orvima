@@ -986,3 +986,20 @@ def test_a_yes_for_one_page_does_not_count_on_another() -> None:
     brain = FakeBrain([{"tool": "fill", "args": {"text": "a"}}, {"done": True, "failed": True, "summary": "moved"}])
     Engine(hands, brain, Holds(), owner=Yes()).run("fill it")
     assert hands.do_calls == []
+
+
+@pytest.mark.parametrize("cheap, asked, done", [(True, 2, 2), (False, 4, 3)])
+def test_it_stops_when_all_is_in_place_and_does_not_undo_it(cheap: bool, asked: int, done: int) -> None:
+    class Hands(FakeHands):
+        proves_by_looking = cheap
+
+        def proved(self, steps: Any, before: Any, after: Any) -> bool:
+            return len(steps) == 2
+
+    hands = Hands(results=[{"ok": True}] * 5)
+    fill, flip = {"tool": "fill", "args": {"text": "a"}}, {"tool": "flip", "args": {"ref": "e2"}}
+    brain = FakeBrain([fill, flip, flip, {"done": True, "summary": "x"}])  # a second flip undoes the first
+    res = Engine(hands, brain, FakeGate()).run("fill it and turn it on")
+    assert res["ok"] is True and res["proved"] is cheap
+    assert res["asked_ai"] == asked
+    assert len(hands.do_calls) == done

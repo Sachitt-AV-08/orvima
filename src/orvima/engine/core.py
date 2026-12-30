@@ -187,12 +187,23 @@ class Engine:
                     return outcome
                 continue
             self._run_plan(state, goal, *_unpack(decision), plan_view)
+            if self._settled(state):
+                # An AI that is asked again does some of it again, and a second press on a switch undoes it.
+                outcome = self._handle_done(state, goal, "Everything that was asked for is in place.")
+                if outcome is not None:
+                    return outcome
+
+    def _settled(self, state: _Run) -> bool:
+        return bool(getattr(self._hands, "proves_by_looking", False) and state.done and state.first_view is not None
+                    and self._hands.proved(state.done, state.first_view, state.last_view))
 
     def _run_plan(self, state: _Run, goal: str, primary: Step, queued: list[Step], plan_view: View) -> None:
         if self._execute(state, goal, primary, plan_view) != "ok":
             return
         for q_step in queued:
             self._check_stopped()
+            if self._settled(state):
+                return
             # Meaning comes from plan_view so a page change cannot silently retarget a queued step.
             q_meaning = self._hands.meaning(q_step, plan_view)
             if q_meaning.kind in _PART_KINDS:

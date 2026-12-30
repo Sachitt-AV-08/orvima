@@ -132,11 +132,16 @@ def _asked_for(goal: str, done: list[tuple[Step, Meaning]], before: View) -> boo
     return proof.nothing_left_out(goal, rows, seen, before.title)
 
 
+_REFUSED = re.compile(r"click .+ refused: (nothing on the page matched it|the button now says )", re.S)
+
+
 class BrowserHands:
     """Implements engine.contract.Hands over a browser compatible with orvima.tools.
 
     Without the `goal` nothing is ever called proved.
     """
+
+    proves_by_looking = True
 
     def __init__(self, browser: Any, goal: str = "") -> None:
         self._browser, self._goal = browser, goal
@@ -175,12 +180,14 @@ class BrowserHands:
         try:
             res = tools.call_tool(self._browser, step.tool, dict(step.args))
         except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+            res = {"ok": False, "error": str(exc)}
         if not isinstance(res, dict):
             return {"ok": False, "error": "tool returned no result"}
         # A click has a "verified" too, which only says whether the page visibly changed.
         if step.tool in _FILL_TOOLS and res.get("ok") and res.get("verified") is False:
             res = {**res, "ok": False, "error": res.get("error") or "the text did not arrive"}
+        if not res.get("ok") and _REFUSED.search(str(res.get("error"))):
+            res = {**res, "nothing_done": True}  # the browser says no before it presses anything
         return {k: v for k, v in res.items() if k not in ("typed", "value")}  # it is in the step already
 
     def judged(self, step: Step) -> dict[str, Any]:

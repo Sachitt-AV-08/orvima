@@ -70,7 +70,10 @@ class Hands(Protocol):
         """The name of a box that plainly does not hold what was written in it. Empty when none."""
 
     def proved(self, done: list[tuple[Step, Meaning]], before: View, after: View) -> bool:
-        """Whether every step can be found again in what is there now. False when unsure."""
+        """Whether every step can be found again in what is there now. False when unsure.
+
+        Hands with `proves_by_looking = True` ask no AI for this, so it is asked after each plan, to stop in time.
+        """
 
 
 class Owner(Protocol):
