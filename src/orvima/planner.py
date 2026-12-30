@@ -26,7 +26,7 @@ from .context import render_transcript
 from .errors import NoAnswerError, ai_trouble
 
 #: Steps a model may name beyond the next one.
-MAX_THEN = 4
+MAX_THEN = 7
 MAX_SNAPSHOT_ITEMS = 40
 MAX_SNAPSHOT_BODY = 1200
 DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-6"
@@ -81,7 +81,7 @@ def _tool_usage(name: str) -> str:
     elif fn is None and name.startswith("desktop_"):
         from . import remote_desktop
 
-        fn = getattr(remote_desktop, name, None)
+        fn = next((t for t in remote_desktop.REMOTE_TOOLS if t.__name__ == name), None)
     elif fn is None and name.startswith("screen_"):
         from . import screen_draw
 
@@ -230,6 +230,9 @@ def _look_for_bhaasm() -> tuple[str, str]:
     return "", ""
 
 
+GROQ_MODEL = "openai/gpt-oss-120b"
+
+
 def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = "") -> tuple[str, str, str]:
     """Resolve (provider_name, default_base_url, default_model) from key or explicit flags."""
     p = (provider or "auto").strip().lower()
@@ -243,7 +246,7 @@ def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = 
     if p in ("openrouter",):
         return "openai", base or "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4"
     if p in ("groq",):
-        return "openai", base or "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"
+        return "openai", base or "https://api.groq.com/openai/v1", GROQ_MODEL
     if p in ("openai", "openai_compatible"):
         return "openai", base or "https://api.openai.com/v1", "gpt-4o-mini"
     if p in ("ollama", "local", "gpu"):
@@ -265,7 +268,7 @@ def _detect_provider(api_key: str = "", provider: str = "auto", base_url: str = 
     if key.startswith("sk-or-v1-"):
         return "openai", "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4"
     if key.startswith("gsk_"):
-        return "openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"
+        return "openai", "https://api.groq.com/openai/v1", GROQ_MODEL
     return "openai", "https://api.openai.com/v1", "gpt-4o-mini"
 
 
@@ -523,6 +526,8 @@ class LLMPlanner(Planner):
         self.quick = False
         #: Whether to send pictures at all. Local models are never sent any.
         self.sees = True
+        #: More options for this one model, such as not to think out loud.
+        self.extra: dict[str, Any] = {}
 
     _SYSTEM = (
         "You are the step-planner for Orvima, a self-hosted browser agent. "
@@ -567,13 +572,15 @@ class LLMPlanner(Planner):
             payload["options"] = {"num_ctx": 8192}
         if self._structured_json:
             payload["response_format"] = {"type": "json_object"}
+        payload.update(self.extra)
         headers = {"Authorization": f"Bearer {self._key}"}
         resp = httpx.post(self._url, headers=headers, json=payload, timeout=self.timeout)
         if getattr(resp, "status_code", 200) in (400, 404, 415, 422):
             # Not every model behind this protocol takes every option. Drop the
             # ones the server names and ask once more.
             said = str(getattr(resp, "text", ""))
-            rejected = [k for k in ("temperature", "response_format", "think", "options", "keep_alive") if k in said]
+            options = ("temperature", "response_format", "think", "options", "keep_alive", *self.extra)
+            rejected = [k for k in options if k in said]
             changed = [payload.pop(k, None) for k in rejected]
             if isinstance(user_content, list) and "image" in said.lower():
                 payload["messages"][1]["content"] = user_text + _BLIND_NOTE
@@ -862,6 +869,8 @@ class LLMPlanner(Planner):
             parts.append(f"  Title: {result.get('title', '')}")
         if items:
             parts.append("  Elements: " + " | ".join(str(i) for i in items[:MAX_SNAPSHOT_ITEMS]))
+        if result.get("display"):
+            parts.append("  Display (information only): " + str(result["display"])[:400])
         if body:
             parts.append("  Text: " + str(body)[:MAX_SNAPSHOT_BODY])
         return "\n".join(parts)

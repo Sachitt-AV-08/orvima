@@ -259,6 +259,15 @@ _BEHAVIOUR: dict[str, ToolBehaviour] = {
     ),
     "desktop_hotkey": ToolBehaviour(False, True, False, False, "sends desktop hotkey combo; changes state"),
     "desktop_scroll": ToolBehaviour(False, False, False, False, "scrolls active desktop window; changes viewport"),
+    "desktop_search_web": ToolBehaviour(True, False, True, True, "searches the public web; read-only"),
+    "desktop_read_link": ToolBehaviour(True, False, True, True, "reads a public web page or video; read-only"),
+    "desktop_google_read": ToolBehaviour(
+        True, False, True, True, "reads the owner's Google calendar, mail, files or tasks; read-only, asks when unasked"
+    ),
+    "desktop_google_add": ToolBehaviour(
+        False, True, False, True,
+        "adds one event, task or mail draft to the owner's Google account after a yes; never sends",
+    ),
     # Showing things on the person's own screen
     "screen_point": ToolBehaviour(
         False, False, False, False,

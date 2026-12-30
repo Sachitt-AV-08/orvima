@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from . import crew, device_approvals, work_record
+from . import crew, device_approvals, google_apps, local_brain, own_cursor, step_notes, work_record
 from . import remote_desktop as rd
 
 MAX_STEPS = 60
@@ -78,7 +78,11 @@ def _told(entry: dict[str, Any]) -> str:
         "desktop_scroll": "Scroll",
         "screen_point": f"Show you: {args.get('label') or args.get('text') or 'where to press'}",
         "desktop_snapshot": "Look at the screen",
+        "desktop_search_web": f"Search the web for {str(args.get('query', ''))[:60]}",
+        "desktop_read_link": f"Read {str(args.get('url', ''))[:80]}",
     }.get(tool, "")
+    if tool in google_apps.TOOL_NAMES:
+        what = google_apps.told(args, tool)
     if tool == "desktop_hotkey":
         keys = args.get("keys") or ""
         what = f"Press {keys if isinstance(keys, str) else '+'.join(map(str, keys))}"
@@ -86,7 +90,8 @@ def _told(entry: dict[str, Any]) -> str:
 
 
 class LiveRun:
-    def __init__(self, goal: str, *, planner: Any, gate: Any, peer_id: str = "local:desktop", home: Any = None) -> None:
+    def __init__(self, goal: str, *, planner: Any, gate: Any, peer_id: str = "local:desktop", home: Any = None,
+                 opened: str = "") -> None:
         if gate is None:
             raise ValueError("a live run needs the approval gate on")
         self.id = uuid.uuid4().hex[:12]
@@ -100,9 +105,13 @@ class LiveRun:
         self.created = time.time()
         self.log: list[dict[str, Any]] = []
         self._planner_for, self._gate = planner, gate
+        #: A small model on this computer, for steps the names of the buttons are enough for.
+        self.quick: Any = None
         self._changed = threading.Condition()
         self._new: list[str] = []  # said, not yet acted on
         self._said: list[str] = []  # said and part of the job now
+        #: Opened for this job already, while it was still being said.
+        self.opened = opened
         self._before: list[str] = []  # finished jobs in this conversation
         self._stop = False
         self._busy = False
@@ -146,7 +155,7 @@ class LiveRun:
                     self.status = "working"
             else:
                 # The job is over, so this is the next one in the same conversation.
-                self.goal, self._said, self._new = words, [], []
+                self.goal, self._said, self._new, self.opened = words, [], [], ""
                 self._begin()
             self._changed.notify_all()
 
@@ -182,6 +191,11 @@ class LiveRun:
     def stopped(self) -> bool:
         return self._stop
 
+    @property
+    def said(self) -> list[str]:
+        """What the user has added to this job, oldest first."""
+        return list(self._said)
+
     def interrupted(self) -> bool:
         """Whether whatever is going on should be dropped now."""
         return self._stop or bool(self._new) or self.status == "paused"
@@ -209,6 +223,8 @@ class LiveRun:
                 "Since then the user has said this, newest last. Where it disagrees with the request, the newest "
                 "wins:\n" + "\n".join(f"- {s}" for s in self._said)
             )
+        if self.opened:
+            parts.append(f"{self.opened.capitalize()} is open already and in front, so do not open it again.")
         if self._before:
             parts.append(
                 "Already finished earlier in this conversation. Use it to understand the request; do not do it "
@@ -256,16 +272,18 @@ class LiveRun:
                     if self.status == "waiting":
                         self.status = "working"
                 threading.Thread(target=self._watch_escape, args=(over,), daemon=True).start()
-                outcome = rd.run_remote_brain_goal(
-                    self.peer_id, self.goal, planner=self._planner_for(self.interrupted), gate=self._gate,
-                    max_steps=MAX_STEPS, control=self,
-                )
+                with step_notes.taking(self._record):  # saved before anyone is told that the job is over
+                    outcome = rd.run_remote_brain_goal(
+                        self.peer_id, self.goal, planner=self._planner_for(self.interrupted), gate=self._gate,
+                        max_steps=MAX_STEPS, control=self, quick=self.quick,
+                    )
             finally:
                 screen.release()
         except Exception as exc:
             outcome = {"ok": False, "error": str(exc) or type(exc).__name__}
         finally:
             over.set()
+            own_cursor.leave()
         self._finish(outcome)
 
     def _finish(self, outcome: dict[str, Any]) -> None:
@@ -300,8 +318,10 @@ _RUNS: dict[str, LiveRun] = {}
 
 
 def start(
-    goal: str, *, planner: Callable[[Callable[[], bool]], Any] | None = None, gate: Any, home: Any = None
+    goal: str, *, planner: Callable[[Callable[[], bool]], Any] | None = None, gate: Any, home: Any = None,
+    opened: str = "",
 ) -> LiveRun:
+    own_brain = planner is None
     if planner is None:
         from .pool import PoolPlanner, shared_pool  # noqa: PLC0415
 
@@ -310,11 +330,16 @@ def start(
             raise ValueError("no AI keys saved. Add one with: orvima keys add gemini")
 
         def planner(stopped: Callable[[], bool]) -> Any:
+            google = google_apps.ready()
             return PoolPlanner(
-                pool, stopped=stopped, allowed_tools=rd.REMOTE_TOOL_NAMES, system_prompt=rd._LIVE_PROMPT
+                pool, stopped=stopped,
+                allowed_tools=rd.REMOTE_TOOL_NAMES | (google_apps.TOOL_NAMES if google else frozenset()),
+                system_prompt=rd._LIVE_PROMPT,
             )
 
-    run = LiveRun(goal, planner=planner, gate=gate, home=home)
+    run = LiveRun(goal, planner=planner, gate=gate, home=home, opened=opened)
+    if own_brain:
+        run.quick = local_brain.shared()
     _RUNS[run.id] = run
     for old in [r for r in _RUNS.values() if not r._busy and r is not run][: max(0, len(_RUNS) - KEEP)]:
         _RUNS.pop(old.id, None)

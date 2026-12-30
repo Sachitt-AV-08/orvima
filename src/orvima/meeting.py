@@ -398,6 +398,10 @@ class Meeting:
         self._spoken: list[tuple[float, str]] = []
         self._pieces: dict[str, dict[str, Any] | None] = {}
         self._taking = threading.Lock()
+        #: An online meeting: how Nila speaks there, and the server's lines that are in here already.
+        self.mouth: Any = None
+        self.taken: set[str] = set()
+        self._was_open = not saved or was.get("status") == "listening"
         for draft in self.drafts:
             if draft["state"] == "waiting" and draft["note"] == _SENDING:
                 draft["note"] = _UNCLEAR  # Orvima was closed in the middle of it
@@ -410,6 +414,7 @@ class Meeting:
                 "id": self.id, "title": self.title, "status": self.status, "busy": self.busy, "rev": self.rev,
                 "started": self.started, "lines": self.lines, "notes": self.notes, "said": self.said,
                 "slides": self.slides, "drafts": self.drafts, "can_send": can_send(),
+                "online": self.mouth is not None,
                 "trouble": " ".join(self._troubles.values()),
             }))
 
@@ -477,9 +482,20 @@ class Meeting:
         """Typed by the owner, so it is always for Nila."""
         return self.take(" ".join(text.split())[:2000], "typed")
 
-    def take(self, words: str, who: str, at: float | None = None) -> dict[str, Any]:
+    def go_on(self, mouth: Any) -> None:
+        """This is an online meeting. One that was open when Orvima was closed is open again."""
+        with self._changed:
+            self.mouth = mouth
+            if self._was_open and self.status == "ended" and not self._last_look:
+                self.status = "listening"
+            self._was_open = False
+            self._touch()
+
+    def take(self, words: str, who: str, at: float | None = None, name: str = "") -> dict[str, Any]:
         with self._changed:
             line = self._line(who, words, at)
+            if name:
+                line["name"] = name
             if who != "typed" or self.status == "listening":
                 self._unread += 1
             self._notes_at = time.monotonic() + NOTES_AFTER_SECONDS
@@ -511,6 +527,8 @@ class Meeting:
         if plain in _HUSH:
             self._hushes += 1
             self.said = self.slides = None
+            if self.mouth:
+                threading.Thread(target=self._outside, args=(self.mouth.hush,), daemon=True).start()
             self._jobs = [j for j in self._jobs if j[0] == "draft"]
         elif plain in _NEXT or plain in _BACK:
             self._move(1 if plain in _NEXT else -1)
@@ -643,12 +661,15 @@ class Meeting:
         """Everything a fact may come from: what people said, and what the owner wrote."""
         with self._changed:
             edited = [n["text"] for k in _KINDS for n in self.notes[k] if n["id"] in self._edited]
-            return "\n".join([self.title, *(x["text"] for x in self.lines if x["who"] != "nila"), *edited])
+            lines = [x for x in self.lines if x["who"] != "nila"]
+            names = dict.fromkeys(x["name"] for x in lines if x.get("name"))
+            return "\n".join([self.title, *(x["text"] for x in lines), *names, *edited])
 
     def _told(self) -> str:
         who = {"room": "Room", "call": "On the call", "typed": "Typed to Nila", "nila": "Nila"}
         with self._changed:
-            lines = "\n".join(f"{x['id']} {who[x['who']]}: {x['text']}" for x in self.lines[-LINES_SHOWN:])
+            shown = self.lines[-LINES_SHOWN:]
+            lines = "\n".join(f"{x['id']} {x.get('name') or who[x['who']]}: {x['text']}" for x in shown)
             return (
                 f"Meeting: {self.title}\n\nLines:\n{lines}\n\n"
                 f"Current notes:\n{json.dumps(self.notes, ensure_ascii=False)}"
@@ -755,7 +776,7 @@ class Meeting:
                 return
             self._line("nila", text)
             self._touch()
-        items = slides["items"] if slides else []
+        items = slides["items"] if slides and not self.mouth else []
         with ThreadPoolExecutor(max_workers=3) as several:
             audio = list(several.map(self._voice, [text, *(i["say"] for i in items)]))
         with self._changed:
@@ -764,9 +785,20 @@ class Meeting:
             self.said = {"id": self._new_id(), "text": text, "audio": audio[0]}
             self._spoken = [*self._spoken[-5:], (time.monotonic(), text)]
             if slides:
-                shown = [{**item, "audio": url} for item, url in zip(items, audio[1:], strict=True)]
+                spoken = audio[1:] if items else [""] * len(slides["items"])
+                shown = [{**item, "audio": url} for item, url in zip(slides["items"], spoken, strict=True)]
                 self.slides = {"id": self._new_id(), "title": slides["title"], "at": 0, "items": shown}
             self._touch()
+        if self.mouth and self.status == "listening":
+            self._outside(lambda: self.mouth.say(text, audio[0], slides))
+
+    def _outside(self, act: Callable[[], None]) -> None:
+        """Something in the online meeting. The notes go on when it fails."""
+        try:
+            act()
+            self._trouble("mouth")
+        except Exception:  # noqa: BLE001 - a server that is away, or a chat that is closed
+            self._trouble("mouth", "Nila could not answer in the call. The answer is on this screen.")
 
     def _answer(self, wish: str, hushes: int) -> None:
         late = time.monotonic() + ANSWER_SECONDS
@@ -915,13 +947,16 @@ _MEETINGS: dict[str, Meeting] = {}
 _opening = threading.Lock()
 
 
-def start(title: str = "") -> Meeting:
+def start(title: str = "", hello: bool = True) -> Meeting:
+    """`hello` is False for an online meeting: there the people are told in the chat."""
     meeting = Meeting(title)
     with _opening:
         _MEETINGS[meeting.id] = meeting
-    threading.Thread(target=_warm, daemon=True).start()
+    if hello:
+        threading.Thread(target=_warm, daemon=True).start()
     with meeting._changed:
-        meeting._jobs.append(("speak", HELLO))  # people must know that Nila is there
+        if hello:
+            meeting._jobs.append(("speak", HELLO))  # people must know that Nila is there
         meeting._touch()
         meeting._wake()
     return meeting

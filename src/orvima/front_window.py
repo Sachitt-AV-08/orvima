@@ -123,6 +123,32 @@ def _windows() -> dict[int, Window]:
     return found
 
 
+def app_of(window: Window | None) -> str:
+    """The program a window belongs to, such as "winword". Empty when that cannot be told. Never its title."""
+    if os.name != "nt" or window is None:
+        return ""
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    process = k32.OpenProcess(0x1000, False, window.owner)  # only its name may be asked with this
+    if not process:
+        return ""
+    try:
+        size = wintypes.DWORD(1024)
+        path = ctypes.create_unicode_buffer(size.value)
+        if not k32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)):
+            return ""
+        return path.value.rsplit("\\", 1)[-1].lower().removesuffix(".exe")[:40]
+    finally:
+        k32.CloseHandle(process)
+
+
 def open_and_wait(start: Callable[[], Any], name: str = "") -> tuple[Window | None, bool]:
     """Open something, then wait until its window is in front.
 

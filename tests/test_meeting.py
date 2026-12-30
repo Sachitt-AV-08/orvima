@@ -419,7 +419,7 @@ def test_the_routes_are_the_owners_alone(nila, monkeypatch, tmp_path):
     base = f"/api/meeting/{made.json()['meeting']['id']}"
     assert set(made.json()["meeting"]) == {
         "id", "title", "status", "busy", "rev", "started", "lines", "notes", "said", "slides", "drafts", "can_send",
-        "trouble",
+        "trouble", "online",
     }
     nila.words = LINES[0]
     got = client.post(f"{base}/heard", files={"file": ("a.wav", _wav())}, data={"who": "call", "at": "0.5"}).json()

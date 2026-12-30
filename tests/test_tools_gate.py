@@ -164,6 +164,7 @@ def test_trying_again_without_looking_again_does_not_get_through(ctl):
     try:
         with pytest.raises(Exception, match="Timeout"):
             ctl.words_on_target("#b")
+        ctl.CLICK_WAIT_MS = 10000  # from here the button is there, and a slow computer needs its time
         ctl.page.set_content(f"<button id=b onclick=\"{DONE}\">Send</button>")
         for _ in range(2):
             with pytest.raises(BrowserError, match="Look again"):

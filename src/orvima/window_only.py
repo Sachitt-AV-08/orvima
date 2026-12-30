@@ -29,6 +29,7 @@ class Layer(NamedTuple):
 
     box: Box
     ours: bool
+    handle: int = 0  # 0 when a click goes through it, or it is not known
 
 
 def whole_screen_allowed() -> bool:
@@ -84,7 +85,8 @@ def _windows_layers(front: int) -> list[Layer]:
         if dwm.DwmGetWindowAttribute(handle, BOUNDS, ctypes.byref(r), ctypes.sizeof(r)):
             raise OSError("cannot tell where a window is")
         if r.right > r.left and r.bottom > r.top:
-            found.append(Layer((r.left, r.top, r.right, r.bottom), bool(ours)))
+            through = u32.GetWindowLongW(handle, EXSTYLE) & CLICK_THROUGH
+            found.append(Layer((r.left, r.top, r.right, r.bottom), bool(ours), 0 if through else int(handle)))
         return True
 
     # An error inside the callback does not come out, so check that the walk got to the end.
@@ -121,7 +123,7 @@ def only(picture: Any, stack: list[Layer]) -> Any:
     from PIL import Image  # noqa: PLC0415
 
     shown = Image.new("RGB", picture.size)
-    for box, ours in stack:
+    for box, ours, *_ in stack:
         left, top = max(0, box[0]), max(0, box[1])
         right, bottom = min(picture.width, box[2]), min(picture.height, box[3])
         if right <= left or bottom <= top:
@@ -131,10 +133,12 @@ def only(picture: Any, stack: list[Layer]) -> Any:
     return shown
 
 
-def grab(take: Any, *, hide: front_window.Window | None = None) -> tuple[Any, str]:
+def grab(take: Any, *, hide: front_window.Window | None = None,
+         leave: front_window.Window | None = None) -> tuple[Any, str]:
     """A picture of the window in front, and why it is empty if it is.
 
-    `hide` is the window the user talks to us from. It is never shown.
+    `hide` is the window the user talks to us from. It is never shown, nor is `leave`, a window of the user's that
+    the job is not about.
     """
     picture = None
     for _ in range(TRIES):
@@ -152,6 +156,11 @@ def grab(take: Any, *, hide: front_window.Window | None = None) -> tuple[Any, st
         if hide is not None and before.handle == hide.handle:
             return only(picture, []), (
                 "Nothing is shown: the window in front is the one the user talks to you from. Open the app you need."
+            )
+        if leave is not None and before.handle == leave.handle:
+            return only(picture, []), (
+                "Nothing is shown: the window in front is the user's own and this job is not about it. Open the app or "
+                "page the job needs."
             )
         return only(picture, stack or []), ""
     return only(picture or take(), []), (

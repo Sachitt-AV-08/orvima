@@ -937,17 +937,29 @@ class ThreadedBrowser:
         return call
 
     def _once_more(self, name: str, args: tuple, kwargs: dict) -> Any:
-        """The call. A look that failed because the browser closed under it is done again, in one that is open."""
+        """The call. A look that failed because the browser closed under it is done again, in one that is open.
+
+        A step that failed that way is not: nobody knows how far it got, and the page is another one now.
+        """
         from .errors import BrowserError
 
         try:
             return getattr(self._target(name), name)(*args, **kwargs)
         except BrowserError:
             check = getattr(type(self._real), "check_page", None)
-            if name != "snapshot" or not callable(check) or not self._real.check_page():
+            if not callable(check) or not self._real.check_page():
                 raise
             self._moved = True
-            return getattr(self._target(name), name)(*args, **kwargs)
+            if name == "snapshot":
+                return getattr(self._target(name), name)(*args, **kwargs)
+            if name in self._LOOKS or name in self._PASSIVE:
+                raise
+            self._target()  # open again, so that the caller can look
+            self._moved = False  # said here
+            raise BrowserError(
+                "the page Orvima was working on closed during this step, so it may not have been done. "
+                "Orvima is on another page now: take a snapshot, then go on from there."
+            ) from None
 
     def close(self) -> None:
         if self._closed:

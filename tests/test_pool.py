@@ -153,6 +153,24 @@ def test_a_slow_model_gets_a_rival_and_the_first_answer_wins(monkeypatch):
     assert pool.slots[0].busy == 0
 
 
+def test_two_quiet_models_do_not_hold_up_a_third(monkeypatch):
+    monkeypatch.setattr(pool_mod, "SECOND_OPINION_SECONDS_PICTURE", 0.05)
+    quiet = threading.Event()
+    pool = ModelPool([*_pool().slots, *_pool().slots])
+    asked = []
+
+    def go(slot):
+        asked.append(slot)
+        if len(asked) < 3:
+            quiet.wait(10)
+        return slot.model
+
+    started = time.monotonic()
+    pool.call(go, picture=True)
+    assert len(asked) == 3 and time.monotonic() - started < 5
+    quiet.set()
+
+
 def test_it_waits_for_a_model_that_is_nearly_ready(answers):
     pool = _pool()
     for s in pool.slots:
@@ -260,3 +278,50 @@ def test_giving_up_is_reported_as_giving_up():
     assert "failed" not in planner_mod.LLMPlanner._parse(DONE)
     with pytest.raises(PlannerReplyError):
         planner_mod.LLMPlanner._parse("[]")
+
+
+def _named(name):
+    return next(s for s in SERVICES if s.name == name)
+
+
+def test_cloudflare_is_asked_under_the_account_its_key_belongs_to(monkeypatch):
+    looked = []
+
+    def get(url, **kwargs):
+        looked.append(url)
+        return httpx.Response(200, json={"result": [{"id": "abc"}]}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(pool_mod, "_accounts", {})
+    slot = Slot(_named("cloudflare"), "k", "m", True, 0)
+    for _ in range(2):
+        assert "/accounts/abc/ai/v1/" in slot.planner()._url
+    assert looked == ["https://api.cloudflare.com/client/v4/accounts"], "looked up once"
+
+
+def test_a_cloudflare_key_for_several_accounts_is_not_guessed_with(monkeypatch):
+    two = {"result": [{"id": "abc"}, {"id": "def"}]}
+    monkeypatch.setattr(
+        httpx, "get", lambda url, **_: httpx.Response(200, json=two, request=httpx.Request("GET", url)))
+    monkeypatch.setattr(pool_mod, "_accounts", {})
+    with pytest.raises(PlannerReplyError, match="one account"):
+        Slot(_named("cloudflare"), "k", "m", True, 0).planner()
+
+
+def test_a_model_is_told_not_to_think_out_loud(monkeypatch):
+    sent = []
+
+    def post(url, **kwargs):
+        sent.append(kwargs["json"])
+        answer = {"choices": [{"message": {"content": '{"done": true}'}}]}
+        return httpx.Response(200, json=answer, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    Slot(_named("inferway"), "k", _named("inferway").models[0][0], False, 0).planner().reply("s", "u")
+    Slot(_named("cohere"), "k", _named("cohere").models[0][0], False, 0).planner().reply("s", "u")
+    assert sent[0]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "chat_template_kwargs" not in sent[1]
+
+
+def test_a_company_nobody_knows_gets_no_pictures_and_only_its_free_model():
+    assert [(m, sees) for m, sees, _ in _named("inferway").models] == [("qwen/qwen4-35b-a3b-uncensored", False)]

@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote
 
-from . import work_record
+from . import google_apps, work_record
 
 __all__ = [
     "ApprovalRequest",
@@ -146,6 +146,10 @@ _FIRST_PARTY_POLICY_MAP: dict[str, str] = {
     "android_key": "browse_press",
     "desktop_peers": "browse_list_tabs",
     "desktop_open": "browse_navigate",
+    "desktop_read_link": "browse_navigate",
+    "desktop_search_web": "browse_snapshot",
+    "desktop_google_read": "browse_snapshot",
+    "desktop_google_add": "browse_snapshot",
     "desktop_snapshot": "browse_snapshot",
     "desktop_screenshot": "browse_screenshot",
     "desktop_scroll": "browse_scroll",
@@ -208,7 +212,8 @@ _HARMLESS_KEYS = frozenset(
     {
         "ctrl+c", "ctrl+v", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+f", "ctrl+l", "ctrl+t", "ctrl+w",
         "ctrl+tab", "ctrl+shift+tab", "ctrl+plus", "ctrl+minus", "ctrl+0", "alt+tab", "alt+left", "alt+right",
-        "tab", "shift+tab", "esc", "escape", "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+        "tab", "shift+tab", "esc", "escape", "up", "down", "left", "right", "home", "end",
+        "ctrl+home", "ctrl+end", "pageup", "pagedown",
         "pgup", "pgdn", "f5", "f11", "win", "win+d", "win+tab", "backspace",
         "back", "recents", "volume_up", "volume_down", "wakeup",
     }
@@ -234,7 +239,7 @@ MICROPHONE_TOOLS = frozenset(
 )
 
 
-def _device_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] | None:
+def _device_risk(tool: str, args: Mapping[str, Any] | None, plan: str = "") -> tuple[str, str] | None:
     """`(risk, reason)` when a PC or phone action needs a human, else None.
 
     The policy judges a browser click by the words on the element. A desktop
@@ -246,6 +251,8 @@ def _device_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] |
     if not tool.startswith(("desktop_", "android_")):
         return None
     a = dict(args or {})
+    if tool in google_apps.TOOL_NAMES:
+        return google_apps.risk(tool, a, plan)
     label = str(a.get("target_label") or "").strip()
     if tool in ("desktop_click", "android_tap_xy") and not label:
         return "outward", "this clicks a screen position without saying what is there"
@@ -720,7 +727,7 @@ class SentinelGate:
         if result.degraded:
             self.stats["degraded"] += 1
 
-        device = _device_risk(tool, args) or _browser_risk(tool, args)
+        device = _device_risk(tool, args, plan) or _browser_risk(tool, args)
         if device is not None and (result.allowed or device[0] == "destructive" or tool in MICROPHONE_TOOLS):
             result = GateResult(
                 allowed=False, risk=device[0], reason=device[1], confidence=1.0, probability=0.3, degraded=False

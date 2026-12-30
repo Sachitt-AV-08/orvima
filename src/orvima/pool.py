@@ -18,13 +18,15 @@ import queue
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, TypeVar
 
 import httpx
 
+from . import step_notes
 from .errors import WRONG_KEY
 from .planner import LLMPlanner, Planner, PlannerReplyError
 
@@ -33,10 +35,14 @@ T = TypeVar("T")
 #: How long one model may take before the step is given to another.
 CALL_SECONDS = 30.0
 #: A model quiet for this long gets a rival; whichever answers first is used.
-SECOND_OPINION_SECONDS = 6.0
-SECOND_OPINION_SECONDS_PICTURE = 10.0
+SECOND_OPINION_SECONDS = 3.5
+SECOND_OPINION_SECONDS_PICTURE = 5.0
+#: While all of those asked stay quiet, one more is asked each time, up to this many together.
+MOST_ASKED = 4
 #: How long to wait for a resting model when every one of them is resting.
 MAX_WAIT_SECONDS = 65.0
+#: How much being right counts: half as often right as usual weighs as much as two places in the list.
+LEARNED = 5
 
 
 @dataclass(frozen=True)
@@ -50,9 +56,13 @@ class Service:
     models: tuple[tuple[str, bool, float], ...]
     #: Where a person gets a free key.
     get: str = ""
+    #: What a model has to be told besides the question: most think out loud unless told not to.
+    options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
-#: Checked against each service on 2026-12-23. Models that took over a minute
+_NO_THINKING = {"chat_template_kwargs": {"enable_thinking": False}}
+
+#: Checked against each service on 2026-12-23, and those from Groq on down on 2026-12-30. Models that took over a minute
 #: to answer are left out: a slow model holds up every step after it.
 SERVICES: tuple[Service, ...] = (
     Service(
@@ -66,9 +76,9 @@ SERVICES: tuple[Service, ...] = (
         "nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "openai",
         ("NVIDIA_API_KEY",),
         (
-            ("nvidia/nemotron-3-ultra-550b-a55b", False, 1.1),
             ("nvidia/nemotron-3.5-super-vl-120b-a12b", True, 2.1),
             ("qwen/qwen4-35b-a3b", True, 3.2),
+            ("thinkingmachines/inkling-2-mini", False, 5.0),
         ),
         "https://build.nvidia.com/settings/api-keys",
     ),
@@ -76,9 +86,10 @@ SERVICES: tuple[Service, ...] = (
         "openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai",
         ("OPENROUTER_API_KEY",),
         (
-            ("nvidia/nemotron-3-ultra-550b-a55b:free", False, 1.5),
             ("nvidia/nemotron-3.5-super-vl:free", True, 1.7),
             ("google/gemma-4-31b-it:free", True, 5.0),
+            # Listed, but it answered "not found" on 29 December 2026. Last, so it is only tried as a reserve.
+            ("nvidia/nemotron-3-ultra-550b-a55b:free", False, 5.0),
         ),
         "https://openrouter.ai/settings/keys",
     ),
@@ -86,11 +97,46 @@ SERVICES: tuple[Service, ...] = (
         "kilo", "Kilo", "https://ai-gateway.kilo.ai/api/v1", "openai",
         ("KILO_API_KEY",),
         (
-            ("nvidia/nemotron-3-ultra-550b-a55b:free", False, 3.0),
             ("nvidia/nemotron-3.5-super-vl:free", True, 3.0),
+            # Slow, but it aimed right on 29 December 2026 while the one above was down.
+            ("particle-ai/particle-1:free", True, 10.0),
             ("kilo-auto/free", False, 3.0),
         ),
         "https://app.kilo.ai",
+    ),
+    Service(
+        "groq", "Groq", "https://api.groq.com/openai/v1", "openai",
+        ("GROQ_API_KEY",),
+        # The quickest there is, for 100 questions a day each. The first one can see, but it pointed at the wrong
+        # place in every picture it was tried on, so it gets none.
+        (("qwen/qwen3.8-27b", False, 0.5), ("openai/gpt-oss-20b", False, 0.5)),
+        "https://console.groq.com/keys",
+        {"openai/gpt-oss-20b": {"reasoning_effort": "low"}},
+    ),
+    Service(
+        "cloudflare", "Cloudflare", "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1", "openai",
+        ("CLOUDFLARE_API_TOKEN",),
+        # Free up to a daily amount and then refused, unless the account is on the paid plan. It points well, but
+        # often types before it has clicked a box, so its time is set for it to come after the others.
+        (("@cf/google/gemma-4-26b-a4b-it", True, 6.0),),
+        "https://dash.cloudflare.com/profile/api-tokens",
+        {"@cf/google/gemma-4-26b-a4b-it": _NO_THINKING},
+    ),
+    Service(
+        "inferway", "Inferway", "https://api.inferway.ai/v1", "openai",
+        ("INFERWAY_API_KEY",),
+        # The only one of its models that is free. It reads pictures well, but it is a small company nobody here
+        # knows yet, so it is not sent any.
+        (("qwen/qwen4-35b-a3b-uncensored", False, 1.1),),
+        "https://inferway.ai",
+        {"qwen/qwen4-35b-a3b-uncensored": _NO_THINKING},
+    ),
+    Service(
+        "cohere", "Cohere", "https://api.cohere.ai/compatibility/v1", "openai",
+        ("COHERE_API_KEY", "CO_API_KEY"),
+        # A trial key has 1,000 questions a month, so the time is set for it to be asked after the others.
+        (("command-a-03-2025", False, 15.0),),
+        "https://dashboard.cohere.com/api-keys",
     ),
 )
 SERVICE_NAMES = tuple(s.name for s in SERVICES)
@@ -111,6 +157,24 @@ def saved_key(service: Service) -> str:
 def key_for(service: Service) -> str:
     """The key the user saved for this service, else the usual variables."""
     return saved_key(service) or next((v for n in service.env if (v := os.environ.get(n, "").strip())), "")
+
+
+_accounts: dict[str, str] = {}
+
+
+def _base(service: Service, key: str) -> str:
+    """The address to ask. Cloudflare has the account in it, which the key itself can tell."""
+    if "{account}" not in service.base:
+        return service.base
+    if key not in _accounts:
+        root = service.base.split("/{account}")[0]
+        said = httpx.get(root, headers={"Authorization": f"Bearer {key}"}, timeout=CALL_SECONDS)
+        said.raise_for_status()
+        found = said.json().get("result") or []
+        if len(found) != 1:  # none it may see, or several and no way to tell which one is meant
+            raise PlannerReplyError("this key does not belong to one account")
+        _accounts[key] = str(found[0]["id"])
+    return service.base.replace("{account}", _accounts[key])
 
 
 def save_key(name: str, key: str) -> Path:
@@ -173,15 +237,20 @@ class Slot:
     failed: int = 0
     trouble: str = ""
 
+    @property
+    def name(self) -> str:
+        return f"{self.service.title} {self.model}"
+
     def planner(self, *, plain: bool = False, **options: Any) -> LLMPlanner:
         planner = LLMPlanner(
-            base=self.service.base, key=self.key, model=self.model, provider=self.service.provider,
+            base=_base(self.service, self.key), key=self.key, model=self.model, provider=self.service.provider,
             structured_json=not plain, **options,
         )
         # The pool is the retry: another model answers sooner than this one recovers.
         planner.tries = 1
         planner.timeout = CALL_SECONDS
         planner.sees = self.sees
+        planner.extra = dict(self.service.options.get(self.model) or {})
         planner.same_model_only = True
         planner.quick = True
         return planner
@@ -240,7 +309,10 @@ class ModelPool:
     def __bool__(self) -> bool:
         return bool(self.slots)
 
-    def _claim(self, picture: bool, tried: set[int], prefer: Slot | None) -> Slot | None:
+    def _claim(
+        self, picture: bool, tried: set[int], prefer: Slot | None,
+        known: Mapping[str, step_notes.Standing] = MappingProxyType({}),
+    ) -> Slot | None:
         with self._lock:
             now = time.monotonic()
             fit = [
@@ -255,10 +327,15 @@ class ModelPool:
                 load[s.service.name] = load.get(s.service.name, 0) + s.busy
             # A misread screen costs a wrong click, so there the better model counts for more.
             weight = 3 if picture else 1
-            best = min(
-                fit,
-                key=lambda s: 2 * load[s.service.name] + weight * s.rank + s.seconds / 5 - (0.5 if s is prefer else 0),
-            )
+
+            def cost(s: Slot) -> float:
+                # What its own jobs taught Orvima about this model in this app, if there is enough of it.
+                past = known.get(s.name)
+                seconds = past.seconds if past and past.seconds and not s.timed else s.seconds
+                behind = LEARNED * weight * step_notes.worse_by(past)
+                return 2 * load[s.service.name] + weight * s.rank + seconds / 5 + behind - (0.5 if s is prefer else 0)
+
+            best = min(fit, key=cost)
             best.busy += 1
             return best
 
@@ -283,16 +360,19 @@ class ModelPool:
         prefer: Slot | None = None,
         stopped: Callable[[], bool] = lambda: False,
         timed: bool = True,
+        about: str | None = None,
     ) -> tuple[T, Slot]:
         """Run `fn` on the best model that is up; returns its answer and the model.
 
-        `timed=False` when `fn` gives only the start of an answer: that time says nothing about whole ones."""
+        `timed=False` when `fn` gives only the start of an answer: that time says nothing about whole ones.
+        `about` is the app a step is for: whoever has done well there is asked first."""
         if not self.slots:
             raise NoModelError("no AI keys saved. Add one with: orvima keys add gemini")
         # A step with a picture waits for a model that can see it. Handing it to
         # a blind one would change how the job is done half way through. With no
         # such model at all, a blind one still works by keyboard.
         picture = picture and any(s.sees for s in self.slots)
+        known = step_notes.standing(about, picture) if about is not None else {}
         started = time.monotonic()
         deadline = started + MAX_WAIT_SECONDS
         tried: set[int] = set()
@@ -303,8 +383,8 @@ class ModelPool:
             if stopped():
                 raise PoolStopped("cancelled")
             now = time.monotonic()
-            if asked == 0 or (asked == 1 and now > patience):
-                slot = self._claim(picture, tried, prefer)
+            if asked == 0 or (asked < MOST_ASKED and now > patience):
+                slot = self._claim(picture, tried, prefer, known)
                 if slot is not None:
                     tried.add(id(slot))
                     asked += 1
@@ -409,6 +489,12 @@ class PoolPlanner(Planner):
         self._last: Slot | None = None
         #: "service model" for each step, for the record of the run.
         self.used: list[str] = []
+        #: The app the next step is for. None when nobody said.
+        self.about: str | None = None
+
+    def ask_plain(self, system: str, user: str, *, parse: Any = str) -> Any:
+        """A question of its own, with nothing of the job but what is in it."""
+        return self._pool.ask(system, user, stopped=self._stopped, parse=parse)
 
     def decide(self, goal: str, history: list[dict], *, image_b64: str | None = None) -> dict:
         decision, slot = self._pool.call(
@@ -416,9 +502,10 @@ class PoolPlanner(Planner):
             picture=bool(image_b64),
             prefer=self._last,
             stopped=self._stopped,
+            **({} if self.about is None else {"about": self.about}),
         )
         self._last = slot
-        self.used.append(f"{slot.service.title} {slot.model}")
+        self.used.append(slot.name)
         return decision
 
 

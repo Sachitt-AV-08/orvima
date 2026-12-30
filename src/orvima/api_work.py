@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
-from . import work_record
+from . import lessons, step_notes, work_record
 from .api_schemas import _require_owner
 
 DAY = 86400
@@ -49,6 +49,21 @@ def register_work_routes(app: FastAPI) -> None:
     def post_keep(body: Keep) -> dict:
         work_record.keep(body.on)
         return {"ok": True, "keeping": work_record.keeping()}
+
+    @app.get("/api/work/learned", dependencies=owner)
+    def get_learned() -> dict:
+        """Which AI got which kind of step right, in which app."""
+        return {"ok": True, "learning": step_notes.learning(), "learned": step_notes.learned(),
+                "lessons": lessons.everything()}
+
+    @app.post("/api/work/learn", dependencies=owner)
+    def post_learn(body: Keep) -> dict:
+        step_notes.learn(body.on)
+        return {"ok": True, "learning": step_notes.learning()}
+
+    @app.delete("/api/work/learned", dependencies=owner)
+    def delete_learned() -> dict:
+        return {"ok": True, "deleted": step_notes.forget()}
 
     @app.post("/api/work/{job_id}", dependencies=owner)
     def post_by_hand(job_id: str, body: ByHand) -> dict:

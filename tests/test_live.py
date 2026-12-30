@@ -1,16 +1,21 @@
 """Talking to a run while it works: who wins, who has the mouse, what is dropped."""
 from __future__ import annotations
 
+import base64
+import io
 import json
+import sqlite3
 import threading
 import time
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
-from orvima import crew, device_approvals, front_window, live, remote_desktop
+from orvima import crew, device_approvals, front_window, hand, live, own_cursor, remote_desktop
 from orvima.api import create_app
+from orvima.controls import Control
 from orvima.planner import LLMPlanner
 from orvima.sentinel_gate import make_gate
 
@@ -87,7 +92,8 @@ class Brain:
 
 
 def _type(text, **more):
-    return {"tool": "desktop_type", "args": {"text": text}, **more}
+    submit = {"submit": True} if more.pop("submit", False) else {}
+    return {"tool": "desktop_type", "args": {"text": text, **submit}, **more}
 
 
 def _click(label, x=5, y=5):
@@ -152,7 +158,7 @@ def test_stop_ends_it_even_while_the_model_thinks(pc):
             raise RuntimeError("cancelled")
         return SimpleNamespace(decide=decide)
 
-    run = live.LiveRun("x", planner=forever, gate=make_gate()).start()
+    run = live.LiveRun("type it", planner=forever, gate=make_gate()).start()
     _wait(lambda: run.status == "working")
     run.say("stop")
     assert _over(run).status == "stopped"
@@ -223,7 +229,7 @@ def test_words_said_while_a_step_is_checked_win(pc):
         return real.check(*args, **options)
 
     brain = Brain(_type("a"))
-    run = live.LiveRun("x", planner=lambda _s: brain, gate=SimpleNamespace(check=check))
+    run = live.LiveRun("type it", planner=lambda _s: brain, gate=SimpleNamespace(check=check))
     assert _over(run.start()).status == "stopped"
     assert not pc.did
 
@@ -259,7 +265,7 @@ def test_a_long_text_stops_when_the_user_steps_in(pc, monkeypatch, how):
 
     monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_type,))
     brain = Brain(_type("a long text"))
-    run = live.LiveRun("x", planner=lambda _s: brain, gate=make_gate())
+    run = live.LiveRun("type it", planner=lambda _s: brain, gate=make_gate())
     run.start()
     _wait(lambda: run.status == "paused")
     assert typed == list("a l")
@@ -388,3 +394,295 @@ def test_over_http(pc, monkeypatch):
     _wait(lambda: client.get(f"/api/live/{run['id']}").json()["run"]["status"] == "done")
     assert client.post(f"/api/live/{run['id']}/explode").status_code == 422
     assert client.get("/api/live/none").status_code == 404
+
+
+def _picture(mark=None):
+    image = Image.new("L", (400, 300), 255)
+    if mark:
+        image.paste(0, mark)
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def _early(pc, monkeypatch, *answers, after=None, says=None):
+    """A run whose steps come from the small model, and whose pictures are judged by the other."""
+    kind = {"kind": "button", "name": "", "state": ""}
+    names = [SimpleNamespace(**kind, said=lambda i=i: f"box {i}") for i in range(remote_desktop.ENOUGH_NAMES)]
+    look = remote_desktop.desktop_snapshot
+    monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *a, **k: {**look(), "controls": names})
+    pc.picture = _picture()
+
+    def small(_goal, _history, _seen):
+        if not pc.did:
+            return _type("a", then=[_type("b")])
+        if after:
+            after()
+        return says
+
+    run = live.LiveRun("fill in the form", planner=lambda _s: brain, gate=make_gate())
+    brain = Brain(*answers)
+    run.quick = SimpleNamespace(ready=True, decide=small)
+    return _over(run.start()), brain
+
+
+@pytest.mark.parametrize("says", [{"done": True, "summary": "small says done"}, None])
+def test_the_picture_is_judged_while_the_small_model_still_thinks(pc, monkeypatch, says):
+    run, brain = _early(pc, monkeypatch, {"done": True, "summary": "seen"}, says=says)
+    assert (run.status, run.note) == ("done", "seen")
+    assert pc.did == [("type", "a"), ("type", "b")] and len(brain.goals) == 1
+
+
+def test_an_early_yes_does_not_count_when_the_screen_changed_since(pc, monkeypatch):
+    def error_shows():
+        pc.picture = _picture((50, 50, 200, 90))
+
+    run, brain = _early(
+        pc, monkeypatch, {"done": True, "summary": "too early"}, {"done": True, "summary": "looked again"},
+        after=error_shows,
+    )
+    assert run.note == "looked again" and len(brain.goals) == 2
+
+
+def test_an_early_answer_that_wants_more_steps_is_never_acted_on(pc, monkeypatch):
+    run, _brain = _early(pc, monkeypatch, _type("stale"), {"done": True, "summary": "looked again"})
+    assert run.note == "looked again" and ("type", "stale") not in pc.did
+
+
+def test_a_blinking_cursor_is_not_a_change():
+    now = {"screenshot_b64": _picture((10, 10, 12, 30))}
+    assert remote_desktop._same_picture({"screenshot_b64": _picture()}, now)
+    assert not remote_desktop._same_picture({"screenshot_b64": _picture()}, {"screenshot_b64": ""})
+
+
+def test_a_job_leaves_notes_of_who_got_which_step_right(pc, monkeypatch, tmp_path):
+    monkeypatch.setenv("ORVIMA_WORK_DB", str(tmp_path / "work.sqlite3"))
+    monkeypatch.delenv("ORVIMA_WORK_RECORD", raising=False)
+    monkeypatch.setattr(front_window, "app_of", lambda _w: "leaveform")
+    brain = Brain(
+        {**_click("Name"), "then": [_type("Asha")]},
+        {"tool": "desktop_click", "args": {"name": "No such thing"}},
+    )
+    brain.used = ["Google m"]
+    run = live.LiveRun("fill in the form", planner=lambda _stopped: brain, gate=make_gate()).start()
+    assert _over(run).status == "done"
+    with sqlite3.connect(tmp_path / "work.sqlite3") as db:
+        rows = db.execute("SELECT app, step, name, brain, fits FROM notes ORDER BY rowid").fetchall()
+    assert [r[1:] for r in rows] == [
+        ("click", "", "Google m", 1), ("type", "", "Google m", 1), ("click", "", "Google m", 0)]
+    assert {r[0] for r in rows} == {"leaveform"}
+
+
+@pytest.fixture
+def own(pc, monkeypatch):
+    """Orvima's own cursor and hand, as notes of what they were asked."""
+    own = SimpleNamespace(shown=[], quiet=True)
+    names = [Control(n, "button", (i * 100, 0, i * 100 + 80, 40)) for i, n in enumerate(["Save", *"abcdefghijkl"])]
+    look = remote_desktop.desktop_snapshot
+    monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *a, **k: {**look(), "controls": names})
+    monkeypatch.setattr(own_cursor, "wanted", lambda: True)
+    monkeypatch.setattr(own_cursor, "go", lambda _x, _y, words: own.shown.append(words))
+    monkeypatch.setattr(own_cursor, "says", own.shown.append)
+    for name in ("pressed", "leave"):
+        monkeypatch.setattr(own_cursor, name, lambda *_: None)
+
+    def desktop_click(x=0, y=0, target_label="", peer_id=""):
+        now = hand._NOW.get()
+        now.pressed = own.quiet and bool(now.label)
+        pc.did.append(("quiet" if now.pressed else "mouse", target_label))
+        pc.cursor = pc.cursor if now.pressed else (x, y)
+        pc.tick += 1
+        return {"ok": True}
+
+    others = [t for t in remote_desktop.REMOTE_TOOLS if t.__name__ != "desktop_click"]
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (*others, desktop_click))
+    return own
+
+
+def test_its_own_cursor_says_the_step_and_never_what_is_typed(pc, own):
+    run, _ = _start(_click("Save"), _type("my secret"))
+    assert _over(run).status == "done"
+    assert own.shown == ["Pressing Save", "Typing"]
+    assert pc.did == [("quiet", "Save"), ("type", "my secret")]
+
+
+def test_the_mouse_is_the_users_while_buttons_are_pressed_without_it(pc, own):
+    def they_move(_goal):
+        pc.cursor, pc.tick = (900, 600), pc.tick + 1
+        return _type("x")
+
+    run, _ = _start(_click("Save"), they_move)
+    assert _over(run).status == "done"
+
+
+def test_the_same_button_twice_leaves_the_mouse_alone(pc, own, monkeypatch):
+    """The two 4s of 44, in one plan and in the next one, while the display goes on."""
+    def goes_on(*_):
+        pc.picture = _picture((50, 200, 100 + 40 * len(pc.did), 260))
+
+    goes_on()
+    monkeypatch.setattr(own_cursor, "pressed", goes_on)
+    run, _ = _start({**_click("a", 105), "then": [_click("a", 105), _click("b", 205)]}, _click("b", 205))
+    assert _over(run).status == "done"
+    assert pc.did == [("quiet", "a"), ("quiet", "a"), ("quiet", "b"), ("quiet", "b")]
+
+
+def test_a_press_that_did_nothing_is_done_with_the_mouse(pc, own):
+    pc.picture = _picture()  # it never changes
+    run, _ = _start(_click("Save"), _type("x"), _click("Save"))
+    _over(run)
+    assert [d for d in pc.did if d[1] == "Save"] == [("quiet", "Save"), ("mouse", "Save")]
+
+
+def test_it_stops_when_the_user_goes_to_another_window(pc, own, monkeypatch):
+    theirs = front_window.Window(3, 30, "Their notes")
+    monkeypatch.setattr(front_window, "_windows", lambda: {1: APP, 3: theirs})
+
+    def they_leave(_goal):
+        pc.front, pc.tick = theirs, pc.tick + 1
+        return _type("x")
+
+    run, _ = _start(_click("Save"), they_leave)
+    _wait(lambda: run.status == "paused")
+    assert "another window" in run.note and ("type", "x") not in pc.did and pc.front == theirs
+    run.stop()
+
+
+@pytest.mark.parametrize(("then", "filled"), [
+    ([_click("Pin"), _type("12"), _click("Save"), _type("x")], [("Pin", "12")]),
+    ([_click("Save"), _type("x")], []),  # nothing is pressed in a window that is not looked at
+    ([_click("Pin"), _type("12", submit=True)], []),
+])
+def test_boxes_that_were_next_are_filled_behind_the_window_they_went_to(pc, own, monkeypatch, then, filled):
+    theirs, put = front_window.Window(3, 30, "Their notes"), []
+    monkeypatch.setattr(front_window, "_windows", lambda: {1: APP, 3: theirs})
+    names = [remote_desktop.controls.Control(name, kind, (i * 50, 0, i * 50 + 40, 20)) for i, (name, kind) in
+             enumerate([("City", "text box"), ("Pin", "text box"), ("Save", "button")])]
+    look = remote_desktop.desktop_snapshot
+    monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *_a, **_k: {**look(), "controls": names})
+    monkeypatch.setattr(remote_desktop.fill, "behind", lambda handle, box, text: put.append((box.name, text)) or True)
+
+    def desktop_type(text="", submit=False, peer_id=""):
+        pc.did.append(("type", text))
+        pc.front, pc.tick = theirs, pc.tick + 1
+        return {"ok": True}
+
+    others = [t for t in remote_desktop.REMOTE_TOOLS if t.__name__ != "desktop_type"]
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (*others, desktop_type))
+    for step in then:
+        if step["tool"] == "desktop_click":
+            step["args"] = {"target_label": step["args"]["target_label"]}
+    run, _ = _start({"tool": "desktop_click", "args": {"target_label": "City"}, "then": [_type("Pune"), *then]})
+    _wait(lambda: run.status == "paused")
+    assert put == filled and pc.did == [("quiet", "City"), ("type", "Pune")] and pc.front == theirs
+    assert ("filled in 1 more" in run.note) is bool(filled) and "another window" in run.note
+    run.stop()
+
+
+def test_a_click_while_it_types_stops_it_and_moving_the_mouse_does_not(pc, own, monkeypatch):
+    clicks = [False]
+    monkeypatch.setattr(remote_desktop._UserInterruptMonitor, "_buttons_down", staticmethod(lambda: clicks[0]))
+
+    def desktop_type(text="", peer_id=""):
+        pc.cursor, clicks[0] = (700, 500), text == "two"
+        stopped, clicks[0] = remote_desktop.STEPPED_IN.get()(), False
+        pc.did.append(("type", "" if stopped else text))
+        return {"ok": not stopped}
+
+    others = [t for t in remote_desktop.REMOTE_TOOLS if t.__name__ != "desktop_type"]
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (*others, desktop_type))
+    run, _ = _start(_type("one"), _type("two"))
+    _wait(lambda: run.status == "paused")
+    assert pc.did == [("type", "one"), ("type", "")]
+    run.stop()
+
+
+def _opening(pc, monkeypatch, window, **says):
+    """Opening anything brings this window to the front."""
+    def desktop_open(target="", peer_id=""):
+        pc.did.append(("open", target))
+        pc.front, pc.tick = window or pc.front, pc.tick + 1
+        return {"ok": True, **says}
+
+    others = [t for t in remote_desktop.REMOTE_TOOLS if t.__name__ != "desktop_open"]
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_open, *others))
+
+
+@pytest.mark.parametrize(("goal", "title", "opens"), [
+    ("Open Calculator and work out 2 and 3", "Their mail", True),
+    ("Open Calculator and work out 2 and 3", "Calculator", False),  # it is in front already
+    ("fill in the form", "Their mail", False),
+])
+def test_an_app_the_goal_opens_is_opened_before_any_ai_sees_the_users_window(pc, monkeypatch, goal, title, opens):
+    pc.front = front_window.Window(1, 1, title)
+    _opening(pc, monkeypatch, front_window.Window(5, 5, "Calculator"))
+    brain = Brain(_type("2"))
+    run = live.LiveRun(goal, planner=lambda _stopped: brain, gate=make_gate()).start()
+    assert _over(run).status == "done"
+    assert pc.did == [*([("open", "calculator")] if opens else []), ("type", "2")]
+
+
+def test_an_app_opened_while_they_spoke_is_not_opened_again(pc):
+    run = live.LiveRun("Open Calculator and add", planner=lambda _s: Brain(_type("2")), gate=make_gate(),
+                       opened="calculator").start()
+    assert _over(run).status == "done" and pc.did == [("type", "2")]
+
+
+@pytest.fixture
+def mail(pc, monkeypatch):
+    """The user's mail is in front, and `looks` is whether the brain was shown it each time."""
+    pc.front = front_window.Window(2, 20, "Inbox - My mail")
+    pc.shown, look = [], remote_desktop.desktop_snapshot
+
+    def see(*_a, **_k):
+        alone = remote_desktop.LEFT_ALONE.get()
+        hidden = alone is not None and alone.handle == pc.front.handle
+        pc.shown.append((pc.front.title, not hidden))
+        return {**look(), **({"screen_text": "Nothing is shown: it is the user's own."} if hidden else {})}
+
+    monkeypatch.setattr(remote_desktop, "desktop_snapshot", see)
+    monkeypatch.setattr(remote_desktop.controls, "on_screen", lambda _front: [])
+    return pc
+
+
+def _job(goal, *steps):
+    brain = Brain(*steps)
+    return live.LiveRun(goal, planner=lambda _stopped: brain, gate=make_gate()).start()
+
+
+def test_nothing_is_done_in_the_users_window_when_the_job_is_not_about_it(mail, monkeypatch):
+    _opening(mail, monkeypatch, APP)
+    run = _job("order a pizza", _click("Archive"), {"tool": "desktop_open", "args": {"target": "https://shop.example"}},
+               _type("pizza"))
+    assert _over(run).status == "done"
+    assert mail.did == [("open", "https://shop.example"), ("type", "pizza")], "and never Archive"
+    assert all(not seen for title, seen in mail.shown if "mail" in title)
+
+
+def test_a_job_about_that_window_works_in_it_as_before(mail):
+    run = _job("type hello", _type("hello"))
+    assert _over(run).status == "done" and mail.did == [("type", "hello")] and mail.shown[0][1]
+
+
+@pytest.mark.parametrize(("answer", "worked"), [("go on", True), ("in this window please", True), ("stop", False)])
+def test_the_user_is_asked_when_it_wants_to_work_there_all_the_same(mail, answer, worked):
+    run = _job("order a pizza", *[_click("Archive")] * 3, _type("pizza"))
+    _wait(lambda: run.status == "paused")
+    assert "does not mention it" in run.note and "My mail" in run.note and mail.did == []
+    run.say(answer)
+    _over(run)
+    assert mail.did == ([("type", "pizza")] if worked else [])
+
+
+def test_other_words_do_not_let_it_in(mail):
+    run = _job("order a pizza", *[_click("Archive")] * 4)
+    _wait(lambda: run.status == "paused")
+    run.say("make it a large one")
+    _over(run)
+    assert mail.did == []
+
+
+def test_a_page_that_opens_in_that_same_window_is_part_of_the_job(mail, monkeypatch):
+    _opening(mail, monkeypatch, None, window_in_front="Shop - My mail")
+    run = _job("order a pizza", {"tool": "desktop_open", "args": {"target": "https://shop.example"}}, _type("pizza"))
+    assert _over(run).status == "done" and mail.did[-1] == ("type", "pizza")

@@ -95,7 +95,7 @@ def _play_audio(audio_path: str):
 
 
 def _record_turn(
-    max_seconds: float = 20.0, patience: float = 8.0, sample_rate: int = 16000, going=lambda: True
+    max_seconds: float = 20.0, patience: float = 8.0, sample_rate: int = 16000, going=lambda: True, each=None
 ) -> np.ndarray:
     """Record one turn of a conversation: until the speaker has been quiet for a moment."""
     if not _AUDIO_AVAILABLE:
@@ -103,13 +103,14 @@ def _record_turn(
     block = sample_rate // 10
     try:
         with sd.InputStream(samplerate=sample_rate, channels=1, dtype="float32", blocksize=block) as mic:
-            return _until_quiet(lambda: mic.read(block)[0].flatten(), max_seconds, patience, going=going)
+            return _until_quiet(lambda: mic.read(block)[0].flatten(), max_seconds, patience, going=going, each=each)
     except Exception as exc:
         raise RuntimeError(f"{_NO_MICROPHONE} ({exc})") from None
 
 
 def _until_quiet(
-    read, max_seconds: float, patience: float, pause: float = 0.9, block_s: float = 0.1, going=lambda: True
+    read, max_seconds: float, patience: float, pause: float = 0.9, block_s: float = 0.1, going=lambda: True,
+    each=None,
 ) -> np.ndarray:
     """Collect tenths of a second until `pause` seconds of quiet follow speech.
 
@@ -130,6 +131,8 @@ def _until_quiet(
             spoken, quiet = spoken + 1, 0
         else:
             quiet += 1
+        if each is not None:
+            each(blocks, spoken, quiet)
         if spoken >= 2 and quiet * block_s >= pause:
             break
         if spoken < 2 and len(blocks) * block_s >= patience:

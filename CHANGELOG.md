@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Nila goes to online meetings by itself (Google Meet, Teams, Zoom) through your own Vexa server: from a link, at a time,
+  or from your calendar. It tells the room first and leaves when anyone writes "stop"
+- On Windows, Orvima clicks buttons by the name Windows gives them. When a window has enough names, steps are decided
+  without a picture, which is faster, and the picture is always looked at before it says a job is done
+- Small steps can be decided on your own graphics card, when Ollama has a fitting model and the card has room.
+  Set `ORVIMA_LOCAL_BRAIN=off` to turn it off, or to a model's name to choose it
+- A simple job is confirmed on your own computer, with nothing sent anywhere: Orvima reads back from Windows what each box
+  holds and whether each switch is on. It does so only when it can account for every word of what you asked and every
+  change in the window. Anything else is still judged from the picture
+- The writing area of a word processor, the choices of a drop-down, replacing what a box holds and adding to it are all
+  worked by name too, and read back the same way
+- "Send "On my way" on WhatsApp to +91 …" is sent without any AI reading your chats: you are asked once, with the
+  number and the words, and it is sent only when the box holds exactly those words for that number
+- Google Calendar, Gmail, Drive and Tasks can be read without opening a browser, through Google's own `gwscli`, once you
+  have signed in to it. They are read only when the job is about them, and what was read goes to the AI that does the
+  job. Adding an event, a task or a mail draft asks you each time. Nothing can be sent, shared, changed or deleted
+- Longer jobs get a second look before they are called done: an AI that is told only what you asked, what ran and what
+  is on the screen. It can send the job back once. The idea is Google's Elephant-Goldfish Model
+- Empty boxes are filled at once and without the keyboard, in the exact box the job is about. If you go to another
+  window while a web form is being filled, the boxes that were next are still filled there, and nothing is pressed
+- The window you have in front is left alone, and no AI is shown it, unless the job is about it. Orvima asks if it
+  wants to work there all the same
+- An app that the job names first is opened before any AI is asked, so nothing is pressed in the window you were in
+- Orvima reads what an app shows of the work so far, such as the number in a calculator, plans up to eight steps at
+  once, and presses the same button twice without your mouse
+- `orvima live --voice` without a job listens for one, and opens the app you name while you are still talking. Nothing
+  else is done before the sentence is over
+- Orvima has a cursor of its own: a ring with an orange dot that flies to each button and says the step. Most named
+  buttons are pressed without your mouse. It can be turned off with the other choices for the sun
+- A job is no longer called done while a box it typed in is empty or holds something else
+- Word processors and sheets: the page and the cells can be named, and your other windows are left alone
+- Orvima learns from its own jobs which AI does well in which app, and asks that one first. The notes stay on this
+  computer, hold nothing you typed, and can be read, deleted or turned off with `orvima learned`
+- It also takes short lessons from them, such as which box to write in, and drops one that does not help
+- Groq, Cloudflare, Inferway and Cohere can be added to the free services Orvima shares its work between
+- When a planned set of steps has all worked, the picture is checked while the next step is still being worked out, so a
+  finished job is confirmed sooner. An early yes counts only if the screen has not changed since
+- The brain can search the web and read public pages and videos without a browser, through Agent Reach if you have it
+- Kilo's `particle-1` as a second free model that can see, for when Google is at its limit
+
+### Fixed
+- The small model never types words that are not yours, and leaves a switch alone that is right already
+- When two AI services went quiet at once, a step could wait 30 seconds. Others are now asked meanwhile
+- A model that is gone from the free services was still asked first
+- The safety check reads what a button is really called, not what the AI says it is called
+- Items in an open menu are found by name, and a click in a menu is never judged by what lies behind it
+
 ## [0.4.0] - 2026-12-26
 
 ### Added
