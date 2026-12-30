@@ -1034,3 +1034,25 @@ def test_after_a_yes_what_is_judged_last_is_what_is_pressed() -> None:
     Engine(Hands(), brain, Holds(), owner=Yes()).run("press it")
     at = order.index("do")
     assert order[at - 2 : at] == ["look", "judge"]
+
+
+def test_a_run_that_goes_on_tells_the_ai_what_was_done_and_uses_no_memory() -> None:
+    class Routes:
+        def find(self, *_: Any) -> None:
+            raise AssertionError("asked for a route")
+
+        keep = failed = find
+
+    told: list[list[str]] = []
+
+    class Brain:
+        def decide(self, _goal: str, history: list[dict[str, Any]]) -> dict[str, Any]:
+            told.append([row["tool"] for row in history])
+            return {"tool": "fill", "args": {}} if len(told) == 1 else {"done": True, "summary": "x"}
+
+    before = [{"kind": "tool", "tool": "earlier", "args": {}, "result": {"ok": True}, "page": {}}]
+    res = Engine(FakeHands(), Brain(), FakeGate(), routes=Routes()).run("other words", before)
+    assert res["ok"] is True
+    assert told[0] == ["earlier", "look"]
+    assert [row["tool"] for row in res["history"]] == ["earlier", "look", "fill"]
+    assert len(before) == 1

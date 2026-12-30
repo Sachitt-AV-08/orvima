@@ -14,6 +14,7 @@ from ..browser_helpers import _REF_SELECTOR_RE
 from ..controls import Control
 from ..sentinel_gate import with_label
 from .contract import Meaning, Part, Step, View
+from .said import said
 
 _MAIN_REF_RE = re.compile(r"^e\d+$")
 _WRONG_WORDS = re.compile(r"\b(error|invalid|required|failed|incorrect|try\s+again)\b", re.IGNORECASE)
@@ -114,61 +115,13 @@ def _unique(parts: tuple[Part, ...], name: str, kinds: frozenset[str]) -> Part |
     return hits[0] if len(hits) == 1 else None
 
 
-_LINK = re.compile(r"\s*(?:(?:[,;.&]|\band\b|\bthen\b|\balso\b|\bplease\b)\s*)*", re.IGNORECASE)
-_IN = r"(?:in|into|to|as|for|from|on|at)\s+"
-_KIND = r"(?:\s+(?:text\s+)?(?:box|field|list|menu|option|checkbox|switch))?"
-
-
-def _clauses(m: Meaning, before: View) -> list[str]:
-    """The ways a person asks for this one step."""
-    name, text = rf"(?:the\s+|my\s+)?{_words(m.name)}{_KIND}", rf"[\"\u201c']?{_words(m.text)}[\"\u201d']?"
-    if m.kind == "press":
-        was = _unique(before.parts, m.name, frozenset({m.part}))
-        on = was is not None and was.state == "off"
-        verbs = "turn on|switch on|check|tick|enable|select" if on else "turn off|switch off|uncheck|untick|disable"
-        return [rf"(?:{verbs})\s+{name}", rf"(?:turn|switch)\s+{name}\s+{'on' if on else 'off'}"]
-    verbs = ("choose|pick|select|set|change" if m.kind == "choose"
-             else r"write|type|put|enter|fill(?:\s+in|\s+out)?|set|change|update|add|insert")
-    return [rf"(?:(?:{verbs})\s+)?{text}\s+{_IN}{name}", rf"(?:(?:{verbs})\s+)?{name}\s+(?:to|with|as)\s+{text}",
-            rf"{name}\s*[:=]\s*{text}"]
-
-
-def _words(text: str) -> str:
-    return r"\s+".join(re.escape(word) for word in text.split())
-
-
-def _said(goal: str, done: list[tuple[Step, Meaning]], before: View) -> bool:
-    """Whether the goal is these steps and nothing else, clause by clause.
-
-    What is not understood is not proved. That costs one more question to the AI, while a guess here
-    would end the job with "and press Search" still to do.
-    """
-    steps = {(m.kind, m.name): m for _, m in done if m.kind in ("write", "choose", "press")}  # the last one counts
-    if not steps or len(steps) > 12 or any(not m.name.strip() for m in steps.values()):
-        return False
-    boxes = "|".join(_words(p.name) for p in before.parts if p.name.strip())
-    if any(m.kind != "press" and (not m.text.strip() or re.search(rf"\s{_IN}(?:{boxes})(?!\w)", m.text, re.IGNORECASE))
-           for m in steps.values()):
-        return False  # "Asha in Name and Pune" is two things, not one text
-    ways = [[re.compile(rf"{way}(?!\w)", re.IGNORECASE) for way in _clauses(m, before)] for m in steps.values()]
-
-    def rest(at: int, left: frozenset[int]) -> bool:
-        link = _LINK.match(goal, at)
-        at = link.end() if link else at
-        if not left:
-            return at == len(goal)
-        return any(rest(hit.end(), left - {i}) for i in left for way in ways[i] if (hit := way.match(goal, at)))
-
-    goal = goal.strip()
-    return rest(0, frozenset(range(len(ways))))
-
-
 def _asked_for(goal: str, done: list[tuple[Step, Meaning]], before: View) -> bool:
     """Whether every word of the goal is accounted for by these steps, by the same strict rule as on the PC.
 
     Boxes can hold just what was written while "and send it" was forgotten.
     """
-    if not _said(goal, done, before):
+    # Where it went first is judged by `proved` itself.
+    if not said(goal, [d for d in done if d[1].kind not in ("open", "keys")], before.parts):
         return False
     rows: list[dict[str, Any]] = []
     for _, m in done:

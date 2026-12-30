@@ -13,9 +13,11 @@ from typing import Any
 from .. import controls, front_window, hand, local_brain, own_cursor, proof
 from .. import remote_desktop as pc
 from .contract import Meaning, Part, Step, View
+from .said import said
 
 _BOXES = ("text box", "number box", "cell")
-_TOOLS = ("desktop_open", "desktop_click", "desktop_type", "desktop_hotkey", "desktop_scroll", "desktop_snapshot")
+_TOOLS = ("desktop_open", "desktop_click", "desktop_type", "desktop_hotkey", "desktop_scroll", "desktop_snapshot",
+          "desktop_search_web", "desktop_read_link")
 _THEIRS = "Nothing was done: that window is the user's own and this job is not about it. Open what the job needs first."
 _ELSE = "What is there changed while this was being checked, so nothing was pressed. Look again."
 _AWAY = "Another window came to the front, so I stopped. Nothing was done in it."
@@ -31,7 +33,7 @@ class DesktopHands:
     """Use as `with DesktopHands(goal) as hands`: what one job leaves alone does not count for the next."""
 
     def __init__(self, goal: str, *, sure: Sure | None = None) -> None:
-        self._goal, self._sure = goal, sure
+        self.goal, self._sure = goal, sure  # the goal may be said anew while it works
         self._place: Any = None
         self._front: front_window.Window | None = None  # in the last look
         self._snap: dict[str, Any] = {}
@@ -40,13 +42,32 @@ class DesktopHands:
         self._first: dict[int, tuple[str, tuple[Part, ...], list[str] | None]] = {}  # each window as it was found
         self._alone: Any = None
         self._asked: tuple[Step, dict[str, Any]] | None = None  # the last step the gate was asked about, and as what
+        self.away = False  # a window of the user's is in front, so nothing was looked at
+        self.quiet = False  # the last step did not use the mouse
 
     def __enter__(self) -> DesktopHands:
-        self._alone = pc.LEFT_ALONE.set(None)
+        self._alone, self._displays = pc.LEFT_ALONE.set(None), pc._DISPLAYS.set(controls.Displays())
         return self
 
     def __exit__(self, *_: object) -> None:
         pc.LEFT_ALONE.reset(self._alone)
+        pc._DISPLAYS.reset(self._displays)
+
+    @property
+    def front(self) -> front_window.Window | None:
+        """The window of the last look."""
+        return self._front
+
+    @property
+    def snap(self) -> Mapping[str, Any]:
+        """The last look as `desktop_snapshot` gave it, with the picture and the names."""
+        return self._snap
+
+    def go_home(self) -> bool:
+        """Bring the job's own window to the front again. Only after the user said to go on."""
+        home = self._place.home if self._place is not None else None
+        self.away = False
+        return home is None or bool(front_window.go_back_to(home))
 
     # ------------------------------------------------------------- seeing --
 
@@ -54,9 +75,10 @@ class DesktopHands:
         front = front_window.front_window()
         if self._place is None:
             self._place = pc._Place(front)
-            if front is not None and not pc._is_about(self._goal, front):
+            if front is not None and not pc._is_about(self.goal, front):
                 pc.LEFT_ALONE.set(front)
         elif self._not_ours(front):
+            self.away = True
             raise RuntimeError(_AWAY)  # the user may be working there: it is not pulled away from them
         else:
             self._place.take(front)
@@ -66,7 +88,7 @@ class DesktopHands:
             raise RuntimeError(str(snap.get("error") or "The screen could not be read."))
         if pc._front_changed(front):
             raise RuntimeError(_MOVED)  # the picture and the window would not belong together
-        snap["front_title"] = pc._title(front)
+        snap["front_title"], snap["display"] = pc._title(front), pc._display(snap, front)
         self._front, self._snap = front, snap
         parts = tuple(
             Part(c.name, c.kind, c.state, ref=",".join(map(str, c.middle))) for c in snap.get("controls") or [])
@@ -104,7 +126,7 @@ class DesktopHands:
         if tool == "desktop_click":
             args, why = self._aimed(args)
             label = str(args.get("target_label") or "")
-            if not why and self._place.shuts(self._goal, label, args.get("y"), self._front, self._snap):
+            if not why and self._place.shuts(self.goal, label, args.get("y"), self._front, self._snap):
                 why = "That shuts the user's own window, and the goal does not ask for it."
             if not why and self._asked is not None and self._asked[0] is step and args != self._asked[1]:
                 why = _ELSE  # only what was judged may be pressed
@@ -118,6 +140,7 @@ class DesktopHands:
         quietly = bool(label) and own_cursor.wanted() and pc._plain_click(args) and label not in self._pressed
         with hand.using(label if quietly else "") as own:
             result = getattr(pc, tool)(**args)
+        self.quiet = bool(own.pressed) or tool != "desktop_click" and tool != "desktop_scroll"
         if own.pressed:
             self._pressed.add(label)  # when it is asked for again it changed nothing, so then the mouse does it
         if result.get("ok"):
@@ -220,9 +243,11 @@ class DesktopHands:
         steps, was, held = _told(done), _controls(parts), _controls(after.parts)
         fresh = [w for w in now if w not in words]
         return bool(
-            proof.nothing_left_out(self._goal, steps, was, title)
+            not proof._LEAVE.search(self.goal)
+            and said(self.goal, done, parts, title)
+            and proof.nothing_left_out(self.goal, steps, was, title)
             and proof.left_its_marks(steps, was, held, fresh, local_brain.SETTLES)
-            and self._sure(self._goal, proof.told(was, held, fresh))
+            and self._sure(self.goal, proof.told(was, held, fresh))
         )
 
 

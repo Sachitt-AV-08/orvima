@@ -28,6 +28,7 @@ class _Run:
     failed: bool = False
     denied: bool = False
     missing_claims: int = 0
+    goes_on: bool = False
 
 
 class _Stop(Exception):
@@ -81,19 +82,24 @@ class Engine:
         self._max_steps = max_steps
         self._max_attempts = max_steps * 3 if max_attempts is None else max_attempts
 
-    def run(self, goal: str) -> dict[str, Any]:
-        """Run one goal and return the outcome dictionary."""
+    def run(self, goal: str, earlier: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """Run one goal and return the outcome dictionary.
+
+        `earlier` is the history of a run that was interrupted. This one goes on from there: the AI is told
+        what was done, and nothing is taken from memory or remembered, for the goal may be another one now.
+        """
+        before = list(earlier or [])
         try:
             first_view = self._hands.look()
         except Exception as exc:
-            return {"ok": False, "steps": 0, "error": f"look error: {exc}", "history": [], "proved": False,
+            return {"ok": False, "steps": 0, "error": f"look error: {exc}", "history": before, "proved": False,
                     "from_memory": False, "asked_ai": 0}
         seen = dict(first_view.shown)
         first_row = {"kind": "tool", "tool": "look", "args": {}, "result": {"ok": bool(seen.get("ok", True))},
                      "page": seen}
-        state = _Run(first_view=first_view, last_view=first_view, history=[first_row])
+        state = _Run(first_view=first_view, last_view=first_view, history=[*before, first_row], goes_on=bool(before))
         try:
-            found = self._route_call("find", goal, first_view.place)
+            found = None if state.goes_on else self._route_call("find", goal, first_view.place)
             if found:
                 outcome = self._run_route(state, goal, list(found))
                 if outcome is not None:
@@ -227,7 +233,7 @@ class Engine:
             state.history.append(_row("check", {}, {"ok": False, "error": reason}, last_view.shown))
             return None
         proved = bool(self._hands.proved(state.done, state.first_view, last_view))
-        if proved and not state.held and not state.failed and not state.denied:
+        if proved and not state.goes_on and not state.held and not state.failed and not state.denied:
             self._route_call("keep", goal, state.first_view.place, state.done)
         return _finish(state, ok=True, summary=summary, proved=proved)
 
