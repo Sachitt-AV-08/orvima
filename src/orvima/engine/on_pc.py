@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
-from .. import ahead, controls, doing, fill, fresh_eyes, front_window, google_apps, own_cursor
+from .. import ahead, controls, doing, fill, fresh_eyes, front_window, google_apps, own_cursor, skills
 from .. import remote_desktop as pc
 from . import desktop_hands, in_session
 from .contract import Step
@@ -281,7 +281,7 @@ class _Brain:
                 target = args.get("target") or args.get("app") or args.get("url") or args.get("name") or ""
                 opened = res.get("opened") or ""
                 came_up = f"{target} {opened} {args.get('browser', '')}"
-                if pc._only_opens(goal, came_up):
+                if pc._only_opens(goal, came_up) or skills.only_opens(goal):
                     self.drop_early()
                     return {"done": True, "summary": res.get("said") or f"Opened {opened or target or 'target'}."}
         snap = dict(self._hands.snap)
@@ -291,6 +291,9 @@ class _Brain:
             if first and first not in str(snap.get("front_title") or "").casefold():
                 self.drop_early()
                 return {"tool": "desktop_open", "args": {"target": ahead.PLACES[first]}}
+            if page := skills.place_in(goal):  # a page of Windows' settings, or a folder
+                self.drop_early()
+                return {"tool": "desktop_open", "args": {"target": page}}
         not_shown = str(snap.get("screen_text") or "").startswith(pc._NOT_SHOWN)
         app = "" if not_shown else front_window.app_of(self._hands.front)
         picture = snap.get("screenshot_b64") or None

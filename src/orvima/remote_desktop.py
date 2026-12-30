@@ -54,6 +54,7 @@ from . import (
     proof,
     reach,
     screen_draw,
+    skills,
     step_notes,
     theirs,
     wa_text,
@@ -922,8 +923,9 @@ def desktop_open(
         "terminal": "wt.exe",
         **BROWSERS,
     }
-    resolved = shortcuts.get(low, raw)
-    said = ""
+    known = skills.address(raw)  # a page of Windows' settings, or a folder of the user's
+    resolved = known or shortcuts.get(low, raw)
+    said = f"Opened {low}." if known and "://" not in raw and low in skills.PLACES else ""
     if play:
         video = _first_video(play)
         if video:
@@ -955,7 +957,7 @@ def desktop_open(
             subprocess.Popen(["xdg-open", resolved])
 
     try:
-        front, came = front_window.open_and_wait(start, program or ("" if "://" in resolved else resolved))
+        front, came = front_window.open_and_wait(start, program or ("" if "://" in resolved or known else resolved))
         opened = {"ok": True, "opened": resolved, "peer_id": pid}
         if said:
             opened["said"] = said
@@ -1411,7 +1413,7 @@ def _own_answer(
     if not getattr(quick, "ready", True) or not step_notes.worth_asking(brain, app):
         return None
     began = time.monotonic()
-    hints = step_notes.hints(app, _names(snap))
+    hints = "\n\n".join(x for x in (skills.told(goal, 1), step_notes.hints(app, _names(snap))) if x)
     more = {"hints": hints} if hints else {}
     said = quick.decide(goal, _told_no_picture(history), snap["controls"], **more)
     (step_notes.decided(brain, app, False, time.monotonic() - began) if said
@@ -1427,6 +1429,8 @@ def _their_answer(
         goal = f"{goal}\n\n{hints}"  # for this question only: the gate is shown the goal as it was given
     if google_apps.wanted(goal):
         goal = f"{goal}\n\n{google_apps.how()}"
+    if know_how := skills.told(goal):
+        goal = f"{goal}\n\n{know_how}"
     if hasattr(planner, "about"):
         planner.about = app
     began = time.monotonic()
@@ -1588,6 +1592,9 @@ def run_remote_brain_goal(
     interrupt = _UserInterruptMonitor(watch_keys=control is not None)
     drives_this_pc = pid in ("local", "local:desktop")
 
+    if drives_this_pc and not _state and not dry_run and control is not None and (lesson := skills.taught(goal)):
+        return {**skills.keep(*lesson), "peer_id": pid, "steps": 0, "history": []}
+
     if drives_this_pc and not _state and not dry_run and gate is not None and control is not None and os.name == "nt":
         if message := wa_text.wanted(goal):
             desktop_screen_size()  # from here on Windows gives places in real pixels, which is what a click needs
@@ -1726,6 +1733,9 @@ def run_remote_brain_goal(
     if first and not getattr(control, "opened", "") and first not in str(snap.get("front_title") or "").casefold():
         # The goal says it itself. Asked, an AI may press something in the user's own window on the way there.
         queued = [{"tool": "desktop_open", "args": {"target": ahead.PLACES[first]}}]
+    elif control is not None and drives_this_pc and not _state and not getattr(control, "opened", ""):
+        if page := skills.place_in(goal):
+            queued = [{"tool": "desktop_open", "args": {"target": page}}]
     show = False  # the next decision needs the picture, not only the names
     last_said: Any = None
     planned = 0  # steps in the newest plan
@@ -2126,7 +2136,7 @@ def run_remote_brain_goal(
             if _in_front(LEFT_ALONE.get()):
                 LEFT_ALONE.set(None)  # it opened in that same window, as a page in the browser does
         came_up = f"{args.get('target')} {res.get('opened')} {args.get('browser', '')}"
-        if tool_name == "desktop_open" and res.get("ok") and _only_opens(goal, came_up):
+        if tool_name == "desktop_open" and res.get("ok") and (_only_opens(goal, came_up) or skills.only_opens(goal)):
             return {
                 "ok": True,
                 "peer_id": pid,

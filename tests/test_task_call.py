@@ -440,12 +440,15 @@ def test_a_question_rings_if_nobody_answers_it_here(rung):
 
 
 def test_a_question_answered_at_once_does_not_ring(rung):
-    gate, caller = _Gate(), TaskCaller("email Asha", grace=0.5)
+    gate, caller = _Gate(), TaskCaller("email Asha", grace=60)  # a slow computer may need seconds to say no
     loop = _loop(CLICK, caller=caller, gate=gate)
     run, out = _run_until_asked(loop, gate)
+    _until(lambda: caller._asking)
+    timer = next(iter(caller._asking.values()))
     loop.resolve_approval("r1", False)
     run.join(5)
-    time.sleep(0.6)
+    timer.join(5)
+    assert not timer.is_alive() and not caller._asking, "it waits no longer"
     assert out["denied"] and rung == [], "they said no themselves"
 
 
