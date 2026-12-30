@@ -69,7 +69,7 @@
 </article>
 <article class="tool">
 <h3><code>browse_type</code> <span class="badge destructive">destructive</span> <span class="badge open-world">open-world</span></h3>
-<p>Type text into a field at a human-ish pace, by selector or ref. </p>
+<p>Type text into a field at a human-ish pace, by selector or ref.  With neither, types into the field that already has the keyboard. Returns the field&#x27;s actual value after typing and <code>verified</code>.</p>
 <p class="why"><strong>Why these hints:</strong> enters text into a live page; on a checkout field this writes a credential</p>
 </article>
 <article class="tool">
@@ -109,7 +109,7 @@
 </article>
 <article class="tool">
 <h3><code>browse_extract</code> <span class="badge read-only">read-only</span> <span class="badge idempotent">idempotent</span> <span class="badge open-world">open-world</span></h3>
-<p>Extract text from the first element matching a selector or ref.  Reach for this when you know which element holds the answer — a price, a heading, the text of one row. If you do not know yet, use <code>browse_snapshot</code> and pick a ref from what it returned. </p>
+<p>Read text: the whole page, or the first element matching a selector or ref.  With neither, it reads the page&#x27;s main content. On a long page pass <code>find</code>, a word or phrase, to get only the passages around it.  Reach for this when you know which element holds the answer — a price, a heading, the text of one row. If you do not know yet, use <code>browse_snapshot</code> and pick a ref from what it returned. </p>
 <p class="why"><strong>Why these hints:</strong> reads text from the page; writes nothing to the page</p>
 </article>
 <article class="tool">
@@ -389,7 +389,7 @@
 </main>
 
 <footer>
-  <p>orvima is free and MIT licensed. Self-hosted, local-first, and yours.</p>
+  <p>Orvima is open source under the MIT licence. It runs on your own computer.</p>
   <p class="small"><a href="https://github.com/Sachitt-AV-08/orvima" target="_blank" rel="noopener">Source</a> · <a href="mailto:sachitt@orvima.in">sachitt@orvima.in</a> · A V Sachitt</p>
 </footer>
 

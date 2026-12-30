@@ -84,6 +84,10 @@ class OrvimaBrowser:
     def snapshot(self) -> dict:
         return self._c.snapshot() or {}
 
+    def words_on_target(self, selector: str = "") -> Any:
+        read = getattr(self._c, "words_on_target", None)
+        return read(selector) if callable(read) else []
+
     def snapshot_safe(self) -> dict:
         """A snapshot for an approval prompt, degrading to {} rather than raising.
 
@@ -165,12 +169,15 @@ class GateApprover:
         timeout: float = 300.0,
         poll: float = 0.05,
         on_event: Callable[[dict], None] | None = None,
+        browser: Any | None = None,
     ) -> None:
         """
         `gate` needs `request_approval`, `pending`, `lapsed`, `resolve` and
         `revalidate`. orvima's `SentinelGate` has all five. Duck-typed on
         purpose so this does not import orvima - which keeps the dependency
         one-way and testable with a 20-line fake.
+
+        `browser`, when given, is asked what the button says, before and after.
 
         `on_event` receives a dict per state change, for a caller that wants to
         stream progress. Errands does not log; it does not know what a log is.
@@ -179,6 +186,7 @@ class GateApprover:
         self.session_id = session_id
         self.timeout = timeout
         self.poll = poll
+        self.browser = browser
         self.on_event = on_event or (lambda event: None)
         self._lock = threading.Lock()
         #: request id -> verdict. The authority on "did a human answer", for the
@@ -201,16 +209,18 @@ class GateApprover:
         the TTL was honoured locally even though the gate had already refused it,
         quietly resurrecting the exact bug the TTL exists to prevent.
         """
-        handled = self.gate.resolve(request_id, approved)
-        if handled is None:
-            # Expired, or already answered. Nothing to record.
-            return False
+        # Under the lock, because the gate drops the request before it returns: the
+        # waiter must not find it gone and the answer not yet written down.
         with self._lock:
+            handled = self.gate.resolve(request_id, approved)
+            if handled is None:
+                # Expired, or already answered. Nothing to record.
+                return False
             self._verdicts[request_id] = approved
         return approved
 
     def __call__(self, request: ApprovalRequest) -> bool:
-        from orvima.sentinel_gate import GateResult  # local: optional dependency
+        from orvima.sentinel_gate import GateResult, with_label  # local: optional dependency
 
         plan = str((request.detail or {}).get("plan", ""))
         gate_result = GateResult(
@@ -223,8 +233,9 @@ class GateApprover:
         if not isinstance(snap, dict):
             snap = (request.detail or {}).get("snapshot")
 
+        asked = with_label(self.browser, request.tool, request.args)
         request_id = self.gate.request_approval(
-            self.session_id, request.tool, request.args, gate_result, snap
+            self.session_id, request.tool, asked, gate_result, snap
         )
         self._emit("approval_requested", request_id, request)
         verdict = self._wait(request_id)
@@ -233,9 +244,10 @@ class GateApprover:
             return False
 
         # Approved. Re-check against the page as it is now.
+        now = with_label(self.browser, request.tool, request.args)
+        extra = {"approved_args": asked} if self.browser is not None else {}
         recheck = self.gate.revalidate(
-            self.session_id, request.tool, request.args, approved_risk=request.risk,
-            plan=plan,
+            self.session_id, request.tool, now, approved_risk=request.risk, plan=plan, **extra,
         )
         if not recheck.allowed:
             self._emit(
@@ -266,6 +278,9 @@ class GateApprover:
                 return False
             pending = any(r.id == request_id for r in self.gate.pending(self.session_id))
             if not pending:
+                with self._lock:  # answered since the first look?
+                    if request_id in self._verdicts:
+                        return self._verdicts.pop(request_id)
                 # Gone, and never answered through us: something resolved it
                 # behind the approver's back.
                 self._emit("approval_dropped", request_id, None)
@@ -356,7 +371,7 @@ def runner_for(
     # is absent, so an unattended run still cannot buy anything.
 
     approver = GateApprover(
-        active_gate, session_id, timeout=approval_timeout, on_event=on_event
+        active_gate, session_id, timeout=approval_timeout, on_event=on_event, browser=browser
     )
     runner = ErrandRunner(browser, classify=classify, approver=approver)
     return runner, browser, active_gate

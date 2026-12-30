@@ -82,7 +82,7 @@ What is in the repo:
 - `src/orvima/voice.py` — Edge TTS + Ultron modulation (3 styles) + Whisper STT
 - `src/orvima/dashboard.py` — self-served control dashboard, no framework, no CDN
 
-License is MIT, free forever, self-host, fork, run on your own boxes. Contributions welcome — the codebase has 782 tests with a 75% coverage gate, and demo-mode tests need no browser.
+License is MIT: self-host, fork, run on your own machines. Contributions welcome — the codebase has more than 2,500 tests with a 75% coverage gate, and demo-mode tests need no browser.
 
 Two things I want feedback on: (1) the CDP page-socket approach vs. Playwright's browser-level attach, and (2) whether the approval-gate UX (fail-closed by default when Sentinel is missing) is the right default for a fresh install.
 
@@ -313,7 +313,7 @@ I wanted an agent that drives the browser I'm actually logged into, that I can w
 
 ### Money
 
-The product is free. I make money from a flat-scope services menu: MCP server wrapping, fixing flaky MCP servers, browser automation scripts, Orvima setup on your machine, custom recipes + gates. INR pricing, paid by UPI, 48-hour turnaround. Retainer option too. A parent or guardian is the contracting party since I'm under 18 — the tech is mine, the paperwork is theirs.
+The code is open. I make money from a flat-scope services menu: MCP server wrapping, fixing flaky MCP servers, browser automation scripts, Orvima setup on your machine, custom recipes + gates. INR pricing, paid by UPI, 48-hour turnaround. Retainer option too. A parent or guardian is the contracting party since I'm under 18 — the tech is mine, the paperwork is theirs.
 
 ### What I learned
 
@@ -427,5 +427,5 @@ Hey Product Hunt — I'm Sachitt, and I'm under 18. I built Orvima because I wan
 - **Install command** — not on PyPI; must use the GitHub installer or `pip install -e .`. Never write `pip install orvima`.
 - **"782 tests"** — taken from README; not re-run in this draft. Verify before posting if quoting.
 - **Under-18 founder / services** — taken from README "Hire me" section; keep the parent/guardian contracting note whenever pricing is mentioned.
-- **No urgency/scarcity** — none of the drafts claim limited availability, deadlines, or exclusivity; the product is free and MIT.
+- **No urgency/scarcity** — none of the drafts claim limited availability, deadlines, or exclusivity; the code is open under MIT.
 - **No AI raster art references** — drafts contain no image/art claims; only text, code, and the repo link.

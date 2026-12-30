@@ -1,98 +1,64 @@
-#!/usr/bin/env bash
-# Orvima installer - installs Orvima CLI with MCP support
-# Detects uv/pipx/pip and uses the best available installer
+#!/bin/sh
+# Installs or updates Orvima. Plain sh, so `| sh` and `| bash` both work.
+#
+#   curl -fsSL https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.sh | sh
+#
+# Uses uv, pipx or pip, whichever is found first. Git is not needed.
+# From a saved copy: ./install.sh [--no-mcp] [version, such as v0.4.0 or main]
+set -eu
 
-set -euo pipefail
-
-# Colors
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-RED='\033[0;31m'
-CYAN='\033[0;36m'
-NC='\033[0m' # No Color
-
-# Parse flags FIRST
-FORCE=false
-NO_MCP=false
-POSITIONAL=()
-
-while [[ $# -gt 0 ]]; do
-    case $1 in
-        --force) FORCE=true; shift ;;
-        --no-mcp) NO_MCP=true; shift ;;
-        -*) echo "Unknown option: $1"; exit 1 ;;
-        *) POSITIONAL+=("$1"); shift ;;
+REPO="https://github.com/Sachitt-AV-08/orvima"
+NAME="orvima[mcp]"
+VERSION="latest"
+for arg in "$@"; do
+    case "$arg" in
+        --no-mcp) NAME="orvima" ;;
+        -*) echo "Unknown option: $arg" >&2; exit 1 ;;
+        *) VERSION="$arg" ;;
     esac
 done
 
-# Now get version from positional args or default
-VERSION="${POSITIONAL[0]:-latest}"
-
-echo -e "${CYAN}╔══════════════════════════════════════════╗${NC}"
-echo -e "${CYAN}║     Orvima Installer                     ║${NC}"
-echo -e "${CYAN}║   The browser your AI drives             ║${NC}"
-echo -e "${CYAN}╚══════════════════════════════════════════╝${NC}"
-echo ""
-
-# Get latest version if not specified
-if [[ "$VERSION" == "latest" ]]; then
-    echo -e "${YELLOW}Fetching latest release...${NC}"
-    VERSION=$(curl -s https://api.github.com/repos/Sachitt-AV-08/orvima/releases/latest 2>/dev/null | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/') || true
-    if [[ -z "$VERSION" ]]; then
-        echo -e "${RED}Failed to fetch latest release, using v0.1.0${NC}"
-        VERSION="v0.1.0"
+if [ "$VERSION" = "latest" ]; then
+    VERSION=$(curl -fsSL https://api.github.com/repos/Sachitt-AV-08/orvima/releases/latest 2>/dev/null \
+        | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1) || true
+    if [ -z "$VERSION" ]; then
+        echo "Could not look up the latest release, so installing the newest code."
+        VERSION="main"
     fi
 fi
+PACKAGE="$NAME @ $REPO/archive/$VERSION.zip"
+echo "Installing Orvima $VERSION..."
 
-echo -e "${CYAN}Target version: ${VERSION}${NC}"
-echo ""
-
-# Detect installer
-if command -v uv &> /dev/null; then
-    echo -e "${GREEN}Found uv - using uv tool install${NC}"
-    if [[ "$NO_MCP" == true ]]; then
-        uv tool install "orvima @ git+https://github.com/Sachitt-AV-08/orvima.git@${VERSION}"
-    else
-        uv tool install "orvima[mcp] @ git+https://github.com/Sachitt-AV-08/orvima.git@${VERSION}"
-    fi
-elif command -v pipx &> /dev/null; then
-    echo -e "${GREEN}Found pipx - using pipx install${NC}"
-    if [[ "$NO_MCP" == true ]]; then
-        pipx install "orvima @ git+https://github.com/Sachitt-AV-08/orvima.git@${VERSION}"
-    else
-        pipx install "orvima[mcp] @ git+https://github.com/Sachitt-AV-08/orvima.git@${VERSION}"
-    fi
-elif command -v pip &> /dev/null; then
-    echo -e "${GREEN}Found pip - using pip install${NC}"
-    if [[ "$VERSION" == "latest" ]]; then
-        echo -e "${YELLOW}Using git install for latest...${NC}"
-        pip install "orvima[mcp]@git+https://github.com/Sachitt-AV-08/orvima.git"
-    else
-        WHEEL_URL="https://github.com/Sachitt-AV-08/orvima/releases/download/${VERSION}/orvima-${VERSION#v}-py3-none-any.whl"
-        if [[ "$NO_MCP" == true ]]; then
-            pip install "$WHEEL_URL"
-        else
-            pip install "orvima[mcp] @ $WHEEL_URL"
-        fi
-    fi
+if command -v uv >/dev/null 2>&1; then
+    set -- uv tool install --force "$PACKAGE"
+elif command -v pipx >/dev/null 2>&1; then
+    set -- pipx install --force "$PACKAGE"
+elif command -v python3 >/dev/null 2>&1; then
+    set -- python3 -m pip install --upgrade "$PACKAGE"
 else
-    echo -e "${RED}No installer found (uv/pipx/pip). Please install Python first.${NC}"
+    set -- false
+fi
+if ! "$@"; then
+    echo >&2
+    echo "Orvima was not installed. The easiest way is uv, which brings its own Python." >&2
+    echo "Install it, open a new terminal, and run this again:" >&2
+    echo "  curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
     exit 1
 fi
 
-echo ""
-echo -e "${GREEN}✓ Orvima installed successfully!${NC}"
-echo ""
-echo -e "${CYAN}Quick start:${NC}"
-echo "  orvima demo                    # Offline tour"
-echo "  orvima serve --mode real       # Launch API + UI at :8301"
-echo "  orvima run \"your goal\"         # Headless agent"
-echo ""
-echo -e "${CYAN}MCP config (Claude Desktop / Cursor / Copilot):${NC}"
-cat << 'EOF'
-{
-  "mcpServers": {
-    "orvima": { "command": "orvima", "args": ["mcp", "--mode", "demo"], "type": "stdio" }
-  }
-}
+echo
+if command -v orvima >/dev/null 2>&1; then
+    echo "Installed: $(orvima --version)"
+    echo "  $(command -v orvima)"
+else
+    echo "Installed. Open a new terminal so it can find the orvima command."
+    command -v uv >/dev/null 2>&1 && echo "Still not found? Run: uv tool update-shell"
+fi
+cat <<EOF
+
+Next:
+  orvima doctor                        check your setup
+  claude mcp add orvima -- orvima mcp  let Claude Code use your browser
+  orvima keys add gemini               add a free AI key, to run tasks without Claude
+Cursor and other AI apps: $REPO#readme
 EOF

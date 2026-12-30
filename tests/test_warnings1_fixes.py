@@ -96,8 +96,6 @@ def test_voice_generate_audio_bytes_under_running_loop(monkeypatch):
 
     monkeypatch.setattr(voice, "_edge_tts_generate", _fake)
     monkeypatch.setattr(voice, "_EDGE_AVAILABLE", True)
-    monkeypatch.setattr(voice, "_NEST_ASYNCIO_AVAILABLE", False)
-    monkeypatch.setattr(voice, "_nest_asyncio", None)
 
     async def main():
         value = voice._generate_audio_bytes("hi", "v", "0%")
