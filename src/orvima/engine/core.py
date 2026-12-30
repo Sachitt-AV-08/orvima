@@ -29,6 +29,7 @@ class _Run:
     denied: bool = False
     missing_claims: int = 0
     goes_on: bool = False
+    glanced: bool = False
 
 
 class _Stop(Exception):
@@ -110,11 +111,14 @@ class Engine:
         except Exception as exc:  # whatever broke, nothing more is done
             return _finish(state, ok=False, error=f"{type(exc).__name__}: {exc}")
 
-    def _look(self, state: _Run) -> View:
+    def _look(self, state: _Run, *, quickly: bool = False) -> View:
+        """`quickly` is after a step, when nobody is asked about what is seen: hands may then leave out the picture."""
+        glance = getattr(self._hands, "glance", None) if quickly else None
         try:
-            state.last_view = self._hands.look()
+            state.last_view = (glance or self._hands.look)()
         except Exception as exc:
             raise _Stop(f"look error: {exc}") from exc
+        state.glanced = glance is not None
         return state.last_view
 
     def _find(self, state: _Run, meaning: Meaning) -> Step | None:
@@ -177,6 +181,8 @@ class Engine:
             self._check_stopped()
             if state.asked_ai >= self._max_steps:
                 raise _Stop(f"did not finish in {self._max_steps} steps")
+            if state.glanced:  # the AI gets a whole look
+                state.history[-1]["page"] = dict(self._look(state).shown)
             plan_view = state.last_view
             try:
                 decision = self._brain.decide(goal, state.history)
@@ -291,7 +297,7 @@ class Engine:
         entry = _row(step.tool, step.args, result, {})
         state.history.append(entry)  # before the look: what was done is told even when that one fails
         self._notify(entry)
-        entry["page"] = dict(self._look(state).shown)
+        entry["page"] = dict(self._look(state, quickly=True).shown)
         if result.get("ok"):
             state.done.append((step, meaning))
             return "ok"

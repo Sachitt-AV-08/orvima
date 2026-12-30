@@ -43,6 +43,15 @@ GOLD = Meaning("press", "Plan", part="list box"), Meaning("press", "Gold", part=
     ("choose Silver in Plan and turn on Newsletter", _did(*GOLD, NEWS), False),
     ("press Save", _did(Meaning("read"), SAVE), True),
     ("press Save twice", _did(SAVE), False),
+    ("Fill the Address form: name Asha, city Pune", FORM, True),
+    ("fill in the address form with name Asha and city Pune", FORM, True),
+    ("Fill the Address form: name Asha, city Pune, and save", FORM, False),
+    ("Fill the Address form: name Asha, city Pune, phone 5", FORM, False),
+    ("Fill the Address form: name Asha Rao, city Pune", FORM, False),
+    ("Fill the Address form", FORM, False),
+    ("don't fill the Address form: name Asha, city Pune", FORM, False),
+    ("name Asha city Pune", _did(*_write("Name", "Asha city Pune")), False),
+    ("name: Asha city: Pune", _did(*_write("Name", "Asha city: Pune")), False),
     ("", [], False),
 ])
 def test_only_these_steps_and_nothing_else(goal, done, whole):

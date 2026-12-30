@@ -1081,3 +1081,22 @@ def test_what_is_out_of_the_question_is_not_even_asked_about() -> None:
     res = Engine(Hands(), Brain(), Gate()).run("words")
     assert not asked
     assert [row["result"].get("error") for row in res["history"] if row["tool"] == "fill"] == ["that window is theirs"]
+
+
+def test_the_ai_never_decides_on_a_glance() -> None:
+    """Between two steps the names are enough. Whoever is asked next gets a whole look."""
+    told: list[Any] = []
+
+    class Hands(FakeHands):
+        def glance(self) -> View:
+            seen = self.look()
+            return View(seen.place, seen.title, seen.parts, {})
+
+    class Brain:
+        def decide(self, _goal: str, history: list[dict[str, Any]]) -> dict[str, Any]:
+            told.append(history[-1]["page"])
+            return {"tool": "fill", "args": {}} if len(told) == 1 else {"done": True, "summary": "x"}
+
+    hands = Hands()
+    assert Engine(hands, Brain(), FakeGate()).run("words")["ok"] is True
+    assert told[1] == dict(hands.look().shown) != {}

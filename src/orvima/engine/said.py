@@ -14,6 +14,7 @@ from .contract import Meaning, Part, Step
 BOXES = frozenset({"text box", "number box", "cell"})
 SWITCHES = frozenset({"checkbox", "option"})
 _BUTTONS = frozenset({"button", "link", "tab", "menu item"})
+_HOLDS = BOXES | SWITCHES | {"list box"}
 _READY = frozenset({"ctrl+a", "ctrl+end"})  # only gets a box ready to be written in
 
 _LINK = re.compile(r"\s*(?:(?:[,;.&]|\band\b|\bthen\b|\balso\b|\bplease\b)\s*)*", re.IGNORECASE)
@@ -33,8 +34,12 @@ def said(goal: str, done: list[tuple[Step, Meaning]], before: tuple[Part, ...], 
             continue
         if not m.text.strip() or (names and re.search(rf"\s{_IN}(?:{names})(?!\w)", m.text, re.IGNORECASE)):
             return False  # "Asha in Name and Pune" is two things, not one text
+        others = "|".join(_words(p.name) for p in before if p.name.strip() and p.name != m.name and p.kind in _HOLDS)
+        if others and re.search(rf"(?<!\w)(?:{others})(?!\w)", m.text, re.IGNORECASE):
+            return False  # and so may be "Asha city Pune"
     ways = [[re.compile(rf"{way}(?!\w)", re.IGNORECASE) for way in _clauses(m, before)] for m in steps]
-    where = re.compile(rf"(?:in|on|into|at)\s+(?:the\s+|my\s+)?{_words(title)}(?:\s+(?:window|page|app))?(?!\w)",
+    place = rf"(?:the\s+|my\s+)?{_words(title)}(?:\s+(?:window|page|app|form))?(?!\w)"
+    where = re.compile(rf"(?:in|on|into|at)\s+{place}|fill(?:\s+in|\s+out)?\s+{place}(?:\s*:|\s+with(?!\w))?",
                        re.IGNORECASE) if title.strip() else None
     goal = goal.strip()
 
@@ -93,7 +98,7 @@ def _clauses(m: Meaning, before: tuple[Part, ...]) -> list[str]:
     verbs = ("choose|pick|select|set|change" if m.kind == "choose"
              else r"write|type|put|enter|fill(?:\s+in|\s+out)?|set|change|update|add|insert")
     return [rf"(?:(?:{verbs})\s+)?{text}\s+{_IN}{name}", rf"(?:(?:{verbs})\s+)?{name}\s+(?:to|with|as)\s+{text}",
-            rf"{name}\s*[:=]\s*{text}"]
+            rf"{name}\s*[:=]\s*{text}", rf"{name}\s+(?:is\s+)?{text}"]
 
 
 def _words(text: str) -> str:

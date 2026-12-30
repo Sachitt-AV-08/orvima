@@ -91,6 +91,21 @@ class DesktopHands:
                 time.sleep(0.2)
         return self._look()
 
+    def glance(self) -> View:
+        """Only the names, between two steps in one window that has them. Anything else is a whole look."""
+        old, front = self._snap, self._front
+        if front is None or self._few_names(old.get("controls") or []) or pc._front_changed(front):
+            return self.look()
+        listed = controls.on_screen(front)
+        now = front_window.front_window()
+        if self._few_names(listed) or now is None or (now.handle, now.title) != (front.handle, front.title):
+            return self.look()
+        self._place._opened = self._place._meant = False
+        self._snap = {**{k: v for k, v in old.items() if k not in ("screenshot_b64", "screen_text")},
+                      "controls": listed}
+        parts = tuple(Part(c.name, c.kind, c.state, ref=",".join(map(str, c.middle))) for c in listed)
+        return View("pc:" + front_window.app_of(front), old["front_title"], parts, {})
+
     def _look(self) -> View:
         front = front_window.front_window()
         if self._place is None:
