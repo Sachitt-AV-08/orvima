@@ -114,11 +114,62 @@ def _unique(parts: tuple[Part, ...], name: str, kinds: frozenset[str]) -> Part |
     return hits[0] if len(hits) == 1 else None
 
 
+_LINK = re.compile(r"\s*(?:(?:[,;.&]|\band\b|\bthen\b|\balso\b|\bplease\b)\s*)*", re.IGNORECASE)
+_IN = r"(?:in|into|to|as|for|from|on|at)\s+"
+_KIND = r"(?:\s+(?:text\s+)?(?:box|field|list|menu|option|checkbox|switch))?"
+
+
+def _clauses(m: Meaning, before: View) -> list[str]:
+    """The ways a person asks for this one step."""
+    name, text = rf"(?:the\s+|my\s+)?{_words(m.name)}{_KIND}", rf"[\"\u201c']?{_words(m.text)}[\"\u201d']?"
+    if m.kind == "press":
+        was = _unique(before.parts, m.name, frozenset({m.part}))
+        on = was is not None and was.state == "off"
+        verbs = "turn on|switch on|check|tick|enable|select" if on else "turn off|switch off|uncheck|untick|disable"
+        return [rf"(?:{verbs})\s+{name}", rf"(?:turn|switch)\s+{name}\s+{'on' if on else 'off'}"]
+    verbs = ("choose|pick|select|set|change" if m.kind == "choose"
+             else r"write|type|put|enter|fill(?:\s+in|\s+out)?|set|change|update|add|insert")
+    return [rf"(?:(?:{verbs})\s+)?{text}\s+{_IN}{name}", rf"(?:(?:{verbs})\s+)?{name}\s+(?:to|with|as)\s+{text}",
+            rf"{name}\s*[:=]\s*{text}"]
+
+
+def _words(text: str) -> str:
+    return r"\s+".join(re.escape(word) for word in text.split())
+
+
+def _said(goal: str, done: list[tuple[Step, Meaning]], before: View) -> bool:
+    """Whether the goal is these steps and nothing else, clause by clause.
+
+    What is not understood is not proved. That costs one more question to the AI, while a guess here
+    would end the job with "and press Search" still to do.
+    """
+    steps = {(m.kind, m.name): m for _, m in done if m.kind in ("write", "choose", "press")}  # the last one counts
+    if not steps or len(steps) > 12 or any(not m.name.strip() for m in steps.values()):
+        return False
+    boxes = "|".join(_words(p.name) for p in before.parts if p.name.strip())
+    if any(m.kind != "press" and (not m.text.strip() or re.search(rf"\s{_IN}(?:{boxes})(?!\w)", m.text, re.IGNORECASE))
+           for m in steps.values()):
+        return False  # "Asha in Name and Pune" is two things, not one text
+    ways = [[re.compile(rf"{way}(?!\w)", re.IGNORECASE) for way in _clauses(m, before)] for m in steps.values()]
+
+    def rest(at: int, left: frozenset[int]) -> bool:
+        link = _LINK.match(goal, at)
+        at = link.end() if link else at
+        if not left:
+            return at == len(goal)
+        return any(rest(hit.end(), left - {i}) for i in left for way in ways[i] if (hit := way.match(goal, at)))
+
+    goal = goal.strip()
+    return rest(0, frozenset(range(len(ways))))
+
+
 def _asked_for(goal: str, done: list[tuple[Step, Meaning]], before: View) -> bool:
     """Whether every word of the goal is accounted for by these steps, by the same strict rule as on the PC.
 
     Boxes can hold just what was written while "and send it" was forgotten.
     """
+    if not _said(goal, done, before):
+        return False
     rows: list[dict[str, Any]] = []
     for _, m in done:
         if m.kind in ("press", "write", "choose"):
@@ -130,9 +181,6 @@ def _asked_for(goal: str, done: list[tuple[Step, Meaning]], before: View) -> boo
             rows.append({"tool": "desktop_click", "args": {"target_label": m.text}})
     seen = [Control(p.name, p.kind, (0, 0, 0, 0), (), p.state) for p in before.parts]
     return proof.nothing_left_out(goal, rows, seen, before.title)
-
-
-_REFUSED = re.compile(r"click .+ refused: (nothing on the page matched it|the button now says )", re.S)
 
 
 class BrowserHands:
@@ -180,14 +228,12 @@ class BrowserHands:
         try:
             res = tools.call_tool(self._browser, step.tool, dict(step.args))
         except Exception as exc:
-            res = {"ok": False, "error": str(exc)}
+            res = {"ok": False, "error": str(exc), "nothing_done": getattr(exc, "nothing_done", False) is True}
         if not isinstance(res, dict):
             return {"ok": False, "error": "tool returned no result"}
         # A click has a "verified" too, which only says whether the page visibly changed.
         if step.tool in _FILL_TOOLS and res.get("ok") and res.get("verified") is False:
             res = {**res, "ok": False, "error": res.get("error") or "the text did not arrive"}
-        if not res.get("ok") and _REFUSED.search(str(res.get("error"))):
-            res = {**res, "nothing_done": True}  # the browser says no before it presses anything
         return {k: v for k, v in res.items() if k not in ("typed", "value")}  # it is in the step already
 
     def judged(self, step: Step) -> dict[str, Any]:

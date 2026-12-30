@@ -13,6 +13,12 @@ class BrowserError(OrvimaError):
     """The browser could not start, or a page action failed."""
 
 
+class NotPressedError(BrowserError):
+    """A click was refused before anything was pressed, so another try is safe."""
+
+    nothing_done = True
+
+
 class SessionNotFoundError(OrvimaError):
     """A session id was unknown."""
 

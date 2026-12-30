@@ -7,9 +7,12 @@ import re
 from dataclasses import replace
 from typing import Any
 
+import pytest
+
 from orvima.bench_site import BenchSite
-from orvima.engine.browser_hands import BrowserHands
+from orvima.engine.browser_hands import BrowserHands, _asked_for
 from orvima.engine.contract import Meaning, Part, Step, View
+from orvima.errors import BrowserError, NotPressedError
 from orvima.recovery import looks_irreversible
 
 _REFS_RE = re.compile(r"for \(const ref of (\[[^\]]*\])\)")
@@ -451,17 +454,92 @@ def test_proved_accepts_only_verified_safe_jobs() -> None:
             assert hands.proved(good, before, bad_after) is False
 
 
-def test_a_click_the_browser_refused_was_not_done_and_a_slow_one_may_have_been():
+def test_only_the_browsers_own_no_says_that_nothing_was_pressed():
     class Refuses:
         def __init__(self, error):
             self.error = error
 
         def click(self, selector):
-            raise RuntimeError(self.error)
+            raise self.error
 
-    for error, nothing in (("click '#e9' refused: nothing on the page matched it. Look again.", True),
-                           ("click '#e9' refused: the button now says 'Pay'. Look again.", True),
-                           ("Timeout 10000ms exceeded", False), ("net::ERR_CONNECTION_REFUSED", False)):
+    text = "click '#e9' refused: nothing on the page matched it"
+    for error, nothing in (
+        (NotPressedError(text), True),
+        (BrowserError(text), False),
+        (BrowserError("Timeout"), False),
+    ):
         res = BrowserHands(Refuses(error)).do(Step("browse_click", {"selector": "#e9"}))
         assert res["ok"] is False
-        assert res.get("nothing_done", False) is nothing, error
+        assert res.get("nothing_done", False) is nothing
+
+
+_ASK = "write Asha in Name and Pune in City"
+
+
+@pytest.mark.parametrize(
+    "goal, whole",
+    [
+        (_ASK, True),
+        ("Write Asha in the name field, then type Pune into City.", True),
+        ("fill Name with Asha and City with Pune", True),
+        ("Name: Asha, City: Pune", True),
+        ('put "Pune" in City and "Asha" in Name please', True),
+        ("set City to Pune and Name to Asha", True),
+        *(
+            (_ASK + more, False)
+            for more in (
+                " and send it",
+                ", then submit",
+                " and press enter",
+                " and enter",
+                " and click the button",
+                " and update it",
+                " and press Name",
+                " and press City",
+                " and open Form",
+                " and Form",
+                " twice",
+                " and turn on Name",
+                ". Send.",
+                " on both pages",
+                " aur bhej do",
+                " और भेजो",
+                " and tell me the total",
+                ", not Mumbai",
+                " and Goa in City",
+                " and clear Name",
+                " and save as a note",
+            )
+        ),
+        ("do not write Asha in Name and Pune in City", False),
+        ("write Pune in Name and Asha in City", False),
+        ("check that Name has Asha and City has Pune", False),
+        ("write Asha in Name", False),
+    ],
+)
+def test_only_a_goal_that_is_these_steps_and_nothing_else_is_done(goal, whole):
+    before = View(
+        "web:a.com", "Form", (Part("Name", "text box"), Part("City", "text box"), Part("Update note", "button"))
+    )
+    done = [(Step("browse_fill"), Meaning("write", n, t, "text box")) for n, t in (("Name", "Asha"), ("City", "Pune"))]
+    assert _asked_for(goal, done, before) is whole
+
+
+def test_a_choice_and_a_switch_must_be_the_ones_that_were_asked_for():
+    before = View(
+        "web:a.com",
+        "",
+        (
+            Part("Country", "list box", "India"),
+            Part("News", "checkbox", "off"),
+            Part("Email", "text box"),
+            Part("Email", "checkbox", "off"),
+        ),
+    )
+    pick = (Step("browse_select"), Meaning("choose", "Country", "Nepal", "list box"))
+    flip = (Step("browse_click"), Meaning("press", "News", "", "checkbox"))
+    mail = (Step("browse_fill"), Meaning("write", "Email", "a@b.com", "text box"))
+    assert _asked_for("choose Nepal in Country and turn on News", [pick, flip], before)
+    assert not _asked_for("pick my country in Country and turn on News", [pick, flip], before)
+    assert not _asked_for("choose Nepal in Country and turn off News", [pick, flip], before)
+    assert not _asked_for("type a@b.com in Email and turn on Email", [mail], before)

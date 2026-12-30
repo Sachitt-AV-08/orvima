@@ -243,7 +243,8 @@ class Engine:
             state.denied = True
             raise _Stop(reason, denied=True, route_failed=True)
         place = state.last_view.place
-        if self._judge(step) != snapshot or self._look(state).place != place:
+        # Look first: a new look numbers the parts again, and what is judged after it is what gets pressed.
+        if self._look(state).place != place or self._judge(step) != snapshot:
             err = {"ok": False, "error": "target changed after approval"}
             state.history.append(_row(step.tool, step.args, err, state.last_view.shown))
             return False

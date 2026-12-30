@@ -1003,3 +1003,34 @@ def test_it_stops_when_all_is_in_place_and_does_not_undo_it(cheap: bool, asked: 
     assert res["ok"] is True and res["proved"] is cheap
     assert res["asked_ai"] == asked
     assert len(hands.do_calls) == done
+
+
+def test_after_a_yes_what_is_judged_last_is_what_is_pressed() -> None:
+    """A look numbers the parts again, so none may come between the last check and the press."""
+    order: list[str] = []
+
+    class Hands(FakeHands):
+        def look(self) -> View:
+            order.append("look")
+            return super().look()
+
+        def judged(self, step: Step) -> dict[str, Any]:
+            order.append("judge")
+            return super().judged(step)
+
+        def do(self, step: Step) -> dict[str, Any]:
+            order.append("do")
+            return super().do(step)
+
+    class Holds(FakeGate):
+        def check(self, *_: Any, **__: Any) -> FakeVerdict:
+            return FakeVerdict(allowed=False)
+
+    class Yes(FakeOwner):
+        def allow(self, *_: Any) -> bool:
+            return True
+
+    brain = FakeBrain([{"tool": "browse_click", "args": {"ref": "e1"}}, {"done": True, "summary": "x"}])
+    Engine(Hands(), brain, Holds(), owner=Yes()).run("press it")
+    at = order.index("do")
+    assert order[at - 2 : at] == ["look", "judge"]

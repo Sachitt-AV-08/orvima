@@ -46,7 +46,7 @@ from .browser_helpers import (  # noqa: F401
     bundled_chromium_path,
     detect_channel,
 )
-from .errors import BrowserError
+from .errors import BrowserError, NotPressedError
 from .identity import ElementIdentity, RefRegistry
 from .occlusion import uncover
 from .recovery import looks_irreversible
@@ -419,11 +419,12 @@ class BrowserController(NavigationBackend):
         else:
             words = judged
         if words is None:
-            raise BrowserError(f"click {asked!r} refused: nothing on the page matched it. Look again, then retry.")
+            raise NotPressedError(f"click {asked!r} refused: nothing on the page matched it. Look again, then retry.")
         target.click(selector, timeout=self.CLICK_WAIT_MS, trial=True)
         new = [w for w in self._names_behind(target, selector, 1500) if w not in words and _label_commits(w)]
         if new:
-            raise BrowserError(f"click {asked!r} refused: the button now says {new[0][:60]!r}. Look again, then retry.")
+            said = new[0][:60]
+            raise NotPressedError(f"click {asked!r} refused: the button now says {said!r}. Look again, then retry.")
 
     def _guard_ref(self, selector: str) -> str:
         """Check that a ref still means what the last snapshot said it meant.
