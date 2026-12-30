@@ -181,3 +181,8 @@ def test_from_the_command_line(capsys):
     assert cli.main(["skills", "show", "Sheets"]) == 0 and "=SUM" in capsys.readouterr().out
     assert cli.main(["skills", "forget", "water the plants"]) == 0
     assert cli.main(["skills", "show", "water the plants"]) == 1
+
+
+def test_the_laptop_app_is_packed_with_the_cards():
+    spec = skills.BUILT_IN.parents[2] / "packaging" / "laptop" / "orvima.spec"
+    assert '"know_how"' in spec.read_text(encoding="utf-8")
