@@ -1056,3 +1056,28 @@ def test_a_run_that_goes_on_tells_the_ai_what_was_done_and_uses_no_memory() -> N
     assert told[0] == ["earlier", "look"]
     assert [row["tool"] for row in res["history"]] == ["earlier", "look", "fill"]
     assert len(before) == 1
+
+
+def test_what_is_out_of_the_question_is_not_even_asked_about() -> None:
+    asked: list[Any] = []
+
+    class Hands(FakeHands):
+        def refuses(self, _step: Step) -> str:
+            return "that window is theirs"
+
+        def do(self, step: Step) -> dict[str, Any]:
+            raise AssertionError(step)
+
+    class Gate:
+        def check(self, *a: Any, **_: Any) -> None:
+            asked.append(a)
+
+    class Brain:
+        said = iter([{"tool": "fill", "args": {}}, {"done": True, "summary": "x"}])
+
+        def decide(self, *_: Any) -> dict[str, Any]:
+            return next(self.said)
+
+    res = Engine(Hands(), Brain(), Gate()).run("words")
+    assert not asked
+    assert [row["result"].get("error") for row in res["history"] if row["tool"] == "fill"] == ["that window is theirs"]

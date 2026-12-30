@@ -1670,6 +1670,11 @@ def run_remote_brain_goal(
         system_prompt=_DESKTOP_BRAIN_PROMPT,
     )
 
+    from .engine import on_pc  # noqa: PLC0415
+
+    if on_pc.wanted(goal, control=control, gate=gate, this_pc=drives_this_pc, dry_run=dry_run, state=_state):
+        return on_pc.run(goal, active_planner, gate=gate, control=control, quick=quick, max_steps=max_steps)
+
     # `_state` carries a run that stopped for approval; its held step is approved.
     approved = _state["decision"] if _state else None
     history: list[dict[str, Any]] = _state["history"] if _state else []

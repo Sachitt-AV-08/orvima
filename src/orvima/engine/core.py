@@ -195,9 +195,7 @@ class Engine:
             self._run_plan(state, goal, *_unpack(decision), plan_view)
             if self._settled(state):
                 # An AI that is asked again does some of it again, and a second press on a switch undoes it.
-                outcome = self._handle_done(state, goal, "Everything that was asked for is in place.")
-                if outcome is not None:
-                    return outcome
+                return self._ended(state, goal, "Everything that was asked for is in place.", proved=True)
 
     def _settled(self, state: _Run) -> bool:
         return bool(getattr(self._hands, "proves_by_looking", False) and state.done and state.first_view is not None
@@ -213,6 +211,11 @@ class Engine:
             # Meaning comes from plan_view so a page change cannot silently retarget a queued step.
             q_meaning = self._hands.meaning(q_step, plan_view)
             if q_meaning.kind in _PART_KINDS:
+                still = getattr(self._hands, "still", None)
+                if not q_meaning.name and still is not None and still(q_step, plan_view):
+                    if self._execute(state, goal, q_step, state.last_view) != "ok":
+                        return
+                    continue
                 aimed = self._find(state, q_meaning)
                 if aimed is None or self._hands.meaning(aimed, state.last_view).name != q_meaning.name:
                     return
@@ -232,7 +235,10 @@ class Engine:
                 return _finish(state, ok=False, error=reason)
             state.history.append(_row("check", {}, {"ok": False, "error": reason}, last_view.shown))
             return None
-        proved = bool(self._hands.proved(state.done, state.first_view, last_view))
+        return self._ended(state, goal, summary, proved=bool(
+            self._hands.proved(state.done, state.first_view, last_view)))
+
+    def _ended(self, state: _Run, goal: str, summary: str, *, proved: bool) -> dict[str, Any]:
         if proved and not state.goes_on and not state.held and not state.failed and not state.denied:
             self._route_call("keep", goal, state.first_view.place, state.done)
         return _finish(state, ok=True, summary=summary, proved=proved)
@@ -261,6 +267,14 @@ class Engine:
             raise _Stop(f"did not get further in {self._max_attempts} tries")
         if "user_requested" in step.args:
             step = _clean_step(step.tool, step.args)
+        refuses = getattr(self._hands, "refuses", None)
+        if refuses is not None and (why := refuses(step)):
+            state.steps += 1
+            state.failed = True
+            entry = _row(step.tool, {}, {"ok": False, "nothing_done": True, "error": why}, state.last_view.shown)
+            state.history.append(entry)
+            self._notify(entry)
+            return "retryable"
         judged = self._judge(step)
         snapshot = copy.deepcopy(judged)
         try:

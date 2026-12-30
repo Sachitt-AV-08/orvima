@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 
 import pytest
 
@@ -56,6 +57,14 @@ class MadeUpPc:
         return self.back
 
 
+def _tool(name, does):
+    @functools.wraps(does)
+    def run(*args, **options):
+        return does(*args, **options)
+    run.__name__ = f"desktop_{name}"
+    return run
+
+
 @pytest.fixture
 def made_up(monkeypatch):
     it = MadeUpPc()
@@ -66,9 +75,8 @@ def made_up(monkeypatch):
     monkeypatch.setattr(controls, "on_screen", it.controls)
     monkeypatch.setattr(controls, "words", lambda handle: list(it.words))
     monkeypatch.setattr(pc, "desktop_snapshot", it.snapshot)
-    monkeypatch.setattr(pc, "desktop_click", it.click)
-    monkeypatch.setattr(pc, "desktop_type", it.type)
-    monkeypatch.setattr(pc, "desktop_open", it.open)
+    monkeypatch.setattr(pc, "REMOTE_TOOLS", tuple(map(_tool, ("click", "type", "open", "hotkey"), (
+        it.click, it.type, it.open, lambda keys="": {"ok": True}))))
     monkeypatch.setattr(own_cursor, "wanted", lambda: False)
     return it
 
@@ -223,11 +231,14 @@ def test_the_second_press_of_the_same_name_uses_the_mouse(made_up, monkeypatch):
 
     monkeypatch.setattr(own_cursor, "wanted", lambda: True)
     monkeypatch.setattr(hand, "using", using)
-    with DesktopHands(GOAL) as hands:
-        hands.look()
-        hands.do(Step("desktop_click", {"name": "Name"}))
-        hands.do(Step("desktop_click", {"name": "Name"}))
-    assert used == ["Name", ""]
+    for same, then in ((True, ""), (False, "Name")):  # it changed nothing, or the 4 of 44 on a calculator
+        monkeypatch.setattr(pc, "_same_picture", lambda *_a, same=same: same)
+        used.clear()
+        with DesktopHands(GOAL) as hands:
+            hands.look()
+            hands.do(Step("desktop_click", {"name": "Name"}))
+            hands.do(Step("desktop_click", {"name": "Name"}))
+        assert used == ["Name", then]
 
 
 def test_what_one_job_leaves_alone_does_not_count_for_the_next(made_up):
@@ -306,10 +317,24 @@ def test_only_what_was_judged_is_pressed(made_up, monkeypatch):
     assert made_up.did == []
 
 
-def test_the_ais_own_word_for_a_nameless_place_is_not_passed_on(made_up):
-    with DesktopHands(GOAL) as hands:
-        hands.look()
-        assert "target_label" not in hands.judged(Step("desktop_click", {"x": 600, "y": 600, "target_label": "OK"}))
+def test_the_ais_own_word_counts_only_in_an_app_windows_knows_no_names_of(made_up, monkeypatch):
+    click = Step("desktop_click", {"x": 600, "y": 600, "target_label": "OK"})
+    for enough, passed_on in ((1, False), (99, True)):
+        monkeypatch.setattr(pc, "ENOUGH_NAMES", enough)
+        with DesktopHands(GOAL) as hands:
+            hands.look()
+            assert ("target_label" in hands.judged(click)) is passed_on
+
+
+def test_a_yes_does_not_count_when_the_picture_changed_since(made_up, monkeypatch):
+    click = Step("desktop_click", {"x": 600, "y": 600})
+    for moved in (False, True):
+        monkeypatch.setattr(pc, "_screen_moved", lambda *_a, moved=moved: moved)
+        with DesktopHands(GOAL) as hands:
+            hands.look()
+            asked = hands.judged(click)
+            hands.look()
+            assert (hands.judged(click) != asked) is moved
 
 
 def test_after_tab_nobody_knows_which_box_has_the_keyboard(made_up, monkeypatch):
