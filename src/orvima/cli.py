@@ -512,6 +512,29 @@ def cmd_learned(action: str) -> int:
     return 0
 
 
+def cmd_skills(action: str, name: str, how: str, when: str) -> int:
+    """Read what Orvima knows how to do, and add to it."""
+    from . import skills  # noqa: PLC0415
+
+    if action == "teach":
+        done = skills.keep(name, how, when)
+        print(done.get("summary") or done.get("error"))
+        return 0 if done["ok"] else 1
+    if action == "forget":
+        gone = skills.forget(name)
+        print(f"forgot {name}" if gone else f"there is no skill of yours called {name!r}")
+        return 0 if gone else 1
+    if action == "show":
+        card = next((c for c in skills.cards() if c.name.lower() == name.lower()), None)
+        print(card.text if card else f"there is no skill called {name!r}")
+        return 0 if card else 1
+    for c in skills.cards():
+        print(f"  {'yours' if c.own else 'built in':9} {c.name}: used for {', '.join(c.when[:6])}")
+    print(f"  opened at once: {', '.join(sorted(skills.PLACES))}")
+    print(f"your own are kept in {skills.OWN}")
+    return 0
+
+
 def _test_keys() -> int:
     """Ask every model one tiny question, all at once."""
     from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
@@ -1196,6 +1219,12 @@ def main(argv: list[str] | None = None) -> int:
     p_learned = sub.add_parser("learned", help="what Orvima learned from its own jobs: which AI does well in which app")
     p_learned.add_argument("action", nargs="?", default="show", choices=("show", "on", "off", "forget"))
 
+    p_skills = sub.add_parser("skills", help="what Orvima knows how to do, and teach it something of your own")
+    p_skills.add_argument("action", nargs="?", default="list", choices=("list", "show", "teach", "forget"))
+    p_skills.add_argument("name", nargs="?", default="", help='what it is called: "fill in the leave form"')
+    p_skills.add_argument("how", nargs="?", default="", help="how it is done, in plain words")
+    p_skills.add_argument("--when", default="", help="words that call for it, with commas between")
+
     p_media = sub.add_parser("media", help="fetch the free picture and clip models (4.5 GB, once), or check them")
     p_media.add_argument("action", choices=("setup", "status"))
 
@@ -1303,6 +1332,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_memory(forget=args.id)
         if args.command == "learned":
             return cmd_learned(args.action)
+        if args.command == "skills":
+            return cmd_skills(args.action, args.name, args.how, args.when)
         if args.command == "keys":
             return cmd_keys(args.action, args.service)
         if args.command == "bench":

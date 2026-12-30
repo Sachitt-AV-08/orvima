@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Skills. Orvima knows short, checked ways to do common jobs in Windows settings, folders, sheets, documents, browsers,
+  screenshots, window layouts and web pages, and an AI is told one only when the job is about it. "Turn on dark mode" and
+  "open my downloads" open the right page or folder at once, without asking an AI. Teach it your own by saying "learn how
+  to fill in the leave form: open ..., then ...", or put a file in `~/.orvima/skills`. `orvima skills` lists them all.
+  A skill never changes what asks you first
 - Nila goes to online meetings by itself (Google Meet, Teams, Zoom) through your own Vexa server: from a link, at a time,
   or from your calendar. It tells the room first and leaves when anyone writes "stop"
 - On Windows, Orvima clicks buttons by the name Windows gives them. When a window has enough names, steps are decided
