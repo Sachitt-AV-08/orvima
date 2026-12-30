@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote
 
-from . import google_apps, work_record
+from . import google_apps, skills, work_record
 
 __all__ = [
     "ApprovalRequest",
@@ -215,6 +215,9 @@ _HARMLESS_KEYS = frozenset(
         "tab", "shift+tab", "esc", "escape", "up", "down", "left", "right", "home", "end",
         "ctrl+home", "ctrl+end", "pageup", "pagedown",
         "pgup", "pgdn", "f5", "f11", "win", "win+d", "win+tab", "backspace",
+        # Starts a picture of the screen, or puts the window in front elsewhere. Nothing is closed or sent.
+        "win+shift+s", "win+printscreen", "win+left", "win+right", "win+up",
+        "ctrl+b", "ctrl+i", "ctrl+u",
         "back", "recents", "volume_up", "volume_down", "wakeup",
     }
 )
@@ -280,7 +283,7 @@ def _device_risk(tool: str, args: Mapping[str, Any] | None, plan: str = "") -> t
             return "outward", f"pressing {combo or 'an unnamed key'} can send, close or delete something"
     if tool == "desktop_open":
         target = str(next((a[k] for k in ("target", "app", "url", "name", "application") if a.get(k)), "")).strip()
-        if target.lower() not in _KNOWN_APPS and not _WEB_TARGET.match(target):
+        if target.lower() not in _KNOWN_APPS and not _WEB_TARGET.match(target) and not skills.address(target):
             return "outward", f"this starts {target or 'an unnamed program'}, which is not a known app or website"
     return None
 

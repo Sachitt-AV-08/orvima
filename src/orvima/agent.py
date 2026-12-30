@@ -272,6 +272,7 @@ class AgentLoop:
         gate=None,
         approval_timeout: float = 300.0,
         caller=None,
+        remembers: bool = True,
     ):
         """Run a goal under a step budget and a separate attempt budget.
 
@@ -287,6 +288,9 @@ class AgentLoop:
 
         ``caller`` rings the owner's phone when the run stops to ask or ends
         (see :mod:`orvima.task_call`). Pass one only for the owner's own tasks.
+
+        ``remembers`` is False when the goal is not only the user's own words:
+        a proved job is found again by its words (see :mod:`orvima.engine`).
         """
         from .planner import planner_for
 
@@ -305,6 +309,7 @@ class AgentLoop:
         #: how long a run waits for a human before giving up on the step
         self.approval_timeout = approval_timeout
         self.caller = caller
+        self.remembers = remembers
 
     def run(self, goal: str) -> dict:
         result = self._run(goal)
@@ -324,6 +329,10 @@ class AgentLoop:
         errand_result = self._try_errand(goal)
         if errand_result is not None:
             return errand_result
+        from .engine import in_session  # noqa: PLC0415
+
+        if in_session.wanted():
+            return in_session.run(self, goal, asked, remembers=self.remembers)
 
         try:
             for step in range(1, self.max_steps + 1):
@@ -537,7 +546,13 @@ class AgentLoop:
         sess.bus.emit({"type": "gate", "step": step, "tool": name, **result.as_log()})
         if result.allowed:
             return True
+        return self._ask_person(step, name, args, judged, result)
 
+    def _ask_person(self, step: int, name: str, args: dict, judged: dict, result: Any) -> bool:
+        """Put a held step before a person and wait. True only for a yes that still fits the page."""
+        from .sentinel_gate import with_label  # noqa: PLC0415
+
+        sess = self.session
         request_id = self.gate.request_approval(
             sess.id, name, judged, result, self._safe_snapshot()
         )

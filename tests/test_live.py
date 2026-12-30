@@ -299,8 +299,11 @@ def test_the_rest_of_a_batch_is_dropped_when_the_screen_or_window_changes(pc, mo
         return original(text=text)
 
     monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_type,))
-    _over(_start(other_window)[0])
+    run, _ = _start(other_window)
+    _wait(lambda: not run._busy or run.status == "paused")  # going on or asking first: both are right
     assert pc.did == [("type", "a")]
+    run.stop()
+    _over(run)
 
 
 def test_a_risky_step_inside_a_batch_still_asks(pc):
@@ -407,8 +410,8 @@ def _picture(mark=None):
 
 def _early(pc, monkeypatch, *answers, after=None, says=None):
     """A run whose steps come from the small model, and whose pictures are judged by the other."""
-    kind = {"kind": "button", "name": "", "state": ""}
-    names = [SimpleNamespace(**kind, said=lambda i=i: f"box {i}") for i in range(remote_desktop.ENOUGH_NAMES)]
+    names = [Control(f"box {i}", "button", (i * 50, 0, i * 50 + 40, 20)) for i in range(remote_desktop.ENOUGH_NAMES)]
+    monkeypatch.setattr(remote_desktop.controls, "on_screen", lambda _w: names)
     look = remote_desktop.desktop_snapshot
     monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *a, **k: {**look(), "controls": names})
     pc.picture = _picture()
@@ -480,6 +483,7 @@ def own(pc, monkeypatch):
     names = [Control(n, "button", (i * 100, 0, i * 100 + 80, 40)) for i, n in enumerate(["Save", *"abcdefghijkl"])]
     look = remote_desktop.desktop_snapshot
     monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *a, **k: {**look(), "controls": names})
+    monkeypatch.setattr(remote_desktop.controls, "on_screen", lambda _w: names)
     monkeypatch.setattr(own_cursor, "wanted", lambda: True)
     monkeypatch.setattr(own_cursor, "go", lambda _x, _y, words: own.shown.append(words))
     monkeypatch.setattr(own_cursor, "says", own.shown.append)
@@ -560,6 +564,7 @@ def test_boxes_that_were_next_are_filled_behind_the_window_they_went_to(pc, own,
              enumerate([("City", "text box"), ("Pin", "text box"), ("Save", "button")])]
     look = remote_desktop.desktop_snapshot
     monkeypatch.setattr(remote_desktop, "desktop_snapshot", lambda *_a, **_k: {**look(), "controls": names})
+    monkeypatch.setattr(remote_desktop.controls, "on_screen", lambda _w: names)
     monkeypatch.setattr(remote_desktop.fill, "behind", lambda handle, box, text: put.append((box.name, text)) or True)
 
     def desktop_type(text="", submit=False, peer_id=""):

@@ -380,7 +380,7 @@ class Crew:
         self._judge(sess.id)
         loop = AgentLoop(
             sess, planner=self._planner(task, **options), max_steps=self.max_steps, gate=self._gate,
-            caller=CallerForPart(self._caller) if self._caller is not None else None,
+            caller=CallerForPart(self._caller) if self._caller is not None else None, remembers=False,
         )
         # Recipes match on words, and the goal now carries text from web pages.
         loop._try_errand = lambda _goal: None  # type: ignore[method-assign]

@@ -130,6 +130,8 @@ def _error(exc, candidates=None):
     """Build a structured error dict with optional recovery candidates."""
     msg = str(exc)
     err = {"ok": False, "error": msg}
+    if getattr(exc, "nothing_done", False) is True:
+        err["nothing_done"] = True
     if candidates:
         err["candidates"] = candidates
         err["error_type"] = "not_found"

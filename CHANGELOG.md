@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
 ### Added
+- One engine for the browser and the PC, off unless `ORVIMA_ENGINE=one` is set. It does a job it has already proved from
+  memory, without asking an AI for the steps, and stops as soon as everything you asked for is in place. The phone app
+  does not use it yet
+- Skills. Orvima knows short, checked ways to do common jobs in Windows settings, folders, sheets, documents, browsers,
+  screenshots, window layouts and web pages, and an AI is told one only when the job is about it. "Turn on dark mode" and
+  "open my downloads" open the right page or folder at once, without asking an AI. Teach it your own by saying "learn how
+  to fill in the leave form: open ..., then ...", or put a file in `~/.orvima/skills`. `orvima skills` lists them all.
+  A skill never changes what asks you first
 - Nila goes to online meetings by itself (Google Meet, Teams, Zoom) through your own Vexa server: from a link, at a time,
   or from your calendar. It tells the room first and leaves when anyone writes "stop"
 - On Windows, Orvima clicks buttons by the name Windows gives them. When a window has enough names, steps are decided
@@ -47,17 +57,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finished job is confirmed sooner. An early yes counts only if the screen has not changed since
 - The brain can search the web and read public pages and videos without a browser, through Agent Reach if you have it
 - Kilo's `particle-1` as a second free model that can see, for when Google is at its limit
-
-### Fixed
-- The small model never types words that are not yours, and leaves a switch alone that is right already
-- When two AI services went quiet at once, a step could wait 30 seconds. Others are now asked meanwhile
-- A model that is gone from the free services was still asked first
-- The safety check reads what a button is really called, not what the AI says it is called
-- Items in an open menu are found by name, and a click in a menu is never judged by what lies behind it
-
-## [0.4.0] - 2026-12-26
-
-### Added
 - Show me how: ask how to do something on your laptop and Orvima circles each thing to press, one step at a time. You press
 - Faster calls and messages: answers are written and spoken as they come, and what was said can be kept for a while, in
   memory or in Redis with `ORVIMA_REDIS_URL`. Your own questions are never kept
@@ -110,6 +109,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Routes for all of these under `/api/live`, `/api/standing`, `/api/inbox` and `/api/memory`
 
 ### Fixed
+- The small model never types words that are not yours, and leaves a switch alone that is right already
+- When two AI services went quiet at once, a step could wait 30 seconds. Others are now asked meanwhile
+- A model that is gone from the free services was still asked first
+- The safety check reads what a button is really called, not what the AI says it is called
+- Items in an open menu are found by name, and a click in a menu is never judged by what lies behind it
+- A release now carries the Windows installer the README speaks of, and is rehearsed before its tag is made
 - The stop: button words in many more languages, drawings without words, buttons that changed after being read, the
   Delete key, script and `data:` addresses, phone addresses that call or message, and video addresses read as options
 - The saved mail password is sent to your own mail server only, and is not shown with a question
@@ -149,16 +154,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The approval gate had gaps for desktop, phone and MCP actions
 - Reading mail marked it as read
 - Installers: work without Git, update an older install, and no longer report success after a failure
-
-### Known limits
-- Desktop control is new. On a real screen only opening an app and typing has been tried
-- `orvima live` has typed one line into Notepad on one real PC, with a change halfway. `--voice` has been tested only
-  with a pretend microphone
-- Taking over with the mouse or keyboard, and Esc twice, work on Windows only. Elsewhere, Ctrl+C or `stop` in the
-  terminal stops `orvima live`
-- Standing jobs run only while an Orvima server is running
-- Desktop jobs send pictures of the window they work in, with its tabs, to the AI service whose key you added.
-  Working across two windows at once needs `ORVIMA_WHOLE_SCREEN=1`, which sends all of the screen
 
 ## [0.3.0] - 2026-10-26
 
