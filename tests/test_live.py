@@ -303,6 +303,7 @@ def test_the_rest_of_a_batch_is_dropped_when_the_screen_or_window_changes(pc, mo
     _wait(lambda: not run._busy or run.status == "paused")  # going on or asking first: both are right
     assert pc.did == [("type", "a")]
     run.stop()
+    _over(run)
 
 
 def test_a_risky_step_inside_a_batch_still_asks(pc):

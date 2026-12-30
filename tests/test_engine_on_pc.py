@@ -80,6 +80,8 @@ def test_gate_holds_step_user_says_no_nothing_pressed(pc):
     run.say("no")
     _wait(lambda: run.status == "paused")
     assert not pc.did
+    run.stop()  # left paused, its watcher would take the Esc presses of a later test
+    _over(run)
 
 
 def test_run_stop_while_waiting_for_yes_status_stopped_nothing_pressed(pc):
@@ -145,3 +147,4 @@ def test_a_window_of_theirs_is_not_asked_about_but_refused(pc):
     _wait(lambda: run.status in ("paused", "needs_ok", "done"))
     assert run.status == "paused" and not pc.did
     run.stop()
+    _over(run)
