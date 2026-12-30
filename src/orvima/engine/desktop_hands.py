@@ -138,7 +138,7 @@ class DesktopHands:
         old = next((snap for view, snap in self._pictures if view is since), None)
         args = dict(step.args)
         if step.tool == "desktop_type":  # into what the step before clicked, in that same window: `do` looks at that
-            return not self._box and old is not None and self._few_names(old.get("controls") or [])
+            return not self._box and old is not None
         return (step.tool == "desktop_click" and old is not None and self._few_names(old.get("controls") or [])
                 and args.get("x") is not None and args.get("y") is not None
                 and not pc._screen_moved(old, self._snap, args))

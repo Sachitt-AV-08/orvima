@@ -93,10 +93,12 @@ class _LiveHands(DesktopHands):
         self.proves_by_looking = bool(quick is not None and getattr(quick, "ready", False))
         self._control, self._interrupt = control, interrupt
         self.stepped_in = False
+        self.left = False
 
     def do(self, step: Step) -> dict[str, Any]:
         tool, args = step.tool, dict(step.args)
         self.stepped_in = False
+        self.left = False
         if pc._types_into_own_window(self._control, self.front, tool):
             return {
                 "ok": False,
@@ -139,7 +141,21 @@ class _LiveHands(DesktopHands):
                 pc.STEPPED_IN.reset(token)
             if own and tool == "desktop_click" and result and not result.get("nothing_done"):
                 own_cursor.pressed(aimed.box if aimed else None)
-        if hands_off is not None and hands_off() and not self._control.interrupted() and not self._control.stopped:
+        theirs = (
+            own
+            and tool == "desktop_type"
+            and not (result.get("ok") and args.get("submit"))
+            and self._place is not None
+            and self._place.theirs(front_window.front_window())
+        )
+        self.left = bool(theirs)
+        if (
+            hands_off is not None
+            and not self.left
+            and hands_off()
+            and not self._control.interrupted()
+            and not self._control.stopped
+        ):
             self._control.pause("Paused: you used the mouse. It is yours. Say go on when you want me to carry on.")
             self.stepped_in = True
         return result
@@ -159,6 +175,34 @@ class _Brain:
         self._show = False
         self._last_said: Any = None
         self._sent_back = False  # by the second look, which it may do once
+        self._early: pc._EarlyCheck | None = None
+        self._early_armed = False
+        self._early_armed_goal = ""
+        self.planned = 0
+        self._plan_done = 0
+
+    def drop_early(self) -> None:
+        """Forget any pending early picture check."""
+        self._early = None
+        self._early_armed = False
+        self._early_armed_goal = ""
+
+    def step_done(self, ok: bool, goal: str) -> None:
+        """Arm the early picture check only when the last step of a multi-step plan worked."""
+        self.drop_early()
+        self._plan_done += 1
+        if (
+            ok
+            and self.planned > 1
+            and self._plan_done == self.planned
+            and self._quick is not None
+            and getattr(self._quick, "ready", False)
+            and not self._control.interrupted()
+            and not doing.halted()
+            and not self._hands.left
+        ):
+            self._early_armed = True
+            self._early_armed_goal = goal
 
     def _finish(self, asked: str, rows: list[dict[str, Any]], picture: str | None, app: str, snap: dict[str, Any],
                 said: dict[str, Any] | None) -> dict[str, Any]:
@@ -187,6 +231,9 @@ class _Brain:
         """Forget per-turn picture and repeat state when resuming after a pause."""
         self._show = False
         self._last_said = None
+        self.drop_early()
+        self.planned = 0
+        self._plan_done = 0
 
     def _ask_with_picture(
         self,
@@ -217,6 +264,11 @@ class _Brain:
             if page:
                 rows.append({"kind": "tool", "tool": "desktop_snapshot", "args": {}, "result": dict(page)})
         self.history = rows
+        self.planned = 0
+        self._plan_done = 0
+        armed, armed_goal = self._early_armed, self._early_armed_goal
+        self._early_armed = False
+        self._early_armed_goal = ""
         asked = self._control.whole_goal()
         if history:
             last = history[-1]
@@ -227,70 +279,165 @@ class _Brain:
                 opened = res.get("opened") or ""
                 came_up = f"{target} {opened} {args.get('browser', '')}"
                 if pc._only_opens(goal, came_up):
+                    self.drop_early()
                     return {"done": True, "summary": res.get("said") or f"Opened {opened or target or 'target'}."}
         snap = dict(self._hands.snap)
         if len(history) == 1 and not getattr(self._control, "opened", ""):
             # The goal says it itself. Asked, an AI may press something in the user's own window on the way there.
             first = ahead.place_in(goal)
             if first and first not in str(snap.get("front_title") or "").casefold():
+                self.drop_early()
                 return {"tool": "desktop_open", "args": {"target": ahead.PLACES[first]}}
         not_shown = str(snap.get("screen_text") or "").startswith(pc._NOT_SHOWN)
         app = "" if not_shown else front_window.app_of(self._hands.front)
         picture = snap.get("screenshot_b64") or None
         controls_now = snap.get("controls")
         by_name = bool(picture) and not self._show and (not_shown or len(controls_now or []) >= pc.ENOUGH_NAMES)
-        if by_name:
-            can_ask_quick = self._quick is not None and controls_now is not None and not google_apps.wanted(asked)
-            decision = pc._own_answer(self._quick, asked, rows, snap, app) if can_ask_quick else None
-            if not decision:
-                decision = self._ask_with_picture(
-                    asked, pc._told_no_picture(rows), None, app, snap, fallback_rows=rows
-                )
-        else:
-            decision = self._ask_with_picture(asked, rows, picture, app, snap)
+        can_ask_quick = self._quick is not None and controls_now is not None and not google_apps.wanted(asked)
+        early: pc._EarlyCheck | None = None
+        try:
+            if by_name:
+                if (
+                    armed
+                    and can_ask_quick
+                    and asked == armed_goal
+                    and self._early is None
+                    and not self._control.interrupted()
+                    and not doing.halted()
+                ):
+                    # Start only here: snap is the post-step picture that already passed DesktopHands._not_ours.
+                    self._early = pc._EarlyCheck(self._planner, asked, list(rows), snap)
+                decision = pc._own_answer(self._quick, asked, rows, snap, app) if can_ask_quick else None
+                if not decision and self._early is not None:
+                    decision = {"done": True}
+                elif not decision:
+                    decision = self._ask_with_picture(
+                        asked, pc._told_no_picture(rows), None, app, snap, fallback_rows=rows
+                    )
+            else:
+                decision = self._ask_with_picture(asked, rows, picture, app, snap)
+        finally:
+            early, self._early = self._early, None
+        if by_name and decision.get("done") and early is not None:
+            if self._control.interrupted() or doing.halted():
+                return {"tool": "desktop_snapshot", "args": {}}
+            # Look again so _same_picture checks against the current screen, not the start snapshot itself.
+            sure: dict[str, Any] | None = None
+            try:
+                fresh_look = self._hands.look()
+            except Exception:
+                if self._hands.away:
+                    raise
+            else:
+                snap = dict(self._hands.snap)
+                not_shown = str(snap.get("screen_text") or "").startswith(pc._NOT_SHOWN)
+                app = "" if not_shown else front_window.app_of(self._hands.front)
+                picture = snap.get("screenshot_b64") or None
+                rows.append({"kind": "tool", "tool": "desktop_snapshot", "args": {}, "result": dict(fresh_look.shown)})
+                now_goal = self._control.whole_goal()
+                sure = early.done(now_goal, snap, lambda: doing.halted() or self._control.interrupted())
+            if self._control.interrupted() or doing.halted():
+                return {"tool": "desktop_snapshot", "args": {}}
+            if sure is not None:
+                decision, by_name = sure, False
         if decision.get("done"):
             decision = self._finish(asked, rows, picture, app, snap, None if by_name else decision)
         else:
             said = (decision.get("tool"), decision.get("args"))
             if by_name and decision.get("tool") != "desktop_snapshot" and said == self._last_said:
+                if self._control.interrupted() or doing.halted():
+                    return {"tool": "desktop_snapshot", "args": {}}
                 pc.step_notes.wrong_again()
                 decision = self._ask_with_picture(asked, rows, picture, app, snap)
-        self._show = decision.get("tool") == "desktop_snapshot"
+        # Force a picture next time if Engine._handle_done rejects this "done" for a missing box.
+        self._show = decision.get("tool") == "desktop_snapshot" or bool(decision.get("done"))
         if not decision.get("done"):
             self._last_said = (decision.get("tool"), decision.get("args"))
+            raw_then = decision.get("then")
+            items = raw_then if isinstance(raw_then, list | tuple) else ()
+            self.planned = 0 if decision.get("tool") == "desktop_snapshot" else 1 + sum(
+                isinstance(i, Mapping) for i in items
+            )
         return decision
 
 
 class _Owner:
     """Connects engine callbacks to live control, input interruption, and notes."""
 
-    def __init__(self, control: Any, hands: _LiveHands, interrupt: Any) -> None:
+    def __init__(
+        self, control: Any, hands: _LiveHands, interrupt: Any, *, gate: Any = None, brain: _Brain | None = None
+    ) -> None:
         self._control, self._hands, self._interrupt = control, hands, interrupt
+        self._gate, self._brain = gate, brain
         self.steps_log: list[dict[str, Any]] = []
         self.refused: dict[str, Any] | None = None
         self.ask_cancelled = False
         self.asked_alone = False
         self._alone_refusals = 0
+        self._pending: list[dict[str, Any]] = []
+        self.filled: list[dict[str, Any]] = []
+
+    def _drop_early(self) -> None:
+        if self._brain is not None:
+            self._brain.drop_early()
+
+    def next_steps(self, steps: list[Step]) -> None:
+        """Record the remaining queued steps so fill-behind can run if the user leaves."""
+        self._pending = [{"tool": s.tool, "args": dict(s.args)} for s in steps]
+
+    def fill_and_pause(self) -> list[dict[str, Any]]:
+        """Fill any queued plain text boxes behind the user's window, then pause."""
+        pending, self._pending = self._pending, []
+        self._hands.left = False
+        self._drop_early()
+        home = self._hands._place.home if self._hands._place is not None else None
+        filled = (
+            pc._fill_behind(
+                pending,
+                self.steps_log,
+                dict(self._hands.snap),
+                home,
+                self._gate,
+                self._control.whole_goal(),
+                self._control,
+            )
+            if pending
+            else []
+        )
+        for raw in filled:
+            entry = {"step": len(self.steps_log) + 1, **raw}
+            self.steps_log.append(entry)
+            self._control.did(entry)
+            self.filled.append(entry)
+        typed = sum(entry["tool"] == "desktop_type" for entry in filled)
+        also = f"filled in {typed} more there and " if typed else ""
+        self._control.pause(f"You went to another window, so I {also}stopped. Say go on when I may carry on in mine.")
+        return filled
 
     def reset_alone_refusals(self) -> None:
         self._alone_refusals = 0
 
     def stopped(self) -> bool:
         if self._control.interrupted() or doing.halted():
+            self._drop_early()
             return True
         reason = self._interrupt.check_interrupted()
         if reason and reason.startswith("Aborted"):  # Esc twice
+            self._drop_early()
             self._control.stop("Stopped: you pressed Esc twice.")
             return True
         if reason:
+            self._drop_early()
             self._control.pause(f"{reason} It is yours. Say go on when you want me to carry on.")
             return True
-        if self._hands._place is not None and pc._they_left(self._hands._place, self._interrupt):
-            self._control.pause("You went to another window, so I stopped. Say go on when I may carry on in mine.")
+        if self._hands.left or (self._hands._place is not None and pc._they_left(self._hands._place, self._interrupt)):
+            self.fill_and_pause()
             return True
         return False
 
     def allow(self, step: Step, judged: Mapping[str, Any], verdict: Any) -> bool:
+        self._pending = []
+        self._drop_early()
         self.refused = None
         self.ask_cancelled = False
         try:
@@ -349,6 +496,8 @@ class _Owner:
             else args
         )
         pc.step_notes.did(tool, noted_args, bool(result.get("ok")), pressed.kind if pressed else "", pc._names(snap))
+        if self._brain is not None:
+            self._brain.step_done(bool(result.get("ok")), self._control.whole_goal())
         if not result.get("ok") and result.get("error") == desktop_hands._THEIRS:
             self._alone_refusals += 1
             if (
@@ -358,6 +507,7 @@ class _Owner:
                 and not doing.halted()
                 and (alone := pc.LEFT_ALONE.get()) is not None
             ):
+                self._drop_early()
                 self.asked_alone = True
                 self._control.pause(_alone_prompt(alone))
 
@@ -368,7 +518,7 @@ def run(goal: str, planner: Any, *, gate: Any, control: Any, quick: Any = None, 
     brain: _Brain | None = None
 
     def sure(g: str, changed: str) -> bool:
-        if quick is None or not getattr(quick, "ready", False) or brain is None:
+        if not getattr(quick, "ready", False) or not hasattr(quick, "finished"):
             return False
         # The steps that ran, not what the brain was told: from memory it is never asked.
         ran = [{"kind": "tool", **row} for row in owner.steps_log]
@@ -376,7 +526,7 @@ def run(goal: str, planner: Any, *, gate: Any, control: Any, quick: Any = None, 
 
     with _LiveHands(goal, control=control, interrupt=interrupt, sure=sure, quick=quick) as hands:
         brain = _Brain(planner, hands, control, quick)
-        owner = _Owner(control, hands, interrupt)
+        owner = _Owner(control, hands, interrupt, gate=gate, brain=brain)
         told = len(control.said)
         current_goal = goal
         earlier: list[dict[str, Any]] | None = None
@@ -404,6 +554,9 @@ def run(goal: str, planner: Any, *, gate: Any, control: Any, quick: Any = None, 
                 )
 
             history = list(result.get("history") or [])
+            if owner.filled:
+                history.extend({"kind": "tool", **entry} for entry in owner.filled)
+                owner.filled.clear()
             err = str(result.get("error") or "")
             engine_err = err.startswith((
                 "did not finish in ",
@@ -427,6 +580,7 @@ def run(goal: str, planner: Any, *, gate: Any, control: Any, quick: Any = None, 
                         proved=proved, from_memory=from_memory, asked_ai=asked_ai,
                     )
                 owner.asked_alone = False
+                brain.drop_early()
                 if owner.ask_cancelled:
                     owner.ask_cancelled = False
                 else:
@@ -434,14 +588,17 @@ def run(goal: str, planner: Any, *, gate: Any, control: Any, quick: Any = None, 
                         history.append(owner.refused)
                         owner.refused = None
                     control.pause("Not done: you did not allow this step. Tell me what to do instead, or say stop.")
-            elif hands.away:
+            elif hands.away or hands.left:
                 if control.stopped or doing.halted():
                     return _out(
                         owner, ok=False, error="Stopped by you.", cancelled=True,
                         proved=proved, from_memory=from_memory, asked_ai=asked_ai,
                     )
                 owner.asked_alone = False
-                control.pause("You went to another window, so I stopped. Say go on when I may carry on in mine.")
+                owner.fill_and_pause()
+                if owner.filled:
+                    history.extend({"kind": "tool", **entry} for entry in owner.filled)
+                    owner.filled.clear()
             elif hands.stepped_in or (err.startswith("you stepped in, ") and control.interrupted()):
                 if control.stopped or doing.halted():
                     return _out(
@@ -450,6 +607,7 @@ def run(goal: str, planner: Any, *, gate: Any, control: Any, quick: Any = None, 
                     )
                 owner.asked_alone = False
                 hands.stepped_in = False
+                brain.drop_early()
                 if not control.interrupted():
                     control.pause(
                         "Paused: you used the mouse. It is yours. Say go on when you want me to carry on."
@@ -501,6 +659,9 @@ def run(goal: str, planner: Any, *, gate: Any, control: Any, quick: Any = None, 
             owner.refused = None
             owner.ask_cancelled = False
             owner.reset_alone_refusals()
+            owner._pending = []
+            owner.filled.clear()
+            hands.left = False
             hands.stepped_in = False
             brain.reset()
             hands.go_home()
