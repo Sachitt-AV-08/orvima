@@ -4,10 +4,15 @@ on:
   push:
     tags:
       - 'v*'
+  # A rehearsal: everything is built and tried, nothing is published. A release used to fail only once its tag was out.
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'packaging/**'
+      - 'pyproject.toml'
 
 permissions:
-  contents: write
-  id-token: write  # needed for PyPI trusted publishing
+  contents: read
 
 jobs:
   test-and-lint:
@@ -43,8 +48,7 @@ jobs:
       - name: Test
         run: uv run --no-sync pytest --cov=orvima
 
-  build-and-release:
-    needs: test-and-lint
+  build:
     runs-on: ubuntu-latest
     outputs:
       VERSION: ${{ steps.version.outputs.VERSION }}
@@ -64,19 +68,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Extract version from tag
+      - name: Read the version, which a tag must match
         id: version
         run: |
-          echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
-
-      - name: Verify version matches tag
-        run: |
-          PY_VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-          if [ "${{ steps.version.outputs.VERSION }}" != "$PY_VERSION" ]; then
-            echo "ERROR: Tag version (${{ steps.version.outputs.VERSION }}) != pyproject.toml version ($PY_VERSION)"
+          VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
+            echo "ERROR: tag $GITHUB_REF_NAME, but pyproject.toml says $VERSION"
             exit 1
           fi
-          echo "Version check passed: ${{ steps.version.outputs.VERSION }}"
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Build
         run: |
@@ -90,18 +90,68 @@ jobs:
             unzip -l "$w" | head -30
           done
 
-      - name: Generate checksums
-        run: |
-          cd dist
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
       - name: Upload dist artifacts
         uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
           retention-days: 1
+
+  laptop-app:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install what the app is built from
+        run: pip install ".[app,mcp,voice,cache]" yt-dlp pyinstaller
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the app and its installer
+        env:
+          ISCC: C:\Program Files (x86)\Inno Setup 6\ISCC.exe
+        run: python packaging/laptop/build.py
+
+      - name: Try what was built
+        run: |
+          & packaging/laptop/dist/Orvima/orvima-cli.exe --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & packaging/laptop/dist/Orvima/orvima-cli.exe skills
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: laptop
+          path: packaging/laptop/dist/Orvima-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [test-and-lint, build, laptop-app]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download what was built
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -114,19 +164,24 @@ jobs:
           files: |
             dist/*.whl
             dist/*.tar.gz
+            dist/*.exe
             dist/SHA256SUMS.txt
           body: |
             ## Orvima ${{ github.ref_name }}
+
+            ### The laptop app (Windows)
+
+            Download `Orvima-Setup-${{ needs.build.outputs.VERSION }}.exe` below and open it. It needs neither Python nor an administrator. It is not signed, so Windows warns about an unknown publisher the first time.
 
             ### Installation
 
             **From GitHub Release:**
             ```bash
             # Universal wheel (works on all Python 3.10+)
-            pip install https://github.com/Sachitt-AV-08/orvima/releases/download/${{ github.ref_name }}/orvima-${{ steps.version.outputs.VERSION }}-py3-none-any.whl
+            pip install https://github.com/Sachitt-AV-08/orvima/releases/download/${{ github.ref_name }}/orvima-${{ needs.build.outputs.VERSION }}-py3-none-any.whl
 
             # With MCP extra
-            pip install 'orvima[mcp] @ https://github.com/Sachitt-AV-08/orvima/releases/download/${{ github.ref_name }}/orvima-${{ steps.version.outputs.VERSION }}-py3-none-any.whl'
+            pip install 'orvima[mcp] @ https://github.com/Sachitt-AV-08/orvima/releases/download/${{ github.ref_name }}/orvima-${{ needs.build.outputs.VERSION }}-py3-none-any.whl'
             ```
 
             **From Git (always latest):**
@@ -156,9 +211,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   publish-to-pypi:
-    needs: build-and-release
+    needs: release
     # Off until the project exists on PyPI and trusts this workflow.
-    if: vars.PUBLISH_TO_PYPI == 'true'
+    if: github.ref_type == 'tag' && vars.PUBLISH_TO_PYPI == 'true'
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -175,7 +230,7 @@ jobs:
           skip-existing: true
 
   smoke-install:
-    needs: build-and-release
+    needs: [build, release]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -195,13 +250,13 @@ jobs:
 
       - name: Download release wheel
         run: |
-          WHEEL_URL="https://github.com/Sachitt-AV-08/orvima/releases/download/${{ github.ref_name }}/orvima-${{ needs.build-and-release.outputs.VERSION }}-py3-none-any.whl"
-          curl -L -o "orvima-${{ needs.build-and-release.outputs.VERSION }}-py3-none-any.whl" "$WHEEL_URL"
+          WHEEL_URL="https://github.com/Sachitt-AV-08/orvima/releases/download/${{ github.ref_name }}/orvima-${{ needs.build.outputs.VERSION }}-py3-none-any.whl"
+          curl -L -o "orvima-${{ needs.build.outputs.VERSION }}-py3-none-any.whl" "$WHEEL_URL"
           ls -la *.whl
 
       - name: Test wheel install
         run: |
-          WHEEL_FILE="orvima-${{ needs.build-and-release.outputs.VERSION }}-py3-none-any.whl"
+          WHEEL_FILE="orvima-${{ needs.build.outputs.VERSION }}-py3-none-any.whl"
           pip install "orvima[mcp] @ file://${PWD}/${WHEEL_FILE}"
           orvima --version
           orvima doctor --help

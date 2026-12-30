@@ -181,7 +181,7 @@ The same look as the chat, with a short setup the first time. Add a free AI key,
   Kannada and Tamil. A deeper Studio voice (145 MB, English and Hindi) can be turned on in Settings. It starts a little later.
 - **Some phones switch the screen permission off by themselves**, seconds after a job starts, to protect you from harmful apps. Orvima doesn't try to get round that. It tells you, and everything else in the table, and the link, goes on working
 - Your AI key goes straight to the service it belongs to
-- It is built from source for now, and is not on Google Play. Google's rules don't allow AI apps to control the screen there
+- It is an early preview, `app-debug.apk` on the [latest release](https://github.com/Sachitt-AV-08/orvima/releases/latest), or built from source. It is not on Google Play. Google's rules don't allow AI apps to control the screen there
 
 ```bash
 cd android-daemon
