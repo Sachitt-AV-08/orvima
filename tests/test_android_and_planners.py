@@ -470,6 +470,8 @@ def test_planner_ollama_models_and_providers(monkeypatch) -> None:
             json=lambda: {"models": [{"name": "bhaasm:v2.1"}, {"name": "qwen3:1.7b"}]},
         ),
     )
+    monkeypatch.setattr(planner, "nobody_there", lambda _url: False)  # no Ollama needed on this machine
+    planner.forget_local()
     models = planner._ollama_models()
     assert models == ["bhaasm:v2.1", "qwen3:1.7b"]
 

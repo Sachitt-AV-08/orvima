@@ -1,111 +1,64 @@
-<#>
+<#
 .SYNOPSIS
-    Orvima installer - installs Orvima CLI with MCP support
+    Installs or updates Orvima.
 .DESCRIPTION
-    Downloads the latest Orvima release wheel from GitHub and installs it.
-    Detects uv/pipx/pip and uses the best available installer.
-#>
+    irm https://raw.githubusercontent.com/Sachitt-AV-08/orvima/main/install.ps1 | iex
 
+    Uses uv, pipx or pip, whichever is found first. Git is not needed.
+    From a saved copy: .\install.ps1 -Version main
+#>
 param(
     [string]$Version = "latest",
-    [switch]$Force,
     [switch]$NoMcp
 )
 
-$ErrorActionPreference = "Stop"
-
-# Colors
-$Green  = [ConsoleColor]::Green
-$Yellow = [ConsoleColor]::Yellow
-$Red    = [ConsoleColor]::Red
-$Cyan   = [ConsoleColor]::Cyan
-
-function Write-Color($msg, $color) {
-    $orig = $Host.UI.RawUI.ForegroundColor
-    $Host.UI.RawUI.ForegroundColor = $color
-    Write-Host $msg
-    $Host.UI.RawUI.ForegroundColor = $orig
-}
-
-function Get-LatestRelease {
-    $api = "https://api.github.com/repos/Sachitt-AV-08/orvima/releases/latest"
-    try {
-        $resp = Invoke-RestMethod -Uri $api -Headers @{ "Accept" = "application/vnd.github.v3+json" }
-        return $resp.tag_name
-    } catch {
-        Write-Color "Failed to fetch latest release: $($_.Exception.Message)" $Red
-        return "v0.1.0"
+# In a function, and never `exit`: under `iex` that would close the user's terminal.
+function Install-Orvima([string]$Version, [bool]$Mcp) {
+    $repo = "https://github.com/Sachitt-AV-08/orvima"
+    if ($Version -eq "latest") {
+        try {
+            $Version = (Invoke-RestMethod "https://api.github.com/repos/Sachitt-AV-08/orvima/releases/latest").tag_name
+        } catch {
+            Write-Host "Could not look up the latest release, so installing the newest code." -ForegroundColor Yellow
+            $Version = "main"
+        }
     }
-}
+    $name = if ($Mcp) { "orvima[mcp]" } else { "orvima" }
+    $package = "$name @ $repo/archive/$Version.zip"
+    Write-Host "Installing Orvima $Version..." -ForegroundColor Cyan
 
-function Get-WheelUrl($tag) {
-    $api = "https://api.github.com/repos/Sachitt-AV-08/orvima/releases/tags/$tag"
-    try {
-        $resp = Invoke-RestMethod -Uri $api -Headers @{ "Accept" = "application/vnd.github.v3+json" }
-        $wheel = $resp.assets | Where-Object { $_.name -like "*.whl" } | Select-Object -First 1
-        if ($wheel) { return $wheel.browser_download_url }
-    } catch { }
-    $version = $tag.TrimStart('v')
-    return "https://github.com/Sachitt-AV-08/orvima/releases/download/$tag/orvima-$version-py3-none-any.whl"
-}
-
-Write-Color "╔══════════════════════════════════════════╗" $Cyan
-Write-Color "║     Orvima Installer                     ║" $Cyan
-Write-Color "║   The browser your AI drives             ║" $Cyan
-Write-Color "╚══════════════════════════════════════════╝" $Cyan
-Write-Host ""
-
-if ($Version -eq "latest") {
-    Write-Color "Fetching latest release..." $Yellow
-    $Version = Get-LatestRelease
-}
-Write-Color "Target version: $Version" $Cyan
-
-$hasUv    = (Get-Command uv -ErrorAction SilentlyContinue) -ne $null
-$hasPipx  = (Get-Command pipx -ErrorAction SilentlyContinue) -ne $null
-$hasPip   = (Get-Command pip -ErrorAction SilentlyContinue) -ne $null
-
-if ($hasUv) {
-    Write-Color "Found uv - using uv tool install" $Green
-    if ($NoMcp) {
-        & uv tool install "orvima @ git+https://github.com/Sachitt-AV-08/orvima.git@$Version"
+    if (Get-Command uv -ErrorAction SilentlyContinue) {
+        & uv tool install --force $package
+    } elseif (Get-Command pipx -ErrorAction SilentlyContinue) {
+        & pipx install --force $package
+    } elseif (Get-Command python -ErrorAction SilentlyContinue) {
+        & python -m pip install --upgrade $package
     } else {
-        & uv tool install "orvima[mcp] @ git+https://github.com/Sachitt-AV-08/orvima.git@$Version"
+        Write-Host "Orvima needs uv, which brings its own Python. Install it, open a new terminal, and run this again:" -ForegroundColor Red
+        Write-Host "  winget install astral-sh.uv"
+        return
     }
-} elseif ($hasPipx) {
-    Write-Color "Found pipx - using pipx install" $Green
-    if ($NoMcp) {
-        & pipx install "orvima @ git+https://github.com/Sachitt-AV-08/orvima.git@$Version"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "The install did not finish. The reason is in the lines above." -ForegroundColor Red
+        Write-Host "If Python is older than 3.10, install uv and run this again: winget install astral-sh.uv"
+        return
+    }
+
+    Write-Host ""
+    $found = Get-Command orvima -ErrorAction SilentlyContinue
+    if ($found) {
+        Write-Host "Installed: $(& orvima --version)" -ForegroundColor Green
+        Write-Host "  $($found.Source)"
     } else {
-        & pipx install "orvima[mcp] @ git+https://github.com/Sachitt-AV-08/orvima.git@$Version"
+        Write-Host "Installed. Open a new terminal so it can find the orvima command." -ForegroundColor Green
+        if (Get-Command uv -ErrorAction SilentlyContinue) { Write-Host "Still not found? Run: uv tool update-shell" }
     }
-} elseif ($hasPip) {
-    Write-Color "Found pip - using pip install" $Green
-    $wheelUrl = Get-WheelUrl $Version
-    Write-Color "Downloading wheel: $wheelUrl" $Cyan
-    if (-not $NoMcp) {
-        & pip install "orvima[mcp] @ $wheelUrl"
-    } else {
-        & pip install "orvima @ $wheelUrl"
-    }
-} else {
-    Write-Color "No installer found (uv/pipx/pip). Please install Python first." $Red
-    exit 1
+    Write-Host ""
+    Write-Host "Next:" -ForegroundColor Cyan
+    Write-Host "  orvima doctor                        check your setup"
+    Write-Host "  claude mcp add orvima -- orvima mcp  let Claude Code use your browser"
+    Write-Host "  orvima keys add gemini               add a free AI key, to run tasks without Claude"
+    Write-Host "Cursor and other AI apps: $repo#readme"
 }
 
-Write-Host ""
-Write-Color "✓ Orvima installed successfully!" $Green
-Write-Host ""
-Write-Color "Quick start:" $Cyan
-Write-Host "  orvima demo                    # Offline tour"
-Write-Host "  orvima serve --mode real       # Launch API + UI at :8301"
-Write-Host "  orvima run \"your goal\"         # Headless agent"
-Write-Host ""
-Write-Color "MCP config (Claude Desktop / Cursor / Copilot):" $Cyan
-Write-Host @"
-{
-  "mcpServers": {
-    "orvima": { "command": "orvima", "args": ["mcp", "--mode", "demo"], "type": "stdio" }
-  }
-}
-"@
+Install-Orvima -Version $Version -Mcp (-not $NoMcp)

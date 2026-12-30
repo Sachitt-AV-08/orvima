@@ -1,0 +1,390 @@
+"""Talking to a run while it works: who wins, who has the mouse, what is dropped."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from orvima import crew, device_approvals, front_window, live, remote_desktop
+from orvima.api import create_app
+from orvima.planner import LLMPlanner
+from orvima.sentinel_gate import make_gate
+
+APP = front_window.Window(1, 10, "Leave form")
+HOME = front_window.Window(2, 20, "Terminal")
+
+
+def _wait(what, seconds=30.0):  # only a run that is stuck waits this long
+    end = time.monotonic() + seconds
+    while not what():
+        assert time.monotonic() < end, "waited too long"
+        time.sleep(0.005)
+
+
+@pytest.fixture
+def pc(monkeypatch):
+    """A pretend PC. `did` is everything that reached it."""
+    pc = SimpleNamespace(did=[], front=APP, cursor=(0, 0), tick=0, picture="", looks=0)
+
+    def tool(name):
+        def run(**args):
+            pc.did.append((name, next(iter(args.values()))))
+            pc.tick += 1
+            return {"ok": True}
+        return run
+
+    def look(*_a, **_k):
+        pc.looks += 1
+        return {"ok": True, "scale_x": 1, "scale_y": 1, "screenshot_b64": pc.picture}
+
+    def desktop_open(target="", peer_id=""):
+        return tool("open")(target=target)
+
+    def desktop_click(x=0, y=0, target_label="", peer_id=""):
+        pc.cursor = (x, y)
+        return tool("click")(target_label=target_label)
+
+    def desktop_type(text="", submit=False, peer_id=""):
+        return tool("type")(text=text)
+
+    def desktop_hotkey(keys="", peer_id=""):
+        return tool("keys")(keys=keys)
+
+    monitor = remote_desktop._UserInterruptMonitor
+    monkeypatch.setattr(monitor, "_read_cursor_pos", staticmethod(lambda: pc.cursor))
+    monkeypatch.setattr(monitor, "_last_input", staticmethod(lambda: pc.tick))
+    monkeypatch.setattr(monitor, "_is_esc_down", staticmethod(lambda: False))
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_open, desktop_click, desktop_type, desktop_hotkey))
+    monkeypatch.setattr(remote_desktop, "desktop_snapshot", look)
+    monkeypatch.setattr(remote_desktop, "_glance", lambda _pid: {"screenshot_b64": pc.picture})
+    monkeypatch.setattr(remote_desktop, "BETWEEN_STEPS_SECONDS", 0)
+    monkeypatch.setattr(front_window, "front_window", lambda: pc.front)
+
+    def go_back(window):
+        pc.front = window
+        return True
+
+    monkeypatch.setattr(front_window, "go_back_to", go_back)
+    monkeypatch.setattr(crew, "_LANES", {"screen": threading.Semaphore(1)})
+    monkeypatch.setattr(device_approvals, "_HELD", {})
+    return pc
+
+
+class Brain:
+    """Answers from a list. An entry may be a function of the goal it is shown."""
+
+    def __init__(self, *steps):
+        self.steps, self.goals = list(steps), []
+
+    def decide(self, goal, _history, image_b64=None):
+        self.goals.append(goal)
+        step = self.steps.pop(0) if self.steps else {"done": True, "summary": "finished"}
+        return step(goal) if callable(step) else dict(step)
+
+
+def _type(text, **more):
+    return {"tool": "desktop_type", "args": {"text": text}, **more}
+
+
+def _click(label, x=5, y=5):
+    return {"tool": "desktop_click", "args": {"x": x, "y": y, "target_label": label}}
+
+
+def _start(*steps, **options):
+    brain = Brain(*steps)
+    run = live.LiveRun("fill in the form", planner=lambda _stopped: brain, gate=make_gate(), **options).start()
+    return run, brain
+
+
+def _over(run):
+    _wait(lambda: not run._busy)
+    return run
+
+
+def test_new_words_beat_a_decision_already_on_its_way(pc):
+    thinking, heard = threading.Event(), threading.Event()
+
+    def slow(_goal):
+        thinking.set()
+        heard.wait(5)
+        return _type("Friday")
+
+    run, brain = _start(slow, _type("Monday"))
+    thinking.wait(5)
+    run.say("make it Monday instead")
+    heard.set()
+    assert _over(run).status == "done"
+    assert pc.did == [("type", "Monday")]
+    assert "make it Monday instead" in brain.goals[1]
+
+
+def test_touching_the_mouse_or_keyboard_hands_the_pc_back(pc):
+    for touch in ("mouse", "keyboard"):
+        pc.did.clear()
+
+        def meanwhile(_goal, touch=touch):
+            if touch == "mouse":
+                pc.cursor = (400, 400)
+            else:
+                pc.tick += 1
+            return _type("two")
+
+        run, _ = _start(_type("one"), meanwhile, _type("three"))
+        _wait(lambda run=run: run.status == "paused")
+        time.sleep(0.05)
+        assert pc.did == [("type", "one")]  # what it chose while they took over never happens
+        pc.front, looks = HOME, pc.looks
+        run.say("go on")
+        assert _over(run).status == "done"
+        assert pc.looks > looks and pc.front == APP
+        assert pc.did == [("type", "one"), ("type", "three")]
+
+
+def test_stop_ends_it_even_while_the_model_thinks(pc):
+    def forever(stopped):
+        def decide(_goal, _history, image_b64=None):
+            while not stopped():
+                time.sleep(0.005)
+            raise RuntimeError("cancelled")
+        return SimpleNamespace(decide=decide)
+
+    run = live.LiveRun("x", planner=forever, gate=make_gate()).start()
+    _wait(lambda: run.status == "working")
+    run.say("stop")
+    assert _over(run).status == "stopped"
+    assert not pc.did
+
+
+def test_a_held_step_runs_once_after_yes(pc):
+    run, _ = _start(_click("Send"))
+    _wait(lambda: run.status == "needs_ok")
+    assert not pc.did
+    run.say("yes", spoken=True)
+    run.say("Orvima, yes", spoken=True)
+    time.sleep(0.05)
+    assert run.status == "needs_ok" and not pc.did  # a microphone cannot approve
+    run.say("yes")
+    assert _over(run).status == "done"
+    assert pc.did == [("click", "Send")]
+
+
+def test_saying_something_else_drops_the_held_step(pc):
+    run, brain = _start(_click("Send"), _type("new text"))
+    _wait(lambda: run.status == "needs_ok")
+    run.say("fix the date first")
+    assert _over(run).status == "done"
+    assert pc.did == [("type", "new text")]
+    assert not device_approvals.pending()
+    assert "fix the date first" in brain.goals[-1]
+
+
+def test_no_means_it_waits_to_hear_what_to_do_instead(pc):
+    run, _ = _start(_click("Send"), _type("draft"))
+    _wait(lambda: run.status == "needs_ok")
+    run.say("no")
+    _wait(lambda: run.status == "paused")
+    assert not pc.did
+    run.say("save it as a draft")
+    assert _over(run).status == "done"
+    assert pc.did == [("type", "draft")]
+
+
+@pytest.mark.parametrize("words", ["stop", "wait"])
+def test_words_said_just_after_yes_still_win(pc, monkeypatch, words):
+    """Bringing the window back takes a moment, and the step came after it."""
+    said = []
+
+    def go_back(window):
+        if not said:
+            said.append(run.say(words))
+        pc.front = window
+        return True
+
+    monkeypatch.setattr(front_window, "go_back_to", go_back)
+    run, _ = _start(_click("Send"))
+    _wait(lambda: run.status == "needs_ok")
+    run.say("yes")
+    _wait(lambda: run.status in ("stopped", "paused"))
+    time.sleep(0.05)
+    assert said and not pc.did
+    run.stop()
+    _over(run)
+
+
+def test_words_said_while_a_step_is_checked_win(pc):
+    real = make_gate()
+
+    def check(*args, **options):
+        run.say("stop")
+        return real.check(*args, **options)
+
+    brain = Brain(_type("a"))
+    run = live.LiveRun("x", planner=lambda _s: brain, gate=SimpleNamespace(check=check))
+    assert _over(run.start()).status == "stopped"
+    assert not pc.did
+
+
+def test_a_wait_counts_before_the_first_step(pc):
+    screen = crew._LANES["screen"]
+    screen.acquire()  # something else has the mouse
+    run, _ = _start(_type("a"))
+    run.say("wait")
+    screen.release()
+    time.sleep(0.3)
+    assert run.status == "paused" and not pc.did
+    run.say("go on")
+    assert _over(run).status == "done" and pc.did == [("type", "a")]
+
+
+@pytest.mark.parametrize("how", ["words", "mouse"])
+def test_a_long_text_stops_when_the_user_steps_in(pc, monkeypatch, how):
+    typed = []
+
+    def desktop_type(text="", submit=False, peer_id=""):
+        stepped_in = remote_desktop.STEPPED_IN.get()
+        for letter in text:
+            if stepped_in():
+                return {"ok": False, "error": "you stepped in"}
+            typed.append(letter)
+            if len(typed) == 3:
+                if how == "words":
+                    run.say("wait")
+                else:
+                    pc.cursor = (400, 400)
+        return {"ok": True}
+
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_type,))
+    brain = Brain(_type("a long text"))
+    run = live.LiveRun("x", planner=lambda _s: brain, gate=make_gate())
+    run.start()
+    _wait(lambda: run.status == "paused")
+    assert typed == list("a l")
+    run.stop()
+    _over(run)
+
+
+def test_steps_it_is_sure_of_take_one_thought(pc):
+    more = [_click("Surname"), _type("b"), _click("Town"), _type("c")]
+    run, brain = _start(_type("a", then=more))
+    assert _over(run).status == "done"
+    assert [w for _, w in pc.did] == ["a", "Surname", "b", "Town", "c"]
+    assert len(brain.goals) == 2
+
+
+def test_the_rest_of_a_batch_is_dropped_when_the_screen_or_window_changes(pc, monkeypatch):
+    monkeypatch.setattr(remote_desktop, "_screen_moved", lambda *_a: True)
+    run, _ = _start(_type("a", then=[_click("Next"), _type("b")]))
+    _over(run)
+    assert pc.did == [("type", "a")]
+
+    pc.did.clear()
+
+    def other_window(_goal):
+        return _type("a", then=[_type("b")])
+
+    original = remote_desktop.REMOTE_TOOLS[2]
+
+    def desktop_type(text="", submit=False, peer_id=""):
+        pc.front = front_window.Window(9, 9, "Popup")
+        return original(text=text)
+
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_type,))
+    _over(_start(other_window)[0])
+    assert pc.did == [("type", "a")]
+
+
+def test_a_risky_step_inside_a_batch_still_asks(pc):
+    run, _ = _start(_type("a", then=[_click("Delete account"), _type("b")]))
+    _wait(lambda: run.status == "needs_ok")
+    assert pc.did == [("type", "a")]
+    run.stop()
+    assert _over(run).status == "stopped"
+    assert pc.did == [("type", "a")]
+
+
+def test_it_never_types_into_the_window_you_talk_from(pc):
+    pc.front = HOME
+    run, _ = _start(_type("rm"), home=HOME)
+    assert _over(run).status == "done"
+    assert not pc.did
+
+
+def test_a_finished_run_takes_the_next_request(pc):
+    run, brain = _start(_type("a"))
+    _over(run)
+    run.say("now do the same for Meera")
+    _over(run)
+    assert "now do the same for Meera" in brain.goals[-1] and "fill in the form" in brain.goals[-1]
+
+
+def test_esc_twice_stops_it(pc, monkeypatch):
+    looks = iter([False, True, False, True])
+
+    def pressed():  # by looks, not by the clock, so a slow machine cannot miss a press
+        own_thread = threading.current_thread().name.startswith("live-")
+        return False if own_thread else next(looks, False)  # the job itself is waiting for the model
+
+    monkeypatch.setattr(remote_desktop._UserInterruptMonitor, "_is_esc_down", staticmethod(pressed))
+    gate = threading.Event()
+    run, _ = _start(lambda _g: gate.wait(30) or _type("a"))
+    _wait(lambda: run._stop)
+    gate.set()
+    assert _over(run).status == "stopped"
+    assert not pc.did
+
+
+@pytest.mark.parametrize(
+    ("words", "spoken", "meant"),
+    [
+        ("Stop!", True, "stop"), ("hold on", True, "pause"), ("Thank you.", True, "nothing"),
+        ("Hey Orvima, use the blue one", True, "say"), ("orvima go on", True, "go"), ("yes", False, "yes"),
+        ("stop at the second page", False, "say"), ("no, use Monday", False, "say"), ("don\u2019t", False, "no"),
+        ("", False, "nothing"),
+    ],
+)
+def test_what_words_mean(words, spoken, meant):
+    assert live.understand(words, spoken=spoken)[0] == meant
+
+
+def test_the_log_never_repeats_what_was_typed(pc):
+    run, _ = _start(_type("hunter2"))
+    assert "hunter2" not in json.dumps(_over(run).public())
+
+
+def test_a_broken_microphone_says_so(pc):
+    run = SimpleNamespace(_busy=True, said=[])
+    run._add = lambda _who, text: run.said.append(text)
+    live.listen(run, hear=lambda: {"ok": False, "error": "no device"})
+    assert "no device" in run.said[0]
+
+
+def test_further_steps_are_read_up_to_the_first_bad_one():
+    allowed = {"desktop_type", "desktop_click"}
+    good = {"tool": "desktop_type", "args": {"text": "b"}}
+    raw = json.dumps({**good, "then": [good, {"tool": "rm", "args": {}}, good]})
+    assert LLMPlanner._parse(raw, allowed_tools=allowed)["then"] == [good]
+    assert "then" not in LLMPlanner._parse(json.dumps({**good, "then": "x"}), allowed_tools=allowed)
+    gemini = LLMPlanner.__new__(LLMPlanner)
+    gemini._model = "gemini-x"
+    both = gemini._in_pixels({**_click("a", 500, 500), "then": [_click("b", 1000, 0)]}, (1280, 720))
+    assert (both["args"]["x"], both["then"][0]["args"]["x"]) == (640, 1280)
+
+
+def test_over_http(pc, monkeypatch):
+    monkeypatch.setenv("ORVIMA_API_TOKEN", "")
+    monkeypatch.setattr(live, "_RUNS", {})
+    real = live.start
+    monkeypatch.setattr(
+        live, "start", lambda goal, gate: real(goal, planner=lambda _s: Brain(_click("Send")), gate=make_gate())
+    )
+    client = TestClient(create_app())
+    run = client.post("/api/live", json={"text": "send it"}).json()["run"]
+    _wait(lambda: live.find(run["id"]).status == "needs_ok")
+    assert client.post(f"/api/live/{run['id']}/say", json={"text": "yes"}).status_code == 200
+    _wait(lambda: client.get(f"/api/live/{run['id']}").json()["run"]["status"] == "done")
+    assert client.post(f"/api/live/{run['id']}/explode").status_code == 422
+    assert client.get("/api/live/none").status_code == 404

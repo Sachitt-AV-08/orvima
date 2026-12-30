@@ -9,16 +9,24 @@ so it can do *anything on the web*, not just pre-scripted flows.
 
 from __future__ import annotations
 
+import base64
 import inspect
+import io
 import json
 import os
 import re
 import time
+from collections.abc import Callable
+from typing import Any
 
 from . import tools
 from .agent import _redact_sensitive
+from .browser_helpers import nobody_there
 from .context import render_transcript
+from .errors import NoAnswerError, ai_trouble
 
+#: Steps a model may name beyond the next one.
+MAX_THEN = 4
 MAX_SNAPSHOT_ITEMS = 40
 MAX_SNAPSHOT_BODY = 1200
 DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-6"
@@ -33,10 +41,19 @@ _RETRY_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
 _BLIND_NOTE = (
     "\n\nYou cannot see the screen: this model takes no images. Never guess where something is, "
     "so do not click by x and y. Open apps, type and use keyboard shortcuts instead, and if the goal "
-    "needs seeing the screen, reply done and say it needs a model that can read images. "
+    "needs seeing the screen, reply done with \"failed\": true and say it needs a model that can read images. "
     "Otherwise carry on to the end. You cannot check the result either: in the summary say which "
     "keys and text you sent, not that it worked."
 )
+
+
+def _picture_size(image_b64: str) -> tuple[int, int] | None:
+    try:
+        from PIL import Image
+
+        return Image.open(io.BytesIO(base64.b64decode(image_b64))).size
+    except Exception:
+        return None
 
 
 def _image_mime(image_b64: str) -> str:
@@ -65,6 +82,10 @@ def _tool_usage(name: str) -> str:
         from . import remote_desktop
 
         fn = getattr(remote_desktop, name, None)
+    elif fn is None and name.startswith("screen_"):
+        from . import screen_draw
+
+        fn = getattr(screen_draw, name, None)
     if fn is None:
         return name
     parts = []
@@ -125,11 +146,36 @@ class DemoPlanner(Planner):
         return {"tool": plan[idx]["tool"], "args": plan[idx]["args"]}
 
 
+#: How long to remember which AIs run on this computer. Looking takes up to half a second, and each message looked.
+LOCAL_SECONDS = 20.0
+_local_seen: dict[str, tuple[float, Any]] = {}
+
+
+def forget_local() -> None:
+    """Look again for the AIs on this computer: one of them did not answer."""
+    _local_seen.clear()
+
+
+def _lately(what: str, look: Callable[[], Any]) -> Any:
+    seen = _local_seen.get(what)
+    if seen and seen[0] > time.monotonic():
+        return seen[1]
+    found = look()
+    _local_seen[what] = (time.monotonic() + LOCAL_SECONDS, found)
+    return found
+
+
 def _ollama_models() -> list[str]:
     """Return list of installed Ollama model tags on localhost:11434."""
+    return list(_lately("ollama", _look_for_ollama))
+
+
+def _look_for_ollama() -> list[str]:
     import httpx
 
     try:
+        if nobody_there("http://127.0.0.1:11434"):
+            return []
         r = httpx.get("http://127.0.0.1:11434/api/tags", timeout=2.0)
         if r.status_code == 200:
             tags = r.json().get("models", [])
@@ -153,6 +199,11 @@ def _bhaasm_available() -> tuple[str, str]:
 
     Returns (base_url, model) if reachable, else ("", "").
     """
+    asked = os.environ.get("ORVIMA_BHAASM_URL", ""), os.environ.get("ORVIMA_BHAASM_MODEL", "")
+    return _lately(f"bhaasm {asked}", _look_for_bhaasm)
+
+
+def _look_for_bhaasm() -> tuple[str, str]:
     import httpx
 
     raw = os.environ.get("ORVIMA_BHAASM_URL", "").strip()
@@ -165,6 +216,8 @@ def _bhaasm_available() -> tuple[str, str]:
         else:
             v1_url = base_clean
         try:
+            if nobody_there(v1_url):
+                raise ConnectionError(v1_url)
             r = httpx.get(f"{v1_url}/models", timeout=1.5)
             if r.status_code == 200:
                 data = r.json().get("data", [])
@@ -264,9 +317,9 @@ def resolve_chat_backend(
         if o_url and m in _ollama_models():
             return "openai", o_url, "", m
 
-    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
+    env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
+    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip() or ("none" if env_base else "")
     if env_key:
-        env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
         env_model = os.environ.get("ORVIMA_LLM_MODEL", "").strip()
         env_prov = os.environ.get("ORVIMA_LLM_PROVIDER", "auto").strip()
         proto, d_base, d_model = _detect_provider(env_key, provider=env_prov, base_url=env_base)
@@ -333,7 +386,8 @@ def make_planner(
             )
 
     env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
-    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
+    # A model on this computer needs no key, and what was meant for it must not go to an online one instead.
+    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip() or ("none" if env_base else "")
     env_model = os.environ.get("ORVIMA_LLM_MODEL", "").strip()
     env_prov = os.environ.get("ORVIMA_LLM_PROVIDER", "auto").strip()
     if env_key:
@@ -347,6 +401,12 @@ def make_planner(
             allowed_tools=allowed_tools,
             system_prompt=system_prompt,
         )
+
+    from . import pool  # noqa: PLC0415 - pool builds on this module
+
+    if not req_model and any(pool.saved_key(s) for s in pool.SERVICES):
+        options = {"allowed_tools": allowed_tools, "system_prompt": system_prompt}
+        return pool.PoolPlanner(pool.shared_pool(), **options)
 
     gemini_key = (
         os.environ.get("ORVIMA_GEMINI_KEY")
@@ -421,9 +481,8 @@ def make_planner(
         )
 
     raise RuntimeError(
-        "real-mode planning needs an LLM: pass api_key or set GEMINI_API_KEY, "
-        "ANTHROPIC_API_KEY, OPENAI_API_KEY, ORVIMA_LLM_BASE+ORVIMA_LLM_KEY, "
-        "ORVIMA_BHAASM_URL, or run Ollama locally."
+        "No AI is set up yet. Add a free key in Settings, run `orvima keys add gemini` on the "
+        "Orvima computer, or start Ollama. For another service set ORVIMA_LLM_BASE and ORVIMA_LLM_KEY."
     )
 
 
@@ -457,6 +516,13 @@ class LLMPlanner(Planner):
         self._structured_json = structured_json
         self._allowed_tools = frozenset(allowed_tools) if allowed_tools is not None else frozenset(tools.TOOL_NAMES)
         self._system = system_prompt or self._SYSTEM
+        #: The model pool narrows these: it moves on instead of waiting.
+        self.tries = MAX_DECIDE_TRIES
+        self.timeout = 120.0
+        self.same_model_only = False
+        self.quick = False
+        #: Whether to send pictures at all. Local models are never sent any.
+        self.sees = True
 
     _SYSTEM = (
         "You are the step-planner for Orvima, a self-hosted browser agent. "
@@ -464,7 +530,8 @@ class LLMPlanner(Planner):
         "return ONLY one JSON object with either "
         '{"tool": "<name>", "args": {...}} (one action to execute now) or '
         '{"done": true, "summary": "short result"} once the goal is met or safely '
-        "impossible. Rules: prefer snapshot over dump_html; after mutating a page "
+        'impossible; add "failed": true to it if the goal was not reached. Rules:'
+        " prefer snapshot over dump_html; after mutating a page "
         "(click/submit) wait before verifying; one action per step; never invent "
         "selectors that are not in the snapshot or history — snapshot first if "
         "unsure; keep working until done."
@@ -479,7 +546,7 @@ class LLMPlanner(Planner):
             or "localhost:11434" in self._url
         )
         user_content: str | list[dict]
-        if image_b64 and not is_local:
+        if image_b64 and self.sees and not is_local:
             user_content = [
                 {"type": "text", "text": user_text},
                 {"type": "image_url", "image_url": {"url": f"data:{_image_mime(image_b64)};base64,{image_b64}"}},
@@ -501,7 +568,7 @@ class LLMPlanner(Planner):
         if self._structured_json:
             payload["response_format"] = {"type": "json_object"}
         headers = {"Authorization": f"Bearer {self._key}"}
-        resp = httpx.post(self._url, headers=headers, json=payload, timeout=120)
+        resp = httpx.post(self._url, headers=headers, json=payload, timeout=self.timeout)
         if getattr(resp, "status_code", 200) in (400, 404, 415, 422):
             # Not every model behind this protocol takes every option. Drop the
             # ones the server names and ask once more.
@@ -512,7 +579,7 @@ class LLMPlanner(Planner):
                 payload["messages"][1]["content"] = user_text + _BLIND_NOTE
                 changed.append(True)
             if any(c is not None for c in changed):
-                resp = httpx.post(self._url, headers=headers, json=payload, timeout=120)
+                resp = httpx.post(self._url, headers=headers, json=payload, timeout=self.timeout)
         resp.raise_for_status()
         data = resp.json()
         choices = data.get("choices") or []
@@ -533,6 +600,11 @@ class LLMPlanner(Planner):
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
         }
+        if self.quick:
+            # Picking one step needs little thought: 3 s instead of 15, same answers.
+            payload["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "low"}
+            if not self._structured_json:
+                del payload["generationConfig"]["responseMimeType"]
         candidates = list(dict.fromkeys([
             self._model,
             "gemini-3.5-flash-lite",
@@ -540,12 +612,14 @@ class LLMPlanner(Planner):
             "gemini-flash-lite-latest",
             "gemini-flash-latest",
         ]))
+        if self.same_model_only:
+            candidates = [self._model]
         last_exc: Exception | None = None
         for m in candidates:
             url = f"{self._base}/models/{m}:generateContent"
             # In a header, not the URL: httpx puts the URL in its error text,
             # which is logged and sent to the page.
-            resp = httpx.post(url, headers={"x-goog-api-key": self._key}, json=payload, timeout=120)
+            resp = httpx.post(url, headers={"x-goog-api-key": self._key}, json=payload, timeout=self.timeout)
             status = getattr(resp, "status_code", 200)
             if status in (404, 429, 500, 502, 503, 504):
                 try:
@@ -589,7 +663,7 @@ class LLMPlanner(Planner):
                 "content-type": "application/json",
             },
             json=payload,
-            timeout=120,
+            timeout=self.timeout,
         )
         resp.raise_for_status()
         data = resp.json()
@@ -601,22 +675,25 @@ class LLMPlanner(Planner):
     def decide(self, goal: str, history: list[dict], *, image_b64: str | None = None) -> dict:
         usage = "\n".join(f"- {_tool_usage(n)}" for n in sorted(self._allowed_tools))
         sys_text = f"{self._system}\nTools (arguments marked ? are optional):\n{usage}"
-        transcript, last_snapshot = self._render(history)
+        size = _picture_size(image_b64) if image_b64 and "desktop_click" in self._allowed_tools else None
+        transcript, last_snapshot = self._render(self._as_it_points(history, size) if size else history)
         user_chunks = [f"Goal: {goal}"]
         if transcript:
             user_chunks.append("History:\n" + transcript)
         if last_snapshot:
             user_chunks.append("Current screen/page snapshot:\n" + last_snapshot)
+        if size and self.sees:
+            user_chunks.append(self._how_to_point(size))
         user_text = "\n\n".join(user_chunks)
 
         import httpx
 
-        call = {"gemini": self._call_gemini, "anthropic": self._call_anthropic}.get(self._provider, self._call_openai)
         prompt = user_text
-        for attempt in range(MAX_DECIDE_TRIES):
-            last = attempt == MAX_DECIDE_TRIES - 1
+        for attempt in range(self.tries):
+            last = attempt == self.tries - 1
             try:
-                return self._parse(call(sys_text, prompt, image_b64), allowed_tools=self._allowed_tools)
+                decision = self._parse(self.reply(sys_text, prompt, image_b64), allowed_tools=self._allowed_tools)
+                return self._in_pixels(decision, size) if size else decision
             except PlannerReplyError as exc:
                 # Nothing has run yet, so asking again is safe.
                 if last:
@@ -624,13 +701,76 @@ class LLMPlanner(Planner):
                 prompt = f"{user_text}\n\nYour last reply could not be used: {exc}. Reply with one JSON object only."
             except httpx.HTTPStatusError as exc:
                 if last or exc.response.status_code not in _RETRY_STATUS:
-                    raise
+                    if self.same_model_only:  # the pool reads the code itself
+                        raise
+                    raise NoAnswerError(ai_trouble(exc, self._base)) from exc
                 time.sleep(self._retry_wait(exc.response, attempt))
-            except httpx.TransportError:
+            except httpx.TransportError as exc:
                 if last:
-                    raise
+                    if self.same_model_only:
+                        raise
+                    raise NoAnswerError(ai_trouble(exc, self._base)) from exc
                 time.sleep(RETRY_WAITS[min(attempt, len(RETRY_WAITS) - 1)])
         raise RuntimeError("the planner gave no answer")  # pragma: no cover - the loop returns or raises
+
+    def reply(self, sys_text: str, user_text: str, image_b64: str | None = None) -> str:
+        """One question to the provider, answered as plain text."""
+        call = {"gemini": self._call_gemini, "anthropic": self._call_anthropic}.get(self._provider, self._call_openai)
+        return call(sys_text, user_text, image_b64)
+
+    @property
+    def _points_on_grid(self) -> bool:
+        """Google's models place things on a 0-1000 grid, whatever the picture's size."""
+        return "gemini" in self._model.lower() or "gemma" in self._model.lower()
+
+    def _how_to_point(self, size: tuple[int, int]) -> str:
+        if self._points_on_grid:
+            return (
+                "Give x and y on a grid from 0 to 1000: x 0 is the left edge and 1000 the right, "
+                "y 0 is the top and 1000 the bottom."
+            )
+        return f"The screenshot is {size[0]}x{size[1]}. Give x and y in its pixels, from the top left."
+
+    def _as_it_points(self, history: list[dict], size: tuple[int, int]) -> list[dict]:
+        """Earlier clicks in the unit this model answers in.
+
+        Shown in another one, it starts to mix the two and clicks land beside the target.
+        """
+        if not self._points_on_grid:
+            return history
+        rows = []
+        for row in history or []:
+            args = row.get("args") or {}
+            if row.get("tool") in ("desktop_click", "desktop_scroll"):
+                try:
+                    x, y = float(args["x"]) * 1000 / size[0], float(args["y"]) * 1000 / size[1]
+                    row = {**row, "args": {**args, "x": round(x), "y": round(y)}}
+                except (KeyError, TypeError, ValueError):
+                    pass  # a scroll need not say where
+            elif str(row.get("tool", "")).startswith("screen_"):
+                from .screen_draw import in_other_units
+
+                row = {**row, "args": in_other_units(args, 1000 / size[0], 1000 / size[1])}
+            rows.append(row)
+        return rows
+
+    def _in_pixels(self, decision: dict, size: tuple[int, int]) -> dict:
+        if decision.get("then"):
+            decision = {**decision, "then": [self._in_pixels(row, size) for row in decision["then"]]}
+        args = decision.get("args") or {}
+        if self._points_on_grid and str(decision.get("tool", "")).startswith("screen_"):
+            from .screen_draw import in_other_units
+
+            return {**decision, "args": in_other_units(args, size[0] / 1000, size[1] / 1000)}
+        if not self._points_on_grid or args.get("x") is None or args.get("y") is None:
+            return decision
+        try:
+            x, y = float(args["x"]), float(args["y"])
+        except (TypeError, ValueError):
+            return decision
+        if max(x, y) > 1000:  # already pixels
+            return decision
+        return {**decision, "args": {**args, "x": round(x * size[0] / 1000), "y": round(y * size[1] / 1000)}}
 
     @staticmethod
     def _retry_wait(response, attempt: int) -> float:
@@ -663,14 +803,29 @@ class LLMPlanner(Planner):
         if not isinstance(parsed, dict):
             raise PlannerReplyError("planner did not return a JSON object")
         if parsed.get("done"):
-            return {"done": True, "summary": str(parsed.get("summary", "done"))}
+            finished = {"done": True, "summary": str(parsed.get("summary", "done"))}
+            # Only when said outright: a run that gave up must not count as done.
+            return {**finished, "failed": True} if parsed.get("failed") is True else finished
         tool = parsed.get("tool")
         if not tool or tool not in valid:
             raise PlannerReplyError(f"planner named unknown tool {tool!r}")
         raw_args = parsed.get("args") or {}
         if not isinstance(raw_args, dict):
             raise PlannerReplyError("planner args must be a JSON object")
-        return {"tool": tool, "args": raw_args}
+        decision = {"tool": tool, "args": raw_args}
+        then = cls._then(parsed.get("then"), valid)
+        return {**decision, "then": then} if then else decision
+
+    @staticmethod
+    def _then(rows: Any, valid: Any) -> list[dict]:
+        """Further steps the model was sure of, up to the first one that makes no sense."""
+        steps: list[dict] = []
+        for row in rows[:MAX_THEN] if isinstance(rows, list) else []:
+            args = (row.get("args") or {}) if isinstance(row, dict) else None
+            if not isinstance(args, dict) or row.get("tool") not in valid:
+                break
+            steps.append({"tool": row["tool"], "args": args})
+        return steps
 
     @staticmethod
     def _render(history: list[dict]) -> tuple[str, str]:

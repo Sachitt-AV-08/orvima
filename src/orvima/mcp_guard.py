@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, sentinel_gate, trace
+from . import __version__, api_access, front_window, sentinel_gate, trace
 
 
 def _default_trace_dir() -> Path:
@@ -73,6 +73,10 @@ class McpGuard:
         self._step_seq = 0
         self._last_url = session.start_url or ""
         self._last_snapshot: dict | None = None
+        #: The approval page's address, without its token, when `orvima mcp --watch` serves one.
+        self.approval_page = ""
+        #: Held desktop action -> (when it was first asked about, the window it was meant for).
+        self._windows: dict[str, tuple[float, Any]] = {}
 
         if gate is not None:
             self.gate = gate
@@ -155,6 +159,8 @@ class McpGuard:
         )
 
         # Evaluate gate before any browser interaction.
+        if getattr(self.gate, "enabled", True):
+            call_args = sentinel_gate.with_label(browser, tool_name, call_args)
         res = self.gate.check(tool_name, call_args, session_id=self.session.id)
         decision_level = (
             "allow"
@@ -179,8 +185,23 @@ class McpGuard:
             span=span,
         )
 
+        aimed = ""
+        this_pc = call_args.get("peer_id", "local") in ("", "local", "local:desktop")
+        if this_pc and tool_name in front_window.AIMED_TOOLS:
+            aimed = f"{tool_name} {sorted(call_args.items(), key=str)}"
+        if aimed and res.allowed and (aimed in self._windows or res.risk == "remembered"):
+            # "remembered" is a human's yes. Without a window on record it has nowhere safe to go.
+            _since, window = self._windows.pop(aimed, (0.0, None))
+            if not front_window.go_back_to(window):
+                return {"ok": False, "error": front_window.LOST, "trace_id": self.trace_id}
+
         if not res.allowed:
             approval_id = None
+            if aimed:
+                # Asked again while waiting, the approval page may already be in front.
+                noted, now = self._windows.get(aimed), time.monotonic()
+                if noted is None or now - noted[0] > float(getattr(self.gate, "approval_ttl", 300) or 300):
+                    self._windows[aimed] = (now, front_window.front_window())
             if hasattr(self.gate, "request_approval"):
                 approval_id = self.gate.request_approval(
                     self.session.id, tool_name, call_args, res, self._last_snapshot
@@ -222,14 +243,21 @@ class McpGuard:
                 "degraded": res.degraded,
                 "trace_id": self.trace_id,
                 "hint": (
-                    "Action held by SentinelGate. Ask the user to approve it at http://127.0.0.1:8301/phone, then "
-                    "call the same tool again. That page needs the server started with `orvima mcp --watch`."
+                    f"Action held by SentinelGate. Ask the user to approve it on Orvima's approval page at "
+                    f"{self.approval_page} (they need the link Orvima printed when it started, or their own API "
+                    f"token), then call the same tool again."
+                    if self.approval_page
+                    else "Action held by SentinelGate. Nobody can approve it yet: ask the user to start this server as "
+                    "`orvima mcp --watch`, which gives them an approval page, then call the same tool again."
                 ),
             }
 
+        if aimed and front_window.approval_page_in_front():
+            return {"ok": False, "error": api_access.APPROVAL_PAGE_REFUSED, "trace_id": self.trace_id}
+
         nav_before = self._last_url or None
         t0 = time.monotonic()
-        result = fn(browser, *args, **kwargs)
+        result = api_access.without_token(fn(browser, *args, **kwargs))
         duration_ms = int((time.monotonic() - t0) * 1000)
 
         if isinstance(result, dict):
