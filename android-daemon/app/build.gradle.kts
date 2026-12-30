@@ -39,5 +39,5 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0") // runs Orvima's voice on the phone (MIT)
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0") // reads the link code, without the camera permission
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303") // Android's own is only a shell in tests on a computer
+    testImplementation("org.json:json:20261213") // Android's own is only a shell in tests on a computer
 }
