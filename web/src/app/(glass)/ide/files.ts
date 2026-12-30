@@ -15,7 +15,7 @@ export type Doc = {
   sample?: boolean;
 };
 
-export type Item = { id: string; name: string; folder: boolean; handle?: FileSystemHandle; file?: File; inside?: Item[]; doc?: Doc };
+export type Item = { id: string; name: string; folder: boolean; handle?: FileSystemHandle; file?: File; inside?: Item[]; doc?: Doc; /** The folder it is in, when this page may write there. */ up?: Item };
 
 type Picking = {
   showDirectoryPicker?: (o: { mode: string }) => Promise<FileSystemDirectoryHandle>;
@@ -25,18 +25,20 @@ const picking = () => window as unknown as Picking;
 export const savesInPlace = () => Boolean(picking().showDirectoryPicker);
 
 const SKIP = new Set(["node_modules", ".git", "__pycache__", ".venv", "venv", ".next", ".gradle", ".idea", ".mypy_cache", ".pytest_cache", ".ruff_cache"]);
+/** Made by programs, so not searched or listed when they are inside an opened folder. */
+const BUILT = new Set(["dist", "build", "out", "target", "coverage", "obj"]);
 const BIGGEST = 1_000_000;
 
 const order = (a: Item, b: Item) => Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name, undefined, { numeric: true });
 
-export async function look(folder: Item): Promise<Item[]> {
+export async function look(folder: Item, most = 800): Promise<Item[]> {
   if (folder.inside) return folder.inside;
   const found: Item[] = [];
   const dir = folder.handle as unknown as { values(): AsyncIterable<FileSystemHandle> };
   for await (const h of dir.values()) {
     if (SKIP.has(h.name)) continue;
-    found.push({ id: `${folder.id}/${h.name}`, name: h.name, folder: h.kind === "directory", handle: h });
-    if (found.length >= 800) break;
+    found.push({ id: `${folder.id}/${h.name}`, name: h.name, folder: h.kind === "directory", handle: h, up: folder });
+    if (found.length >= most) break;
   }
   return found.sort(order);
 }
@@ -94,6 +96,124 @@ export async function open(item: Item): Promise<Doc> {
   const handle = item.handle as FileSystemFileHandle | undefined;
   const file = handle ? await handle.getFile() : item.file!;
   return { id: item.id, name: item.name, handle, ...(await read(file)) };
+}
+
+/* ---- new, renamed and deleted files ---- */
+
+const dirOf = (folder: Item) => folder.handle as FileSystemDirectoryHandle;
+
+/** Goes on only when nothing in the folder has this name, so nothing is ever written over. */
+async function free(folder: Item, name: string) {
+  if (SKIP.has(name)) throw new Unreadable("Folders with that name stay hidden here. Pick another name.");
+  try {
+    await dirOf(folder).getFileHandle(name);
+  } catch (e) {
+    const why = (e as Error).name;
+    if (why === "NotFoundError") return;
+    if (why === "TypeError") throw new Unreadable("That name can’t be used. Try letters, numbers, dots and dashes.");
+    if (why !== "TypeMismatchError") throw e;
+  }
+  throw new Unreadable(`There’s already something called ${name} here.`);
+}
+
+export async function make(folder: Item, name: string, kind: "file" | "folder"): Promise<Item> {
+  await free(folder, name);
+  const handle = kind === "file" ? await dirOf(folder).getFileHandle(name, { create: true }) : await dirOf(folder).getDirectoryHandle(name, { create: true });
+  return { id: `${folder.id}/${name}`, name, folder: kind === "folder", handle, up: folder };
+}
+
+/** Browsers can't rename a file everywhere yet, so it is copied, checked, and only then is the old one taken away. */
+export async function rename(item: Item, name: string): Promise<{ item: Item; was: number; seen: number }> {
+  const folder = item.up!;
+  await free(folder, name);
+  const old = await (item.handle as FileSystemFileHandle).getFile();
+  const next = await make(folder, name, "file");
+  const handle = next.handle as FileSystemFileHandle;
+  try {
+    const to = await handle.createWritable();
+    await to.write(old);
+    await to.close();
+    if ((await handle.getFile()).size !== old.size) throw new Error("The copy is not whole");
+  } catch (e) {
+    await dirOf(folder).removeEntry(name).catch(() => undefined);
+    throw e;
+  }
+  try {
+    await remove(item);
+  } catch {
+    throw new Unreadable(`${name} was made, but ${item.name} couldn’t be taken away, so you have both.`);
+  }
+  return { item: next, was: old.lastModified, seen: (await handle.getFile()).lastModified };
+}
+
+export const remove = (item: Item) => dirOf(item.up!).removeEntry(item.name);
+
+/* ---- looking through a whole folder ---- */
+
+/** Where a file is, as a person would write it. */
+export const pathOf = (id: string) => id.replace(/^[^:]*:(file:)?/, "");
+
+/** Calls back for every file, folder by folder, until told to stop. */
+export async function walk(items: Item[], signal: AbortSignal, each: (x: Item) => unknown): Promise<void> {
+  for (const x of items) {
+    if (signal.aborted) return;
+    if (!x.folder) await each(x);
+    else await walk((await look(x, Infinity).catch(() => [])).filter((k) => !k.folder || !BUILT.has(k.name)), signal, each);
+  }
+}
+
+export type Hit = { item: Item; line: number; at: number; col: number; text: string };
+export const HITS = 200;
+
+/** Lines with these words in them. Files are read a few at a time, with a breath between, so typing never waits. */
+export async function find(items: Item[], words: string, docs: Record<string, Doc>, signal: AbortSignal, found: (hits: Hit[]) => void): Promise<void> {
+  const like = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  const hits: Hit[] = [];
+  const own = new AbortController();
+  const end = () => own.abort();
+  signal.addEventListener("abort", end);
+  let some: Item[] = [];
+  const read = async () => {
+    const now = some;
+    some = [];
+    // What is on the page counts, even before it is saved.
+    const texts = await Promise.all(now.map((x) => Promise.resolve(docs[x.id] || open(x)).then((d) => d.now, () => "")));
+    await new Promise((r) => window.setTimeout(r));
+    if (own.signal.aborted) return;
+    const before = hits.length;
+    now.forEach((item, i) => {
+      const text = texts[i];
+      let line = 1;
+      let from = 0;
+      like.lastIndex = 0;
+      for (let m = like.exec(text); m && hits.length < HITS; m = like.exec(text)) {
+        for (let n = text.indexOf("\n", from); n >= 0 && n < m.index; n = text.indexOf("\n", from)) {
+          line++;
+          from = n + 1;
+        }
+        const stop = text.indexOf("\n", m.index);
+        hits.push({ item, line, at: m.index, col: m.index - from, text: text.slice(Math.max(from, m.index - 30), Math.min(stop < 0 ? text.length : stop, m.index + 120)).trim() });
+        // One line is listed once.
+        if (stop < 0) break;
+        like.lastIndex = stop;
+      }
+    });
+    if (hits.length > before) found(hits.slice());
+    if (hits.length >= HITS) end();
+  };
+  await walk(items, own.signal, (x) => (secret(x.name) || some.push(x) < 8 ? undefined : read()));
+  if (!own.signal.aborted) await read();
+  signal.removeEventListener("abort", end);
+}
+
+/** The files in an answer about several. Null when it was cut off or doesn't add up, so half a file is never used. */
+export function parts(said: string): { name: string; text: string }[] | null {
+  const found = Array.from(said.matchAll(/^<file name="([^"\n]+)">[ \t]*\n([\s\S]*?)\n?^<\/file>[ \t]*$/gm));
+  const tags = said.match(/^<(file name=|\/file>)/gm) || [];
+  const last = found[found.length - 1];
+  if (!last || tags.length !== found.length * 2 || !/^\W*END\W*$/m.test(said.slice(last.index! + last[0].length))) return null;
+  const all = found.map((m) => ({ name: m[1].trim().replace(/\\/g, "/").replace(/^\.\//, ""), text: m[2] }));
+  return new Set(all.map((x) => x.name)).size === all.length ? all : null;
 }
 
 /** Takes the file as it is on the computer now. */

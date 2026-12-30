@@ -248,9 +248,12 @@ def tool_browse_wait_for(browser, selector: str | None = None, ref: str | None =
 def tool_browse_type(browser, text: str, selector: str | None = None, ref: str | None = None) -> dict:
     """Type text into a field at a human-ish pace, by selector or ref.
 
-    Returns the field's actual value after typing and ``verified``.
+    With neither, types into the field that already has the keyboard. Returns
+    the field's actual value after typing and ``verified``.
     """
     try:
+        if ref is None and selector is None and hasattr(browser, "type_focused"):
+            return {"ok": True, **browser.type_focused(text)}
         sel = _resolve(browser, ref, selector)
         return {"ok": True, **browser.type(sel, text)}
     except Exception as exc:

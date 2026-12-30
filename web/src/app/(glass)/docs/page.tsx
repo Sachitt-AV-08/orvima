@@ -16,7 +16,7 @@ const COMMANDS = [
   ["orvima keys", "Saves free AI keys on your computer, or checks them."],
   ["orvima doctor", "Checks your browser, the port, the AI and the extras."],
   ["orvima demo", "A tour that needs no setup and no AI."],
-  ["orvima proxy -- npx @playwright/mcp@latest", "Puts Orvima’s stop in front of another MCP server."],
+  ["orvima proxy --watch -- npx @playwright/mcp@latest", "Puts Orvima’s stop in front of another MCP server. Tools it doesn’t know wait for your yes."],
   ["orvima trace audit file.jsonl", "Checks that a saved record of a job hasn’t been changed."],
   ["orvima learn file.jsonl --name my-recipe", "Turns a job that worked into a recipe you can run again."],
 ];
@@ -24,6 +24,7 @@ const COMMANDS = [
 const TOOLS = [
   ["Websites", "browse_navigate, browse_snapshot, browse_click, browse_fill", "Opens pages, reads them, fills in forms and checks that each step worked."],
   ["Apps on your PC", "desktop_open, desktop_snapshot, desktop_click", "New. Tried on Windows 11 so far."],
+  ["Your screen", "screen_point, screen_draw, screen_clear", "Circles, underlines and labels things to show you. It never clicks. Windows only."],
   ["Android phone", "android_snapshot, android_tap, android_type", "An early preview. Needs a connected phone."],
   ["Pictures and scans", "vision_ocr, vision_ocr_screenshot, vision_find_text", "Reads words in images on your computer. Needs the free Tesseract program."],
   ["The stop", "gate_classify, gate_describe_action", "Judges how risky a step is before it happens."],
@@ -32,7 +33,8 @@ const TOOLS = [
 
 const PAGES = [
   ["/phone", "Where you say yes or no. It works on a phone screen and asks for your password."],
-  ["/", "The Studio: jobs, recipes, the stop and saved records."],
+  ["/", "Orvima Chat."],
+  ["/control", "The control page: watch a job live, pause it or stop it."],
   ["/hud", "A small floating window with a command box."],
   ["/api/health", "Says whether Orvima is running, and which version."],
 ];

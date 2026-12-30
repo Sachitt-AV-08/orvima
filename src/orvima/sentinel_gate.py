@@ -49,6 +49,9 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote
+
+from . import work_record
 
 __all__ = [
     "ApprovalRequest",
@@ -84,7 +87,8 @@ class ApprovalRequest:
             "id": self.id,
             "session_id": self.session_id,
             "tool": self.tool,
-            "args": self.args,
+            # Shown on the phone and the control page, where whoever looks on can read it.
+            "args": {k: "***" if v and k == "password" else v for k, v in self.args.items()},
             "risk": self.risk,
             "reason": self.reason,
             "detail": self.detail,
@@ -148,6 +152,10 @@ _FIRST_PARTY_POLICY_MAP: dict[str, str] = {
     "desktop_click": "browse_click",
     "desktop_type": "browse_type",
     "desktop_hotkey": "browse_press",
+    # They show something to the person at the screen and change nothing.
+    "screen_point": "browse_snapshot",
+    "screen_draw": "browse_snapshot",
+    "screen_clear": "browse_snapshot",
 }
 
 
@@ -157,6 +165,9 @@ def _map_tool_for_policy(tool: str, args: Mapping[str, Any] | None) -> tuple[str
     mapped = _FIRST_PARTY_POLICY_MAP.get(tool)
     if not mapped:
         return tool, raw_args
+    if tool.startswith("screen_"):
+        # Its words are a note for the person to read, not a button that gets pressed: pointing at "Pay" pays nothing.
+        return mapped, {}
 
     normalized = dict(raw_args)
     if tool in ("android_tap", "android_long_press", "desktop_click") and not normalized.get("selector"):
@@ -211,10 +222,16 @@ _DANGEROUS_TEXT = re.compile(
 _KNOWN_APPS = frozenset(
     {
         "youtube", "google", "github", "calculator", "calc", "notepad", "settings", "explorer", "files",
-        "edge", "chrome", "msedge", "spotify", "discord",
+        "edge", "chrome", "msedge", "spotify", "discord", "brave", "firefox", "opera", "vivaldi",
     }
 )
 _WEB_TARGET = re.compile(r"^(https?://\S+|[a-z0-9.-]+\.(com|org|net|io|in|dev|ai)(/\S*)?)$", re.I)
+
+
+#: These open this computer's microphone. A whole spoken conversation (`voice_call_local`) is one question.
+MICROPHONE_TOOLS = frozenset(
+    {"voice_listen", "voice_call_listen", "voice_call_local", "voice_call_record", "voice_call_answer"}
+)
 
 
 def _device_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] | None:
@@ -224,6 +241,8 @@ def _device_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] |
     click is only a pair of coordinates, so there are no words, and "nothing
     alarming found" used to read as "safe". Not knowing is a reason to ask.
     """
+    if tool in MICROPHONE_TOOLS:
+        return "outward", "this turns on the microphone, and everyone in the room can be heard"
     if not tool.startswith(("desktop_", "android_")):
         return None
     a = dict(args or {})
@@ -233,6 +252,13 @@ def _device_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] |
     if tool in ("android_tap", "android_long_press") and not label:
         if re.fullmatch(r"a?\d*", str(a.get("target") or "").strip()):
             return "outward", "this taps an element whose label is unknown"
+    if tool == "android_swipe":
+        try:
+            moved = max(abs(int(a["x2"]) - int(a["x1"])), abs(int(a["y2"]) - int(a["y1"])))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            moved = 0
+        if moved < 60:  # a finger that hardly moves presses
+            return "outward", "this swipe stays in place, so it presses what is there"
     if tool in ("desktop_type", "android_type"):
         text = str(a.get("text") or "")
         if _DANGEROUS_TEXT.search(text):
@@ -263,8 +289,27 @@ _COMMITTING_VERBS = frozenset(
     supprimer envoyer acheter payer confirmer accepter publier
     l\u00f6schen senden kaufen bezahlen best\u00e4tigen akzeptieren
     excluir apagar aceitar elimina invia acquista paga conferma accetta
+    trash terminate unfriend bid upgrade checkout uninstall
+    pedir commander valider bestellen abonnieren kündigen stornieren ordina
+    удалить отправить купить оплатить подтвердить заказать
+    حذف إرسال شراء دفع تأكيد بھیجیں خریدیں מחק שלח קנה שלם
+    verwijderen verzenden kopen betalen bevestigen usuń wyślij kup zapłać potwierdź
+    sil gönder öde onayla xóa gửi mua hapus kirim beli bayar poista lähetä osta maksa
+    skicka köp betala bort slet διαγραφή αποστολή αγορά πληρωμή
     """.split()
 )
+#: Orders that take more than one word: "cancel" alone only closes a box.
+_COMMITTING_PHRASE = re.compile(
+    r"\bcancel (\w+ )?(subscription|order|booking|plan|membership|account|reservation|appointment|contract|renewal)|"
+    r"\b(complete|make|proceed to|continue to|go to) (\w+ )?(payment|purchase|checkout)\b|\bclose (\w+ )?account\b|"
+    r"^(proceed to |continue to )?check out( now| securely)?$|\breset (\w+ )?(account|device|phone|data)\b|"
+    r"\bcancelar (\w+ )?(suscripci|pedido|reserva|assinatura|cuenta)|\b(realizar|finalizar) (\w+ )?(pedido|compra)|"
+    r"\bannuler (\w+\W)?(abonnement|commande)|\bpasser (\w+ )?commande\b|\bsatın al\b|\bthanh toán\b|"
+    r"^hold to say yes$",  # Orvima's own
+    re.I,
+)
+#: How a long button starts when it is an answer or an order, and not a headline.
+_ANSWERS = frozenset("yes ok okay sure i click tap press please proceed continue".split())
 #: The same for scripts that do not put spaces between words, and for Hindi.
 _COMMITTING_FRAGMENTS = (
     "\u5220\u9664", "\u524a\u9664", "\u53d1\u9001", "\u9001\u4fe1", "\u8d2d\u4e70", "\u8cfc\u5165",
@@ -272,13 +317,28 @@ _COMMITTING_FRAGMENTS = (
     "\uad6c\ub9e4", "\uacb0\uc81c", "\ubcf4\ub0b4\uae30",
     "\u0939\u091f\u093e\u090f\u0902", "\u092d\u0947\u091c\u0947\u0902", "\u0916\u0930\u0940\u0926\u0947\u0902",
 )
+#: More of them, common enough inside longer text that only a short label counts.
+_SHORT_FRAGMENTS = tuple(
+    (
+        "刪除|發送|傳送|購買|付款|下单|下單|结账|結帳|转账|轉帳|发布|發佈|注文|投稿する|전송|"
+        "주문하기|확인|हटा|भेजो|भेजना|भुगतान कर|डिलीट|"
+        "पुष्टि कर|ऑर्डर कर|पाठवा|हटवा|મોકલો|পাঠান|মুছুন|কিনুন|அனுப்பு|நீக்கு|வாங்கு|పంపు|తొలగించు|"
+        "ಕಳುಹಿಸಿ|ಅಳಿಸಿ|അയയ്ക്കുക|ഇല്ലാതാക്കുക|ਭੇਜੋ|ਮਿਟਾਓ|ลบ|ส่ง|ซื้อ|ชำระเงิน"
+    ).split("|")
+)
 #: Labels that use one of those verbs and only change the view.
 _HARMLESS_LABEL = re.compile(
     r"^(sign in|order (by|history|details|status)|sort order|remove (all )?filters?|clear filters?|"
     r"(share|leave|report|release) (history|notes?|details)|release notes)\b",
     re.I,
 )
-_CLICK_TOOLS = frozenset({"browse_click", "android_tap", "android_long_press", "desktop_click"})
+#: Keys that press whatever has the focus, or send the form it sits in.
+_PRESSING_KEYS = frozenset({"enter", "return", "numpadenter", "space", " ", "\n", "\r"})
+#: Stands in the place of a button's words when Enter may send something and the page does not say what.
+UNSURE = "(Enter may send this)"
+#: The same for typed text that ends in Enter, once the page has shown that Enter sends nothing there.
+NOTHING_SENT = "(Enter sends nothing here)"
+_CLICK_TOOLS = frozenset({"browse_click", "browse_download", "android_tap", "android_long_press", "desktop_click"})
 
 
 def _label_commits(label: str, *, is_selector: bool = False) -> bool:
@@ -288,23 +348,46 @@ def _label_commits(label: str, *, is_selector: bool = False) -> bool:
         return False
     if any(fragment in text for fragment in _COMMITTING_FRAGMENTS):
         return True
+    if len(text) <= 24 and any(fragment in text for fragment in _SHORT_FRAGMENTS):
+        return True
     words = re.findall(r"[^\W\d_]+", text.lower())
     if words[:1] == ["apply"] and words[1:2] in ([], ["now"]):
         return True
     # A long label is a headline or a link, where only a leading verb is an order.
-    return any(w in _COMMITTING_VERBS for w in (words if is_selector or len(words) <= 4 else words[:1]))
+    all_count = is_selector or len(words) <= 4 or words[0] in _ANSWERS
+    if (all_count or len(words) <= 8) and _COMMITTING_PHRASE.search(text):
+        return True
+    return any(w in _COMMITTING_VERBS for w in (words if all_count else words[:1]))
+
+
+_PLAIN_DATA = re.compile(r"data:(,|;|text/plain|image/(png|jpeg|gif|webp))")
+#: Spaces are gone by the time this looks.
+_DATA_THAT_ACTS = re.compile(
+    r";base64|<(script|form|meta|base|svg|iframe|object|embed)|src=|on\w{3,}=|javascript:"
+)
 
 
 def _browser_risk(tool: str, args: Mapping[str, Any] | None) -> tuple[str, str] | None:
     """`(risk, reason)` when a browser call does more than its tool name says."""
     a = args or {}
+    if tool == "android_open_url":
+        other = re.match(r"\s*([a-z][a-z0-9+.-]*):(\d)?", str(a.get("url") or ""), re.I)
+        port = other and other.group(2) and ("." in other.group(1) or other.group(1).lower() == "localhost")
+        if other and not port and other.group(1).lower() not in ("http", "https"):
+            return "outward", f"a {other.group(1).lower()}: address can call, message or start another app"
     if tool in ("browse_navigate", "browse_open_tab"):
         # Browsers ignore whitespace and control characters inside a scheme.
         url = re.sub(r"[\x00-\x20]+", "", str(a.get("url") or "")).lower()
-        scheme = re.match(r"([a-z][a-z0-9+.-]*):(?!\d)", url)
-        if scheme and scheme.group(1) not in ("http", "https", "about", "data"):
+        scheme = re.match(r"([a-z][a-z0-9+.-]*):(\d)?", url)
+        # "localhost:8000" is a computer and a port. "javascript:1;..." is not, and it runs.
+        port = scheme and scheme.group(2) and (scheme.group(1) == "localhost" or "." in scheme.group(1))
+        if scheme and not port and scheme.group(1) not in ("http", "https", "about", "data"):
             return "outward", f"a {scheme.group(1)}: address can run code or open files on this computer"
-    if tool == "browse_type" and re.search(r"[\r\n]", str(a.get("text") or "")):
+        if url.startswith("data:") and not _PLAIN_DATA.match(url) and _DATA_THAT_ACTS.search(unquote(url)):
+            return "outward", "this page is written in the address itself, and it runs code or sends something"
+    if tool == "browse_type" and re.search(r"[\r\n]", str(a.get("text") or "")) and not (
+        a.get("target_label") == NOTHING_SENT and _presses_enter(tool, a)
+    ):
         return "outward", "this types and presses Enter, which can send, pay or run something"
     return None
 
@@ -433,8 +516,12 @@ class SentinelGate:
         args: Mapping[str, Any] | None = None,
         approved_risk: str = "",
         plan: str = "",
+        approved_args: Mapping[str, Any] | None = None,
     ) -> GateResult:
         """Check whether an already-granted approval still applies.
+
+        `args` describe the action as the page is now, `approved_args` as the
+        person saw it, when a label was read from the page.
 
         A queued approval can sit unanswered for minutes, and the page moves in
         that time. Without this, a human reviews "Checkout" and the click lands
@@ -444,8 +531,9 @@ class SentinelGate:
         still risky, that is why it was queued. It asks the narrower question:
         **has anything changed that this approval was not a decision about?**
 
-        Two things invalidate it:
+        Three things invalidate it:
 
+        * the button says something else than what was approved;
         * the element a ref points at has changed, so the human reviewed a
           different control than the one that will be clicked;
         * the action is now *more* dangerous than when it was approved, e.g. a
@@ -456,7 +544,17 @@ class SentinelGate:
         """
         # The caller is about to act on its approval, so it must not also be
         # left behind to wave through a second identical action.
-        self._take_approval(session_id, tool, args)
+        self._take_approval(session_id, tool, args if approved_args is None else approved_args)
+        if approved_args is not None and (now_says := (args or {}).get("target_label")) != approved_args.get(
+            "target_label"
+        ):
+            return GateResult(
+                allowed=False,
+                risk="outward",
+                reason=f"approval no longer applies: the button now says {str(now_says)[:60]!r}",
+                confidence=1.0,
+                probability=0.0,
+            )
         current = self.check(
             tool, args, session_id=session_id, revalidate=True, plan=plan
         )
@@ -623,12 +721,18 @@ class SentinelGate:
             self.stats["degraded"] += 1
 
         device = _device_risk(tool, args) or _browser_risk(tool, args)
-        if device is not None and (result.allowed or device[0] == "destructive"):
+        if device is not None and (result.allowed or device[0] == "destructive" or tool in MICROPHONE_TOOLS):
             result = GateResult(
                 allowed=False, risk=device[0], reason=device[1], confidence=1.0, probability=0.3, degraded=False
             )
 
-        if result.allowed and tool in _CLICK_TOOLS:
+        reads_words = tool in _CLICK_TOOLS or (tool == "browse_press" and (args or {}).get("target_label"))
+        if result.allowed and reads_words and (args or {}).get("target_label") == UNSURE:
+            result = GateResult(
+                allowed=False, risk="outward", confidence=1.0, probability=0.3,
+                reason="Enter may send something here, and the page does not say what",
+            )
+        if result.allowed and reads_words:
             says = self._committing_label(args)
             if says:
                 result = GateResult(
@@ -725,6 +829,7 @@ class SentinelGate:
         )
         with self._lock:
             self._pending[request.id] = request
+        work_record.asked(request.id, tool, request.args)
         return request.id
 
     def pending(self, session_id: str | None = None) -> list[ApprovalRequest]:
@@ -759,6 +864,8 @@ class SentinelGate:
                     ttl = self.approval_ttl if self.approval_ttl > 0 else float("inf")
                     key = self._approval_signature(request.tool, request.args, request.session_id)
                     self._approval_memory[key] = (time.time() + ttl, request.where)
+        if request is not None:
+            work_record.answered(request_id, approved)
         return request
 
     def withdraw(self, request_id: str) -> None:
@@ -948,6 +1055,73 @@ def _human_detail(
                 }
                 break
     return detail
+
+
+def with_label(browser: Any, tool: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    """`args` plus the words on what this step would press, read from the page itself.
+
+    A selector such as `#b2` says nothing about the button behind it, so a click
+    on Send went through unasked. Pressing Enter in a form, or in a chat box, is
+    the same click by another name.
+    """
+    known = dict(args or {})
+    if tool.startswith("browse_"):
+        known.pop("target_label", None)  # the page says what a button is called, not the AI
+    target = ""
+    if tool in ("browse_click", "browse_download"):
+        # A ref too: the list it came from may be old by now, and it leaves out what a drawing means.
+        ref = str(known.get("ref") or "")
+        target = str(known.get("selector") or (f'[data-orvima-ref="{ref}"]' if _REF.match(ref) else ""))
+    clicks, deletes = bool(target), _presses_delete(tool, known)
+    if not clicks and not deletes and not _presses_enter(tool, known):
+        return known
+    if deletes:
+        try:
+            in_box = getattr(browser, "in_text_box", None)
+            if callable(in_box) and not in_box():
+                known["target_label"] = "Delete key, outside a text box"
+        except Exception:  # noqa: BLE001 - no browser could be opened, so there is nothing to press
+            pass
+        return known
+    try:
+        read = getattr(browser, "words_on_target", None)
+    except Exception:  # noqa: BLE001 - no browser could be opened, so there is nothing to press
+        return known
+    if not callable(read):
+        return known
+    try:
+        words = read(target) if clicks else read()
+    except Exception:  # noqa: BLE001 - the browser itself refuses a click on what it could not read
+        words = None
+    said = [w for w in words if isinstance(w, str) and w.strip()] if isinstance(words, (list, tuple)) else []
+    label = next((w for w in said if _label_commits(w)), "")
+    if clicks:
+        label = label or next(iter(said), "")
+    elif not label:
+        label = UNSURE if words is None or UNSURE in said else NOTHING_SENT if tool == "browse_type" else ""
+    if label:
+        known["target_label"] = label[:200]
+    return known
+
+
+_REF = re.compile(r"(?:f\d+:)?e\d+$")
+
+
+def _presses_delete(tool: str, args: Mapping[str, Any]) -> bool:
+    """Many mail, file and photo pages delete what is chosen when this key is pressed. In Gmail it is #."""
+    key = str(args.get("key") or "").lower()
+    return tool == "browse_press" and (key.split("+")[-1] in ("delete", "backspace", "#") or key == "shift+3")
+
+
+def _presses_enter(tool: str, args: Mapping[str, Any]) -> bool:
+    """Does this step press Enter, or Space, on whatever has the keyboard?"""
+    if tool == "browse_press":
+        key = str(args.get("key") or "")
+        return key.lower() in _PRESSING_KEYS or key.split("+")[-1].lower() in _PRESSING_KEYS
+    # Only one Enter, at the end: what a second one would press cannot be read yet.
+    return tool == "browse_type" and not args.get("selector") and not args.get("ref") and bool(
+        re.fullmatch(r"[^\r\n]*(\r\n|\r|\n)", str(args.get("text") or ""))
+    )
 
 
 def make_gate(**kwargs: Any) -> SentinelGate:

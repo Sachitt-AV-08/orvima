@@ -126,7 +126,7 @@ def test_chat_api_and_stream_ollama_gemini_anthropic(monkeypatch) -> None:
     assert chat_res.status_code == 200
     assert chat_res.json()["reply"] == "Rick Roll ready!"
     assert len(calls) == 2
-    assert "key=AQ.testKey" in calls[0]
+    assert "AQ.testKey" not in calls[0]  # error texts repeat the address
 
     monkeypatch.setattr(
         planner,

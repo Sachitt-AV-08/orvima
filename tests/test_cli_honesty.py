@@ -45,8 +45,12 @@ def orvima(*args: str, env: dict | None = None) -> subprocess.CompletedProcess:
     A subprocess because the mode is read from the environment and stashed into
     os.environ at import time; setting it in-process would leak into other
     tests through the module-level defaults.
+
+    What conftest.py sets stays. Without it, the real run below opened the
+    developer's own browser profile and used their saved keys.
     """
-    child = {k: v for k, v in os.environ.items() if not k.startswith("ORVIMA_")}
+    ours = ("ORVIMA_PROFILE", "ORVIMA_BROWSER", "ORVIMA_KEYS_DIR")
+    child = {k: v for k, v in os.environ.items() if k in ours or not k.startswith("ORVIMA_")}
     child["PYTHONPATH"] = SRC
     if env:
         child.update(env)
@@ -277,3 +281,32 @@ class TestRealModeIsWhatRealModeMeans:
                 "resolve_mode, so the two can disagree"
             )
             assert 'os.environ.get("ORVIMA_MODE"' not in source
+
+
+class TestAPlainInstall:
+    """`pip install orvima`, without extras. The other tests always run with all of them."""
+
+    def test_the_server_lists_all_it_needs(self):
+        # FastAPI refuses to start a route that takes a file when this is missing.
+        project = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+        needed = project.split("\ndependencies = [", 1)[1].split("\n]", 1)[0]
+        assert '"python-multipart' in needed
+
+    def test_mcp_says_how_to_add_the_missing_part(self, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "_optional_module", lambda name: name != "mcp")
+        assert cli.cmd_mcp("demo") == 1
+        assert "orvima doctor --fix" in capsys.readouterr().err
+
+    def test_doctor_is_not_ready_for_mcp_without_it(self, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "_optional_module", lambda name: name != "mcp")
+        cli.main(["doctor"])
+        out = capsys.readouterr().out
+        assert "ready for MCP" not in out
+        assert "AI apps cannot use Orvima yet" in out
+
+    def test_an_empty_list_of_jobs_says_so(self, monkeypatch, capsys):
+        from orvima import standing
+
+        monkeypatch.setattr(standing, "jobs", list)
+        assert cli.cmd_jobs("list", 0) == 0
+        assert "no regular jobs" in capsys.readouterr().out

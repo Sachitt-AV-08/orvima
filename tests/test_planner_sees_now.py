@@ -142,15 +142,19 @@ def test_a_local_model_is_told_it_cannot_see(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("goal", "stops"),
+    ("goal", "opened", "stops"),
     [
-        ("Open Notepad", True),
-        ("please launch the calculator", True),
-        ("Make Northlight's invoice from my notes", False),
-        ("open notepad and type hello", False),
-        ("start notepad then save", False),
-        ("", False),
+        ("Open Notepad", "notepad notepad.exe", True),
+        ("please launch the calculator", "calculator calc.exe", True),
+        ("open youtube for me please", "youtube https://www.youtube.com", True),
+        ("Make Northlight's invoice from my notes", "notepad notepad.exe", False),
+        ("open notepad and type hello", "notepad notepad.exe", False),
+        ("start notepad then save", "notepad notepad.exe", False),
+        # Both of these used to end at the first thing that opened.
+        ("open rick rolling on youtube please", "youtube https://www.youtube.com", False),
+        ("open youtube on brave", "brave brave.exe", False),
+        ("", "", False),
     ],
 )
-def test_a_short_goal_is_not_finished_just_because_an_app_opened(goal, stops):
-    assert remote_desktop._only_opens(goal) is stops
+def test_a_short_goal_is_not_finished_just_because_an_app_opened(goal, opened, stops):
+    assert remote_desktop._only_opens(goal, opened) is stops

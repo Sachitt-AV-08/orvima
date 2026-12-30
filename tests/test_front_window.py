@@ -153,7 +153,8 @@ def test_an_app_that_never_shows_is_not_called_in_front(pc, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: None)
     pc.front = ASKING
     opened = remote_desktop.desktop_open("notepad")
-    assert opened["window_in_front"] == ASKING.title and "may not be in front" in opened["note"]
+    # The name of some other window is nobody's business.
+    assert ASKING.title not in str(opened) and "may not be in front" in opened["note"]
 
 
 def test_the_brain_is_told_which_window_is_in_front(pc):
@@ -220,3 +221,16 @@ def test_real_windows_change_places(monkeypatch):
     finally:
         for process in opened:
             process.kill()
+
+
+def test_an_app_already_open_behind_the_others_is_brought_forward(monkeypatch):
+    """Notepad opens a new tab in the window it has, so no new window ever shows up."""
+    chat = front_window.Window(1, 10, "Chat")
+    state = {"front": chat, "title": "old - Notepad"}
+    monkeypatch.setattr(front_window, "SETTLE_SECONDS", 0)
+    monkeypatch.setattr(front_window, "OPEN_SECONDS", 2)
+    monkeypatch.setattr(front_window, "front_window", lambda: state["front"])
+    monkeypatch.setattr(front_window, "_windows", lambda: {1: chat, 2: front_window.Window(2, 20, state["title"])})
+    monkeypatch.setattr(front_window, "_raise_window", lambda h: state.update(front=front_window._windows()[h]))
+    front, came = front_window.open_and_wait(lambda: state.update(title="new - Notepad"), "notepad.exe")
+    assert came and front.title == "new - Notepad"

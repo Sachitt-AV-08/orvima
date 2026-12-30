@@ -32,10 +32,10 @@ from orvima import api  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 
 
-class TestTheRootRouteServesTheDashboard:
-    def test_root_returns_the_page(self) -> None:
+class TestTheControlRouteServesTheDashboard:
+    def test_control_returns_the_page(self) -> None:
         client = TestClient(api.create_app())
-        res = client.get("/")
+        res = client.get("/control")
         assert res.status_code == 200
         assert "orvima" in res.text
         assert "control" in res.text

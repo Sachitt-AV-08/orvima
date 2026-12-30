@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, front_window, sentinel_gate, trace
+from . import __version__, api_access, front_window, sentinel_gate, trace
 
 
 def _default_trace_dir() -> Path:
@@ -73,6 +73,8 @@ class McpGuard:
         self._step_seq = 0
         self._last_url = session.start_url or ""
         self._last_snapshot: dict | None = None
+        #: The approval page's address, without its token, when `orvima mcp --watch` serves one.
+        self.approval_page = ""
         #: Held desktop action -> (when it was first asked about, the window it was meant for).
         self._windows: dict[str, tuple[float, Any]] = {}
 
@@ -157,6 +159,8 @@ class McpGuard:
         )
 
         # Evaluate gate before any browser interaction.
+        if getattr(self.gate, "enabled", True):
+            call_args = sentinel_gate.with_label(browser, tool_name, call_args)
         res = self.gate.check(tool_name, call_args, session_id=self.session.id)
         decision_level = (
             "allow"
@@ -239,14 +243,21 @@ class McpGuard:
                 "degraded": res.degraded,
                 "trace_id": self.trace_id,
                 "hint": (
-                    "Action held by SentinelGate. Ask the user to approve it at http://127.0.0.1:8301/phone, then "
-                    "call the same tool again. That page needs the server started with `orvima mcp --watch`."
+                    f"Action held by SentinelGate. Ask the user to approve it on Orvima's approval page at "
+                    f"{self.approval_page} (they need the link Orvima printed when it started, or their own API "
+                    f"token), then call the same tool again."
+                    if self.approval_page
+                    else "Action held by SentinelGate. Nobody can approve it yet: ask the user to start this server as "
+                    "`orvima mcp --watch`, which gives them an approval page, then call the same tool again."
                 ),
             }
 
+        if aimed and front_window.approval_page_in_front():
+            return {"ok": False, "error": api_access.APPROVAL_PAGE_REFUSED, "trace_id": self.trace_id}
+
         nav_before = self._last_url or None
         t0 = time.monotonic()
-        result = fn(browser, *args, **kwargs)
+        result = api_access.without_token(fn(browser, *args, **kwargs))
         duration_ms = int((time.monotonic() - t0) * 1000)
 
         if isinstance(result, dict):

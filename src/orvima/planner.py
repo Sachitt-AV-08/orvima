@@ -16,11 +16,17 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
+from typing import Any
 
 from . import tools
 from .agent import _redact_sensitive
+from .browser_helpers import nobody_there
 from .context import render_transcript
+from .errors import NoAnswerError, ai_trouble
 
+#: Steps a model may name beyond the next one.
+MAX_THEN = 4
 MAX_SNAPSHOT_ITEMS = 40
 MAX_SNAPSHOT_BODY = 1200
 DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-6"
@@ -76,6 +82,10 @@ def _tool_usage(name: str) -> str:
         from . import remote_desktop
 
         fn = getattr(remote_desktop, name, None)
+    elif fn is None and name.startswith("screen_"):
+        from . import screen_draw
+
+        fn = getattr(screen_draw, name, None)
     if fn is None:
         return name
     parts = []
@@ -136,11 +146,36 @@ class DemoPlanner(Planner):
         return {"tool": plan[idx]["tool"], "args": plan[idx]["args"]}
 
 
+#: How long to remember which AIs run on this computer. Looking takes up to half a second, and each message looked.
+LOCAL_SECONDS = 20.0
+_local_seen: dict[str, tuple[float, Any]] = {}
+
+
+def forget_local() -> None:
+    """Look again for the AIs on this computer: one of them did not answer."""
+    _local_seen.clear()
+
+
+def _lately(what: str, look: Callable[[], Any]) -> Any:
+    seen = _local_seen.get(what)
+    if seen and seen[0] > time.monotonic():
+        return seen[1]
+    found = look()
+    _local_seen[what] = (time.monotonic() + LOCAL_SECONDS, found)
+    return found
+
+
 def _ollama_models() -> list[str]:
     """Return list of installed Ollama model tags on localhost:11434."""
+    return list(_lately("ollama", _look_for_ollama))
+
+
+def _look_for_ollama() -> list[str]:
     import httpx
 
     try:
+        if nobody_there("http://127.0.0.1:11434"):
+            return []
         r = httpx.get("http://127.0.0.1:11434/api/tags", timeout=2.0)
         if r.status_code == 200:
             tags = r.json().get("models", [])
@@ -164,6 +199,11 @@ def _bhaasm_available() -> tuple[str, str]:
 
     Returns (base_url, model) if reachable, else ("", "").
     """
+    asked = os.environ.get("ORVIMA_BHAASM_URL", ""), os.environ.get("ORVIMA_BHAASM_MODEL", "")
+    return _lately(f"bhaasm {asked}", _look_for_bhaasm)
+
+
+def _look_for_bhaasm() -> tuple[str, str]:
     import httpx
 
     raw = os.environ.get("ORVIMA_BHAASM_URL", "").strip()
@@ -176,6 +216,8 @@ def _bhaasm_available() -> tuple[str, str]:
         else:
             v1_url = base_clean
         try:
+            if nobody_there(v1_url):
+                raise ConnectionError(v1_url)
             r = httpx.get(f"{v1_url}/models", timeout=1.5)
             if r.status_code == 200:
                 data = r.json().get("data", [])
@@ -275,9 +317,9 @@ def resolve_chat_backend(
         if o_url and m in _ollama_models():
             return "openai", o_url, "", m
 
-    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
+    env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
+    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip() or ("none" if env_base else "")
     if env_key:
-        env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
         env_model = os.environ.get("ORVIMA_LLM_MODEL", "").strip()
         env_prov = os.environ.get("ORVIMA_LLM_PROVIDER", "auto").strip()
         proto, d_base, d_model = _detect_provider(env_key, provider=env_prov, base_url=env_base)
@@ -344,7 +386,8 @@ def make_planner(
             )
 
     env_base = os.environ.get("ORVIMA_LLM_BASE", "").strip()
-    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip()
+    # A model on this computer needs no key, and what was meant for it must not go to an online one instead.
+    env_key = os.environ.get("ORVIMA_LLM_KEY", "").strip() or ("none" if env_base else "")
     env_model = os.environ.get("ORVIMA_LLM_MODEL", "").strip()
     env_prov = os.environ.get("ORVIMA_LLM_PROVIDER", "auto").strip()
     if env_key:
@@ -438,9 +481,8 @@ def make_planner(
         )
 
     raise RuntimeError(
-        "real-mode planning needs an LLM: pass api_key or set GEMINI_API_KEY, "
-        "ANTHROPIC_API_KEY, OPENAI_API_KEY, ORVIMA_LLM_BASE+ORVIMA_LLM_KEY, "
-        "ORVIMA_BHAASM_URL, or run Ollama locally."
+        "No AI is set up yet. Add a free key in Settings, run `orvima keys add gemini` on the "
+        "Orvima computer, or start Ollama. For another service set ORVIMA_LLM_BASE and ORVIMA_LLM_KEY."
     )
 
 
@@ -659,11 +701,15 @@ class LLMPlanner(Planner):
                 prompt = f"{user_text}\n\nYour last reply could not be used: {exc}. Reply with one JSON object only."
             except httpx.HTTPStatusError as exc:
                 if last or exc.response.status_code not in _RETRY_STATUS:
-                    raise
+                    if self.same_model_only:  # the pool reads the code itself
+                        raise
+                    raise NoAnswerError(ai_trouble(exc, self._base)) from exc
                 time.sleep(self._retry_wait(exc.response, attempt))
-            except httpx.TransportError:
+            except httpx.TransportError as exc:
                 if last:
-                    raise
+                    if self.same_model_only:
+                        raise
+                    raise NoAnswerError(ai_trouble(exc, self._base)) from exc
                 time.sleep(RETRY_WAITS[min(attempt, len(RETRY_WAITS) - 1)])
         raise RuntimeError("the planner gave no answer")  # pragma: no cover - the loop returns or raises
 
@@ -701,11 +747,21 @@ class LLMPlanner(Planner):
                     row = {**row, "args": {**args, "x": round(x), "y": round(y)}}
                 except (KeyError, TypeError, ValueError):
                     pass  # a scroll need not say where
+            elif str(row.get("tool", "")).startswith("screen_"):
+                from .screen_draw import in_other_units
+
+                row = {**row, "args": in_other_units(args, 1000 / size[0], 1000 / size[1])}
             rows.append(row)
         return rows
 
     def _in_pixels(self, decision: dict, size: tuple[int, int]) -> dict:
+        if decision.get("then"):
+            decision = {**decision, "then": [self._in_pixels(row, size) for row in decision["then"]]}
         args = decision.get("args") or {}
+        if self._points_on_grid and str(decision.get("tool", "")).startswith("screen_"):
+            from .screen_draw import in_other_units
+
+            return {**decision, "args": in_other_units(args, size[0] / 1000, size[1] / 1000)}
         if not self._points_on_grid or args.get("x") is None or args.get("y") is None:
             return decision
         try:
@@ -756,7 +812,20 @@ class LLMPlanner(Planner):
         raw_args = parsed.get("args") or {}
         if not isinstance(raw_args, dict):
             raise PlannerReplyError("planner args must be a JSON object")
-        return {"tool": tool, "args": raw_args}
+        decision = {"tool": tool, "args": raw_args}
+        then = cls._then(parsed.get("then"), valid)
+        return {**decision, "then": then} if then else decision
+
+    @staticmethod
+    def _then(rows: Any, valid: Any) -> list[dict]:
+        """Further steps the model was sure of, up to the first one that makes no sense."""
+        steps: list[dict] = []
+        for row in rows[:MAX_THEN] if isinstance(rows, list) else []:
+            args = (row.get("args") or {}) if isinstance(row, dict) else None
+            if not isinstance(args, dict) or row.get("tool") not in valid:
+                break
+            steps.append({"tool": row["tool"], "args": args})
+        return steps
 
     @staticmethod
     def _render(history: list[dict]) -> tuple[str, str]:
