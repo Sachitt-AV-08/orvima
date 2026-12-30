@@ -133,10 +133,12 @@ def only(picture: Any, stack: list[Layer]) -> Any:
     return shown
 
 
-def grab(take: Any, *, hide: front_window.Window | None = None) -> tuple[Any, str]:
+def grab(take: Any, *, hide: front_window.Window | None = None,
+         leave: front_window.Window | None = None) -> tuple[Any, str]:
     """A picture of the window in front, and why it is empty if it is.
 
-    `hide` is the window the user talks to us from. It is never shown.
+    `hide` is the window the user talks to us from. It is never shown, nor is `leave`, a window of the user's that
+    the job is not about.
     """
     picture = None
     for _ in range(TRIES):
@@ -154,6 +156,11 @@ def grab(take: Any, *, hide: front_window.Window | None = None) -> tuple[Any, st
         if hide is not None and before.handle == hide.handle:
             return only(picture, []), (
                 "Nothing is shown: the window in front is the one the user talks to you from. Open the app you need."
+            )
+        if leave is not None and before.handle == leave.handle:
+            return only(picture, []), (
+                "Nothing is shown: the window in front is the user's own and this job is not about it. Open the app or "
+                "page the job needs."
             )
         return only(picture, stack or []), ""
     return only(picture or take(), []), (

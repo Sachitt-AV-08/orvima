@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   worked by name too, and read back the same way
 - "Send "On my way" on WhatsApp to +91 …" is sent without any AI reading your chats: you are asked once, with the
   number and the words, and it is sent only when the box holds exactly those words for that number
+- The window you have in front is left alone, and no AI is shown it, unless the job is about it. Orvima asks if it
+  wants to work there all the same
 - An app that the job names first is opened before any AI is asked, so nothing is pressed in the window you were in
 - Orvima reads what an app shows of the work so far, such as the number in a calculator, plans up to eight steps at
   once, and presses the same button twice without your mouse

@@ -77,7 +77,7 @@ def test_the_window_you_talk_from_is_never_shown_or_named(screen, monkeypatch):
 
     class Planner:
         def decide(self, _goal, history, image_b64=None):
-            seen.append((str(history), _shown({"screenshot_b64": image_b64})))
+            seen.append((str(history), image_b64 and _shown({"screenshot_b64": image_b64})))
             return {"done": True, "summary": "ok"}
 
     monkeypatch.setattr(front_window, "front_window", lambda: CHAT)
@@ -85,7 +85,8 @@ def test_the_window_you_talk_from_is_never_shown_or_named(screen, monkeypatch):
     run = live.LiveRun("do it", planner=lambda _s: Planner(), gate=object(), home=CHAT)
     run._busy = True
     run._work()
-    assert run.status == "done" and seen[0][1].getbbox() is None and "Sam" not in seen[0][0]
+    assert run.status == "done" and seen
+    assert all((not picture or picture.getbbox() is None) and "Sam" not in told for told, picture in seen)
 
 
 def test_the_owner_still_sees_the_whole_screen_and_can_let_the_ai(screen, monkeypatch):

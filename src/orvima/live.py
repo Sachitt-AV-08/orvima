@@ -189,6 +189,11 @@ class LiveRun:
     def stopped(self) -> bool:
         return self._stop
 
+    @property
+    def said(self) -> list[str]:
+        """What the user has added to this job, oldest first."""
+        return list(self._said)
+
     def interrupted(self) -> bool:
         """Whether whatever is going on should be dropped now."""
         return self._stop or bool(self._new) or self.status == "paused"

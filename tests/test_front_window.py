@@ -66,7 +66,8 @@ ACTIONS = [
 
 @pytest.mark.parametrize(("tool", "args", "action"), ACTIONS)
 def test_an_approved_action_goes_to_the_window_it_was_meant_for(pc, tool, args, action):
-    held = remote_desktop.run_remote_brain_goal("local:desktop", "g", planner=_Planner(tool, args), gate=make_gate())
+    held = remote_desktop.run_remote_brain_goal(
+        "local:desktop", "press it", planner=_Planner(tool, args), gate=make_gate())
     assert held["blocked_by_sentinel"] and "notes.txt - Notepad" in held["reason"]
     pc.front = ASKING
     assert device_approvals.answer(held["approval_id"], True)["ok"]
@@ -75,7 +76,8 @@ def test_an_approved_action_goes_to_the_window_it_was_meant_for(pc, tool, args, 
 
 @pytest.mark.parametrize(("tool", "args", "_action"), ACTIONS)
 def test_nothing_happens_if_that_window_cannot_be_brought_back(pc, tool, args, _action):
-    held = remote_desktop.run_remote_brain_goal("local:desktop", "g", planner=_Planner(tool, args), gate=make_gate())
+    held = remote_desktop.run_remote_brain_goal(
+        "local:desktop", "press it", planner=_Planner(tool, args), gate=make_gate())
     pc.front, pc.stuck = ASKING, True
     outcome = device_approvals.answer(held["approval_id"], True)
     assert not outcome["ok"] and "nothing was done" in outcome["error"]
@@ -85,7 +87,7 @@ def test_nothing_happens_if_that_window_cannot_be_brought_back(pc, tool, args, _
 def test_an_unknown_window_is_not_typed_into(pc):
     pc.front = None
     held = remote_desktop.run_remote_brain_goal(
-        "local:desktop", "g", planner=_Planner(*ACTIONS[0][:2]), gate=make_gate()
+        "local:desktop", "press it", planner=_Planner(*ACTIONS[0][:2]), gate=make_gate()
     )
     assert not device_approvals.answer(held["approval_id"], True)["ok"] and not pc.got
 
@@ -165,7 +167,7 @@ def test_the_brain_is_told_which_window_is_in_front(pc):
             seen.append(history[-1]["result"]["window"])
             return {"done": True, "summary": "ok"}
 
-    remote_desktop.run_remote_brain_goal("local:desktop", "g", planner=Brain("", {}), gate=make_gate())
+    remote_desktop.run_remote_brain_goal("local:desktop", "press it", planner=Brain("", {}), gate=make_gate())
     assert seen == [f"window in front: {APP.title}"]
 
 
@@ -176,7 +178,7 @@ def test_keys_are_not_sent_if_another_window_came_up_while_deciding(pc):
             return super().decide()
 
     done = remote_desktop.run_remote_brain_goal(
-        "local:desktop", "g", planner=Brain("desktop_type", {"text": "hello"}), gate=make_gate()
+        "local:desktop", "press it", planner=Brain("desktop_type", {"text": "hello"}), gate=make_gate()
     )
     assert not pc.got and "Another window" in done["history"][0]["result"]["error"]
 

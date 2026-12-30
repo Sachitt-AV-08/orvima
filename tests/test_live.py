@@ -157,7 +157,7 @@ def test_stop_ends_it_even_while_the_model_thinks(pc):
             raise RuntimeError("cancelled")
         return SimpleNamespace(decide=decide)
 
-    run = live.LiveRun("x", planner=forever, gate=make_gate()).start()
+    run = live.LiveRun("type it", planner=forever, gate=make_gate()).start()
     _wait(lambda: run.status == "working")
     run.say("stop")
     assert _over(run).status == "stopped"
@@ -228,7 +228,7 @@ def test_words_said_while_a_step_is_checked_win(pc):
         return real.check(*args, **options)
 
     brain = Brain(_type("a"))
-    run = live.LiveRun("x", planner=lambda _s: brain, gate=SimpleNamespace(check=check))
+    run = live.LiveRun("type it", planner=lambda _s: brain, gate=SimpleNamespace(check=check))
     assert _over(run.start()).status == "stopped"
     assert not pc.did
 
@@ -264,7 +264,7 @@ def test_a_long_text_stops_when_the_user_steps_in(pc, monkeypatch, how):
 
     monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_type,))
     brain = Brain(_type("a long text"))
-    run = live.LiveRun("x", planner=lambda _s: brain, gate=make_gate())
+    run = live.LiveRun("type it", planner=lambda _s: brain, gate=make_gate())
     run.start()
     _wait(lambda: run.status == "paused")
     assert typed == list("a l")
@@ -565,6 +565,17 @@ def test_a_click_while_it_types_stops_it_and_moving_the_mouse_does_not(pc, own, 
     run.stop()
 
 
+def _opening(pc, monkeypatch, window, **says):
+    """Opening anything brings this window to the front."""
+    def desktop_open(target="", peer_id=""):
+        pc.did.append(("open", target))
+        pc.front, pc.tick = window or pc.front, pc.tick + 1
+        return {"ok": True, **says}
+
+    others = [t for t in remote_desktop.REMOTE_TOOLS if t.__name__ != "desktop_open"]
+    monkeypatch.setattr(remote_desktop, "REMOTE_TOOLS", (desktop_open, *others))
+
+
 @pytest.mark.parametrize(("goal", "title", "opens"), [
     ("Open Calculator and work out 2 and 3", "Their mail", True),
     ("Open Calculator and work out 2 and 3", "Calculator", False),  # it is in front already
@@ -572,6 +583,7 @@ def test_a_click_while_it_types_stops_it_and_moving_the_mouse_does_not(pc, own, 
 ])
 def test_an_app_the_goal_opens_is_opened_before_any_ai_sees_the_users_window(pc, monkeypatch, goal, title, opens):
     pc.front = front_window.Window(1, 1, title)
+    _opening(pc, monkeypatch, front_window.Window(5, 5, "Calculator"))
     brain = Brain(_type("2"))
     run = live.LiveRun(goal, planner=lambda _stopped: brain, gate=make_gate()).start()
     assert _over(run).status == "done"
@@ -582,3 +594,63 @@ def test_an_app_opened_while_they_spoke_is_not_opened_again(pc):
     run = live.LiveRun("Open Calculator and add", planner=lambda _s: Brain(_type("2")), gate=make_gate(),
                        opened="calculator").start()
     assert _over(run).status == "done" and pc.did == [("type", "2")]
+
+
+@pytest.fixture
+def mail(pc, monkeypatch):
+    """The user's mail is in front, and `looks` is whether the brain was shown it each time."""
+    pc.front = front_window.Window(2, 20, "Inbox - My mail")
+    pc.shown, look = [], remote_desktop.desktop_snapshot
+
+    def see(*_a, **_k):
+        alone = remote_desktop.LEFT_ALONE.get()
+        hidden = alone is not None and alone.handle == pc.front.handle
+        pc.shown.append((pc.front.title, not hidden))
+        return {**look(), **({"screen_text": "Nothing is shown: it is the user's own."} if hidden else {})}
+
+    monkeypatch.setattr(remote_desktop, "desktop_snapshot", see)
+    monkeypatch.setattr(remote_desktop.controls, "on_screen", lambda _front: [])
+    return pc
+
+
+def _job(goal, *steps):
+    brain = Brain(*steps)
+    return live.LiveRun(goal, planner=lambda _stopped: brain, gate=make_gate()).start()
+
+
+def test_nothing_is_done_in_the_users_window_when_the_job_is_not_about_it(mail, monkeypatch):
+    _opening(mail, monkeypatch, APP)
+    run = _job("order a pizza", _click("Archive"), {"tool": "desktop_open", "args": {"target": "https://shop.example"}},
+               _type("pizza"))
+    assert _over(run).status == "done"
+    assert mail.did == [("open", "https://shop.example"), ("type", "pizza")], "and never Archive"
+    assert all(not seen for title, seen in mail.shown if "mail" in title)
+
+
+def test_a_job_about_that_window_works_in_it_as_before(mail):
+    run = _job("type hello", _type("hello"))
+    assert _over(run).status == "done" and mail.did == [("type", "hello")] and mail.shown[0][1]
+
+
+@pytest.mark.parametrize(("answer", "worked"), [("go on", True), ("in this window please", True), ("stop", False)])
+def test_the_user_is_asked_when_it_wants_to_work_there_all_the_same(mail, answer, worked):
+    run = _job("order a pizza", *[_click("Archive")] * 3, _type("pizza"))
+    _wait(lambda: run.status == "paused")
+    assert "does not mention it" in run.note and "My mail" in run.note and mail.did == []
+    run.say(answer)
+    _over(run)
+    assert mail.did == ([("type", "pizza")] if worked else [])
+
+
+def test_other_words_do_not_let_it_in(mail):
+    run = _job("order a pizza", *[_click("Archive")] * 4)
+    _wait(lambda: run.status == "paused")
+    run.say("make it a large one")
+    _over(run)
+    assert mail.did == []
+
+
+def test_a_page_that_opens_in_that_same_window_is_part_of_the_job(mail, monkeypatch):
+    _opening(mail, monkeypatch, None, window_in_front="Shop - My mail")
+    run = _job("order a pizza", {"tool": "desktop_open", "args": {"target": "https://shop.example"}}, _type("pizza"))
+    assert _over(run).status == "done" and mail.did[-1] == ("type", "pizza")

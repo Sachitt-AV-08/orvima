@@ -80,7 +80,7 @@ def _run(monkeypatch, *steps, gate=None):
         remote_desktop, "execute_local_input", lambda act, p: clicks.append({"act": act, **p}) or {"ok": True}
     )
     res = remote_desktop.run_remote_brain_goal(
-        "local:desktop", "do it", planner=_Script(*steps), gate=gate or make_gate()
+        "local:desktop", "press it", planner=_Script(*steps), gate=gate or make_gate()
     )
     return res, clicks
 

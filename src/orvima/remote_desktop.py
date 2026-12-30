@@ -18,6 +18,7 @@ import base64
 import contextlib
 import contextvars
 import ctypes
+import functools
 import io
 import os
 import platform
@@ -51,6 +52,7 @@ from . import (
     reach,
     screen_draw,
     step_notes,
+    theirs,
     wa_text,
     window_only,
 )
@@ -59,6 +61,8 @@ from .instant_grammar import BROWSERS, SEARCH
 
 #: The window the user talks to a live run from. The brain is never shown it.
 TALKING_FROM: contextvars.ContextVar[Any] = contextvars.ContextVar("orvima_talking_from", default=None)
+#: A window of the user's that the job is not about. The brain is not shown it, and nothing is done in it.
+LEFT_ALONE: contextvars.ContextVar[Any] = contextvars.ContextVar("orvima_left_alone", default=None)
 #: Whether the user has stepped in. A long text stops at the next letter.
 STEPPED_IN: contextvars.ContextVar[Callable[[], bool]] = contextvars.ContextVar(
     "orvima_stepped_in", default=lambda: False
@@ -209,7 +213,8 @@ def capture_desktop_frame(
         empty = ""
         with overlay.unseen():  # Orvima's own sun and drawings are not part of what is on the screen
             if only_window:
-                img, empty = window_only.grab(lambda: ImageGrab.grab(all_screens=False), hide=TALKING_FROM.get())
+                img, empty = window_only.grab(
+                    lambda: ImageGrab.grab(all_screens=False), hide=TALKING_FROM.get(), leave=LEFT_ALONE.get())
             else:
                 img = ImageGrab.grab(all_screens=False)
         if for_ai and phone_door.being_linked():  # asked after the picture, so there is no moment in between
@@ -788,14 +793,17 @@ def peer_input(peer_id: str, action: str, params: dict[str, Any] | None = None) 
     return {"ok": False, "error": f"unsupported input action {action!r} for Android peer {pid!r}"}
 
 
+def _not_for_the_brain(front: front_window.Window) -> bool:
+    return any(w is not None and w.handle == front.handle for w in (TALKING_FROM.get(), LEFT_ALONE.get()))
+
+
 def desktop_snapshot(peer_id: str = "local:desktop") -> dict[str, Any]:
     """Capture the window in front and list what can be pressed in it. The rest of the screen is black."""
     frame = peer_frame(peer_id, max_width=1280, only_window=True)
     if not frame.get("ok"):
         return frame
     front = front_window.front_window() if peer_id in ("local", "local:desktop") else None
-    home = TALKING_FROM.get()
-    hidden = frame.get("empty") or front is None or (home and home.handle == front.handle)
+    hidden = frame.get("empty") or front is None or _not_for_the_brain(front)
     listed = [] if hidden else controls.on_screen(front)
     w = int(frame.get("width") or 1920)
     h = int(frame.get("height") or 1080)
@@ -1170,8 +1178,7 @@ def _display(snap: dict[str, Any], front: front_window.Window | None) -> str:
 
 def _title(front: front_window.Window | None) -> str:
     """What the brain is told is in front. Not the window the user talks to it from."""
-    home = TALKING_FROM.get()
-    return "" if front is None or (home and home.handle == front.handle) else front.title
+    return "" if front is None or _not_for_the_brain(front) else front.title
 
 
 def _glance(pid: str) -> dict[str, Any]:
@@ -1181,6 +1188,7 @@ def _glance(pid: str) -> dict[str, Any]:
 
 #: With this many named controls, a window can be worked by name. Fewer is a game, a drawing or a video.
 ENOUGH_NAMES = 6
+_NOT_SHOWN = "Nothing is shown"
 _NO_PICTURE = "No picture this time, only the names. If you need to see or read the screen, use desktop_snapshot."
 
 
@@ -1189,6 +1197,8 @@ def _told_no_picture(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for i in range(len(history) - 1, -1, -1):
         row = history[i]
         if row.get("tool") == "desktop_snapshot" and (row.get("result") or {}).get("ok"):
+            if str(row["result"].get("screen_text") or "").startswith(_NOT_SHOWN):
+                return history  # that says more
             return [*history[:i], {**row, "result": {**row["result"], "screen_text": _NO_PICTURE}}, *history[i + 1:]]
     return history
 
@@ -1322,6 +1332,11 @@ def _they_left(place: _Place, interrupt: _UserInterruptMonitor) -> bool:
     return interrupt.they_did_something() and place.theirs(front_window.front_window())
 
 
+def _in_front(window: front_window.Window) -> bool:
+    now = front_window.front_window()
+    return now is not None and now.handle == window.handle
+
+
 def _front_changed(looked_at: front_window.Window | None) -> bool:
     """Whether another window is in front than the one in the last screenshot."""
     now = front_window.front_window()
@@ -1452,7 +1467,26 @@ def _look(pid: str, history: list[dict[str, Any]]) -> tuple[dict[str, Any], fron
     return snap, front
 
 
+def _leaves_alone(run: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    """What one run leaves alone does not count for the next."""
+    @functools.wraps(run)
+    def one(*args: Any, **options: Any) -> dict[str, Any]:
+        before = LEFT_ALONE.set(None)
+        try:
+            return run(*args, **options)
+        finally:
+            LEFT_ALONE.reset(before)
+    return one
+
+
+def _is_about(goal: str, front: front_window.Window, *, later: bool = False) -> bool:
+    return theirs.about(
+        goal, front.title, front_window.app_of(front), lambda: [c.name for c in controls.on_screen(front)],
+        later=later)
+
+
 @doing.shown
+@_leaves_alone
 def run_remote_brain_goal(
     peer_id: str,
     goal: str,
@@ -1584,6 +1618,11 @@ def run_remote_brain_goal(
     steps_log: list[dict[str, Any]] = _state["steps_log"] if _state else []
     first_step = _state["step"] if _state else 1
     looked_at = front_window.front_window() if drives_this_pc else None
+    if looked_at is not None and not _state and not getattr(control, "opened", "") and not _is_about(goal, looked_at):
+        LEFT_ALONE.set(looked_at)
+    if _state:
+        LEFT_ALONE.set(_state.get("left_alone"))
+    refused, asked, told = 0, False, 0  # how often it was to work there, whether the user was asked, words judged
     snap = desktop_snapshot(pid)
     snap["front_title"] = _title(looked_at)
     _DISPLAYS.set(controls.Displays() if drives_this_pc else None)
@@ -1663,6 +1702,12 @@ def run_remote_brain_goal(
                     "ok": False, "cancelled": True, "peer_id": pid, "error": "Stopped by you.",
                     "steps": step - 1, "history": steps_log,
                 }
+            if look_again and LEFT_ALONE.get() is not None:
+                newest, told = control.said[told:], len(control.said)
+                # "Go on" is a yes to the question. Other words are, when they are about that window.
+                if any(_is_about(words, LEFT_ALONE.get(), later=True) for words in newest) or (asked and not newest):
+                    LEFT_ALONE.set(None)
+                refused, asked = 0, False
             if look_again:
                 # They may have been anywhere since, for one in the window they talk to us from.
                 if drives_this_pc and looked_at is not None:
@@ -1677,9 +1722,12 @@ def run_remote_brain_goal(
         img_b64 = snap.get("screenshot_b64") or None
         from_queue = bool(queued)
         app = front_window.app_of(looked_at) if control is not None and not from_queue else ""
+        not_shown = drives_this_pc and str(snap.get("screen_text") or "").startswith(_NOT_SHOWN)
+        app = "" if not_shown else app
         if approved is not None:
             step_notes.nobody()
-        by_name = bool(img_b64) and not show and len(snap.get("controls") or []) >= ENOUGH_NAMES
+        by_name = bool(img_b64) and not show and (
+            not_shown or len(snap.get("controls") or []) >= ENOUGH_NAMES)
         if by_name:
             img_b64 = None  # names alone are answered several times faster, and by models that cannot see
         try:
@@ -1756,6 +1804,21 @@ def run_remote_brain_goal(
         found_now = False
         if approved is None and control is not None and drives_this_pc and _they_left(place, interrupt):
             left, queued = True, []
+            continue
+        alone = LEFT_ALONE.get()
+        if alone is not None and tool_name in front_window.AIMED_TOOLS and _in_front(alone):
+            queued, refused = [], refused + 1
+            why = f"The window in front, \u201c{alone.title[:60]}\u201d, is yours and the job does not mention it."
+            if refused > 2 and control is None:
+                return {"ok": False, "peer_id": pid, "steps": step - 1, "history": steps_log,
+                        "error": f"{why} Say where to do it."}
+            if refused > 2:
+                asked = True
+                control.pause(f"{why} Say go on if I should work there, or tell me where.")
+                continue
+            history.append({"kind": "tool", "tool": tool_name, "args": {}, "result": {
+                "ok": False, "error": "Nothing was done: that window is the user's own and this job is not about it. "
+                "Open the app or page the job needs with desktop_open."}})
             continue
         if approved is None and place.strayed(looked_at):
             queued = []
@@ -1837,7 +1900,8 @@ def run_remote_brain_goal(
                     snap, looked_at = _look(pid, history)
                     continue
             elif not getattr(verdict, "allowed", True):
-                state = {"decision": decision, "history": history, "steps_log": steps_log, "step": step, "snap": snap}
+                state = {"decision": decision, "history": history, "steps_log": steps_log, "step": step, "snap": snap,
+                         "left_alone": LEFT_ALONE.get()}
                 held = _hold(
                     tool_name,
                     args,
@@ -1944,6 +2008,9 @@ def run_remote_brain_goal(
         if left:
             queued = []
             continue
+        if tool_name == "desktop_open" and res.get("window_in_front") and LEFT_ALONE.get() is not None:
+            if _in_front(LEFT_ALONE.get()):
+                LEFT_ALONE.set(None)  # it opened in that same window, as a page in the browser does
         came_up = f"{args.get('target')} {res.get('opened')} {args.get('browser', '')}"
         if tool_name == "desktop_open" and res.get("ok") and _only_opens(goal, came_up):
             return {
